@@ -10,6 +10,8 @@ if (fs.existsSync(envFile) && typeof process.loadEnvFile === 'function') {
 }
 
 const nodeEnv = process.env.NODE_ENV || 'development';
+const isProduction = nodeEnv === 'production';
+const isTest = nodeEnv === 'test';
 
 function required(name) {
   const value = process.env[name];
@@ -17,8 +19,84 @@ function required(name) {
   return value;
 }
 
+function isValid32ByteKey(rawKey) {
+  const trimmed = String(rawKey || '').trim();
+  if (!trimmed) return false;
+  if (/^[0-9a-f]{64}$/i.test(trimmed)) return true;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) return false;
+  const buf = Buffer.from(trimmed, 'base64');
+  return buf.length === 32;
+}
+
+function parseCorsOrigins(raw) {
+  return Object.freeze(
+    String(raw || '')
+      .split(',')
+      .map((s) => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
+  );
+}
+
+function validateProductionConfig(rawEnv = process.env, { warn = console.warn } = {}) {
+  const problems = [];
+
+  const jwtSecret = String(rawEnv.JWT_SECRET || '');
+  if (!jwtSecret) problems.push('JWT_SECRET is required in production.');
+  else if (jwtSecret.length < 32) problems.push('JWT_SECRET must be at least 32 characters in production.');
+  if (/replace-with/i.test(jwtSecret)) problems.push('JWT_SECRET must not contain the placeholder "replace-with".');
+
+  const mailHost = String(rawEnv.MAIL_HOST || '').trim();
+  const mailFrom = String(rawEnv.MAIL_FROM || '').trim();
+  const appBaseUrl = String(rawEnv.APP_BASE_URL || '').trim();
+
+  if (!mailHost) problems.push('MAIL_HOST is required in production (console mail transport is forbidden).');
+  if (!mailFrom) problems.push('MAIL_FROM is required in production.');
+  if (!appBaseUrl) problems.push('APP_BASE_URL is required in production.');
+  else if (!appBaseUrl.toLowerCase().startsWith('https://')) {
+    problems.push('APP_BASE_URL must start with https:// in production.');
+  }
+
+  const mfaKey = String(rawEnv.MFA_ENCRYPTION_KEY || '').trim();
+  if (!mfaKey) problems.push('MFA_ENCRYPTION_KEY is required in production.');
+  else if (/replace-with/i.test(mfaKey)) problems.push('MFA_ENCRYPTION_KEY must not contain the placeholder "replace-with".');
+  else if (!isValid32ByteKey(mfaKey)) problems.push('MFA_ENCRYPTION_KEY must be exactly 32 bytes (64 hex chars or 32-byte base64).');
+
+  const mfaRequired = ['1', 'true'].includes(String(rawEnv.MFA_REQUIRED_FOR_STAFF || '').trim().toLowerCase());
+  const allowNoMfa = String(rawEnv.ALLOW_STAFF_WITHOUT_MFA || '').trim() === '1';
+  if (!mfaRequired && !allowNoMfa) {
+    problems.push('MFA_REQUIRED_FOR_STAFF must be 1 or true in production (or set ALLOW_STAFF_WITHOUT_MFA=1 to explicitly override).');
+  }
+
+  const corsOrigins = parseCorsOrigins(rawEnv.CORS_ORIGINS);
+  if (corsOrigins.includes('*')) {
+    problems.push('CORS_ORIGINS must not contain "*" in production.');
+  }
+  if (corsOrigins.some((origin) => origin.toLowerCase().startsWith('http://'))) {
+    problems.push('CORS_ORIGINS must not contain http:// origins in production.');
+  }
+
+  const showMailBody = ['1', 'true'].includes(String(rawEnv.MAIL_CONSOLE_SHOW_BODY || '').trim().toLowerCase());
+  if (showMailBody) {
+    problems.push('MAIL_CONSOLE_SHOW_BODY must not be enabled in production.');
+  }
+
+  if (problems.length) {
+    throw new Error(`Unsafe production configuration:\n${problems.map((p) => `- ${p}`).join('\n')}`);
+  }
+
+  if (!mfaRequired && allowNoMfa) {
+    warn('[config] WARNING: ALLOW_STAFF_WITHOUT_MFA=1 is set in production; staff accounts are allowed without MFA.');
+  }
+
+  const rateLimitStore = String(rawEnv.RATE_LIMIT_STORE || 'memory').trim().toLowerCase();
+  if (rateLimitStore === 'memory') {
+    warn('[config] WARNING: RATE_LIMIT_STORE=memory in production is safe for a single server instance only. Configure a shared store before scaling horizontally.');
+  }
+}
+
 function loadJwtSecret() {
-  if (nodeEnv === 'test') return process.env.JWT_SECRET || 'test-only-secret-not-for-real-use-0123456789';
+  if (isTest) return process.env.JWT_SECRET || 'test-only-secret-not-for-real-use-0123456789';
+  if (isProduction) return process.env.JWT_SECRET || '';
   const secret = required('JWT_SECRET');
   if (secret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters');
   return secret;
@@ -26,22 +104,21 @@ function loadJwtSecret() {
 
 function loadMfaKey() {
   if (process.env.MFA_ENCRYPTION_KEY) return process.env.MFA_ENCRYPTION_KEY.trim();
-  if (nodeEnv === 'test') return '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  if (isTest) return '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
   return '';
 }
 
-module.exports = Object.freeze({
+if (isProduction) {
+  validateProductionConfig(process.env);
+}
+
+const config = Object.freeze({
   nodeEnv,
-  isProduction: nodeEnv === 'production',
-  isTest: nodeEnv === 'test',
+  isProduction,
+  isTest,
   port: Number(process.env.PORT || 4000),
   trustProxy: process.env.TRUST_PROXY === '1',
-  corsOrigins: Object.freeze(
-    String(process.env.CORS_ORIGINS || '')
-      .split(',')
-      .map((s) => s.trim().replace(/\/+$/, ''))
-      .filter(Boolean),
-  ),
+  corsOrigins: parseCorsOrigins(process.env.CORS_ORIGINS),
   rateLimitStore: (process.env.RATE_LIMIT_STORE || 'memory').trim().toLowerCase(),
   retentionUserDays: Math.max(1, Number.parseInt(process.env.RETENTION_USER_DAYS || '365', 10) || 365),
   appBaseUrl: (process.env.APP_BASE_URL || `http://localhost:${Number(process.env.PORT || 4000)}`).replace(/\/+$/, ''),
@@ -51,7 +128,8 @@ module.exports = Object.freeze({
   }),
   mfa: Object.freeze({
     encryptionKey: loadMfaKey(),
-    requiredForStaff: ['1', 'true'].includes(String(process.env.MFA_REQUIRED_FOR_STAFF || '').toLowerCase()),
+    requiredForStaff: ['1', 'true'].includes(String(process.env.MFA_REQUIRED_FOR_STAFF || '').trim().toLowerCase()),
+    allowStaffWithoutMfa: String(process.env.ALLOW_STAFF_WITHOUT_MFA || '').trim() === '1',
     issuer: process.env.MFA_ISSUER || 'Beaumont Consulting',
   }),
   db: Object.freeze({
@@ -62,11 +140,12 @@ module.exports = Object.freeze({
     database: process.env.DB_NAME,
   }),
   mail: Object.freeze({
-    host: process.env.MAIL_HOST || '',
+    host: (process.env.MAIL_HOST || '').trim(),
     port: Number(process.env.MAIL_PORT || 587),
     user: process.env.MAIL_USER || '',
     pass: process.env.MAIL_PASS || '',
-    from: process.env.MAIL_FROM || 'no-reply@beaumont-consulting.example',
+    from: (process.env.MAIL_FROM || 'no-reply@beaumont-consulting.example').trim(),
+    consoleShowBody: ['1', 'true'].includes(String(process.env.MAIL_CONSOLE_SHOW_BODY || '').trim().toLowerCase()),
     notificationEmailTypes: Object.freeze(
       String(process.env.NOTIFICATION_EMAIL_TYPES || '')
         .split(',')
@@ -75,4 +154,8 @@ module.exports = Object.freeze({
     ),
   }),
   storageRoot: process.env.STORAGE_ROOT || './private-storage',
+  validateProductionConfig,
+  isValid32ByteKey,
 });
+
+module.exports = config;

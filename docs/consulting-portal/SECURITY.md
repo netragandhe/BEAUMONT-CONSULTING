@@ -10,6 +10,20 @@
 - MFA login issues a 5-minute `mfa_pending` token (`aud: 'beaumont-consulting-mfa'`, `typ: 'mfa_pending'`) rejected by every endpoint except `POST /api/consulting/auth/mfa/verify`.
 - Setting `MFA_REQUIRED_FOR_STAFF=1` blocks staff without MFA from `/api/consulting/admin/*` (`403 MFA_REQUIRED`) while leaving `/auth/mfa/setup`, `/auth/mfa/confirm`, `/auth/me`, and `/auth/logout` reachable. MFA is optional for client users.
 
+## 1b. Production Startup Checks
+
+When `NODE_ENV=production`, `backend/src/config/environment.js` validates and refuses startup (listing one line per problem) if any of the following fail:
+- `MAIL_HOST`, `MAIL_FROM`, or `APP_BASE_URL` is missing (console mail transport is never permitted in production).
+- `APP_BASE_URL` does not start with `https://`.
+- `JWT_SECRET` is missing, shorter than 32 chars, or contains `"replace-with"`.
+- `MFA_ENCRYPTION_KEY` is missing, contains `"replace-with"`, or is not exactly 32 bytes.
+- `MFA_REQUIRED_FOR_STAFF` is not `1`/`true` (unless explicitly overridden with `ALLOW_STAFF_WITHOUT_MFA=1`, which logs a warning).
+- `CORS_ORIGINS` contains `*` or any `http://` origin.
+- `MAIL_CONSOLE_SHOW_BODY` is enabled (`1`/`true`).
+- `RATE_LIMIT_STORE=memory` logs a warning (acceptable for a single instance only).
+
+Outside test mode, `console.transport.js` masks recipient local parts (`j***@domain`) and prints `(body hidden)` unless `MAIL_CONSOLE_SHOW_BODY=1` is explicitly set in development.
+
 ## 2. CORS
 
 - Enforced by `backend/src/core/middleware/cors.js` on `/api/*`.
