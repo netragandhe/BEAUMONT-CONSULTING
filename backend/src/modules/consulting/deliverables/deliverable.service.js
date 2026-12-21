@@ -9,6 +9,7 @@ const { newId, nowSql, todaySql, toDto, compact, paginate } = require('../../../
 const C = require('../../../core/constants/consulting');
 const projectRepo = require('../projects/project.repository');
 const documentRepo = require('../documents/document.repository');
+const notificationService = require('../notifications/notification.service');
 
 const T = 'ct_deliverables';
 const COLUMNS = [
@@ -103,6 +104,7 @@ async function update(req, id, body) {
   const patch = toRow(body);
   if (patch.status === 'completed' && !existing.completed_date && !patch.completed_date) patch.completed_date = todaySql();
 
+  let pendingEmails = [];
   await db.transaction(async (trx) => {
     await trx(T).where({ id }).update({ ...patch, updated_at: nowSql() });
     await audit(req, {
@@ -112,7 +114,28 @@ async function update(req, id, body) {
       entityId: id,
       metadata: { fields: Object.keys(patch), from: existing.status, to: patch.status },
     }, trx);
+    if (
+      patch.status
+      && patch.status !== existing.status
+      && C.DELIVERABLE_CLIENT_REVIEWABLE.includes(patch.status)
+    ) {
+      const recipients = await notificationService.clientRecipientsForOrg(trx, existing.organisation_id, {
+        projectId: existing.project_id,
+        allowManagerOrgWide: false,
+      });
+      const res = await notificationService.notify(trx, {
+        userIds: recipients,
+        organisationId: existing.organisation_id,
+        type: 'deliverable.submitted_for_review',
+        sourceId: id,
+        title: 'A deliverable has been submitted for your review',
+        linkPath: `/deliverables/${id}`,
+        excludeUserId: req.principal.id,
+      });
+      pendingEmails = res.pendingEmails;
+    }
   });
+  await notificationService.dispatchEmails(pendingEmails);
   return get(req.scope, id);
 }
 

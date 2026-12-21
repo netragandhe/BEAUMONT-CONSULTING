@@ -5,7 +5,7 @@
  * covers only their assigned organisations and a client's covers only their own (and, for client
  * managers, only their projects).
  *
- * Sections owned by later modules (documents, notifications) are listed in
+ * Sections owned by later modules (documents) are listed in
  * `pendingModules` rather than returned as fake zeros.
  */
 
@@ -18,7 +18,7 @@ const actionRepo = require('../actions/action.repository');
 const meetingRepo = require('../meetings/meeting.repository');
 const trainingRepo = require('../training/training.repository');
 
-const PENDING_MODULES = ['documents', 'notifications'];
+const PENDING_MODULES = ['documents'];
 const CLOSED_PROJECT = ['completed'];
 const DONE_DELIVERABLE = ['approved', 'completed'];
 const NEARING_COMPLETION_DAYS = 14;

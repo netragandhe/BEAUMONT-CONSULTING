@@ -33,7 +33,49 @@ const actions = require('./actions/action.routes');
 const meetings = require('./meetings/meeting.routes');
 const training = require('./training/training.routes');
 const messages = require('./messages/message.routes');
+const notifications = require('./notifications/notification.routes');
+const notificationService = require('./notifications/notification.service');
 const dashboard = require('./dashboard/dashboard.service');
+
+const DOCUMENT_VERSION_PATH = /^\/documents\/[0-9a-f-]{36}\/versions\/?$/i;
+
+// Hook POST /documents/:documentId/versions without modifying Developer 3's documents/ files.
+function notifyOnDocumentVersion(req, res, next) {
+  if (req.method !== 'POST' || !DOCUMENT_VERSION_PATH.test(req.path)) return next();
+  const origJson = res.json.bind(res);
+  res.json = (payload) => {
+    if (res.statusCode === 201 && payload?.data?.id && payload?.data?.organisationId) {
+      const doc = payload.data;
+      const db = getDb();
+      (async () => {
+        const recipients = doc.visibility === 'internal'
+          ? await notificationService.staffRecipientsForOrg(db, doc.organisationId)
+          : req.principal.userType === 'staff'
+            ? await notificationService.clientRecipientsForOrg(db, doc.organisationId, {
+              projectId: doc.projectId || null,
+              allowManagerOrgWide: true,
+            })
+            : await notificationService.staffRecipientsForOrg(db, doc.organisationId);
+        await notificationService.notify(db, {
+          userIds: recipients,
+          organisationId: doc.organisationId,
+          type: 'document.version_uploaded',
+          sourceId: doc.currentVersionId || doc.id,
+          title: 'A new document version has been uploaded',
+          linkPath: `/documents/${doc.id}`,
+          excludeUserId: req.principal.id,
+        });
+      })()
+        .catch((err) => {
+          console.error('[notifications] doc_version_notify_failed', { code: err?.code || 'NOTIFY_ERROR' });
+        })
+        .finally(() => origJson(payload));
+      return res;
+    }
+    return origJson(payload);
+  };
+  return next();
+}
 
 const router = express.Router();
 
@@ -60,12 +102,14 @@ admin.use('/staff', staffRouter);
 admin.use(projects.adminRouter);
 admin.use(deliverables.adminRouter);
 admin.use(folders.adminRouter);
+admin.use(notifyOnDocumentVersion);
 admin.use(documents.adminRouter);
 admin.use(documentReviews.adminRouter);
 admin.use(actions.adminRouter);
 admin.use(meetings.adminRouter);
 admin.use(training.adminRouter);
 admin.use(messages.adminRouter);
+admin.use(notifications.adminRouter);
 
 const auditQuery = z.object({ ...pagination, organisationId: uuid.optional(), action: z.string().max(100).optional() }).strict();
 admin.get('/audit-logs', requirePermission('audit.read'), validate({ query: auditQuery }), async (req, res) => {
@@ -102,12 +146,14 @@ client.use('/users', memberships.clientRouter);
 client.use(projects.clientRouter);
 client.use(deliverables.clientRouter);
 client.use(folders.clientRouter);
+client.use(notifyOnDocumentVersion);
 client.use(documents.clientRouter);
 client.use(documentReviews.clientRouter);
 client.use(actions.clientRouter);
 client.use(meetings.clientRouter);
 client.use(training.clientRouter);
 client.use(messages.clientRouter);
+client.use(notifications.clientRouter);
 
 router.use('/client', client);
 

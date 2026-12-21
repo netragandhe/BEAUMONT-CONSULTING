@@ -53,10 +53,28 @@ async function sendPasswordResetEmail({ to, token }) {
   });
 }
 
+async function sendNotificationEmail({ to, title, linkPath }) {
+  const normalizedPath = String(linkPath || '/').startsWith('/') ? linkPath : `/${linkPath}`;
+  const link = `${env.appBaseUrl}/#${normalizedPath}`;
+  return sendMail({
+    to,
+    subject: 'Beaumont Consulting Portal notification',
+    text: [
+      'Hello,',
+      '',
+      title,
+      `Sign in to view details: ${link}`,
+      '',
+      'For confidentiality, no document or message content is included in this email.',
+    ].join('\n'),
+  });
+}
+
 module.exports = {
   sendMail,
   sendInviteEmail,
   sendPasswordResetEmail,
+  sendNotificationEmail,
   activeTransportName: () => selectTransport().name,
   getOutbox: consoleTransport.getOutbox,
   clearOutbox: consoleTransport.clearOutbox,

@@ -61,6 +61,18 @@ const COURSE_STATUSES = Object.freeze(['draft', 'active', 'archived']);
 const TRAINING_SESSION_STATUSES = Object.freeze(['scheduled', 'completed', 'cancelled']);
 const TRAINING_BOOKING_STATUSES = Object.freeze(['booked', 'cancelled']);
 
+const NOTIFICATION_TYPES = Object.freeze([
+  'document.version_uploaded',
+  'deliverable.submitted_for_review',
+  'document.review_requested',
+  'message.new',
+  'action.assigned',
+  'meeting.scheduled',
+  'training.materials_added',
+  'deadline.deliverable_due',
+  'deadline.action_due',
+]);
+
 module.exports = {
   USER_TYPES,
   STAFF_ROLES,
@@ -80,4 +92,5 @@ module.exports = {
   COURSE_STATUSES,
   TRAINING_SESSION_STATUSES,
   TRAINING_BOOKING_STATUSES,
+  NOTIFICATION_TYPES,
 };
