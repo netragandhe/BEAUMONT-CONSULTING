@@ -5,7 +5,7 @@
  * covers only their assigned organisations and a client's covers only their own (and, for client
  * managers, only their projects).
  *
- * Sections owned by later modules (documents, actions, meetings, training, notifications) are listed in
+ * Sections owned by later modules (documents, notifications) are listed in
  * `pendingModules` rather than returned as fake zeros.
  */
 
@@ -16,8 +16,9 @@ const projectRepo = require('../projects/project.repository');
 const deliverableService = require('../deliverables/deliverable.service');
 const actionRepo = require('../actions/action.repository');
 const meetingRepo = require('../meetings/meeting.repository');
+const trainingRepo = require('../training/training.repository');
 
-const PENDING_MODULES = ['documents', 'training', 'messages', 'notifications'];
+const PENDING_MODULES = ['documents', 'notifications'];
 const CLOSED_PROJECT = ['completed'];
 const DONE_DELIVERABLE = ['approved', 'completed'];
 const NEARING_COMPLETION_DAYS = 14;
@@ -25,7 +26,22 @@ const UPCOMING_DAYS = 30;
 
 const n = (row) => Number(row?.n ?? 0);
 
-async function adminDashboard(scope) {
+async function trainingCounts(scope, principal) {
+  const bookings = () => trainingRepo.visibleBookings(scope, principal);
+  const bookingIds = bookings().select('ct_training_bookings.id');
+  const [totalBookings, attended, certificatesIssued] = await Promise.all([
+    bookings().where('ct_training_bookings.status', 'booked').count({ n: '*' }).first(),
+    getDb()('ct_attendance').whereIn('booking_id', bookingIds).andWhere('attended', true).count({ n: '*' }).first(),
+    getDb()('ct_certificates').whereIn('booking_id', bookingIds).count({ n: '*' }).first(),
+  ]);
+  return {
+    bookings: n(totalBookings),
+    attended: n(attended),
+    certificatesIssued: n(certificatesIssued),
+  };
+}
+
+async function adminDashboard(scope, principal) {
   const db = getDb();
   const orgs = applyOrgScope(db('ct_organisations'), scope, 'id');
   const orgCounts = await orgs.clone().groupBy('status').select('status').count({ n: '*' });
@@ -57,6 +73,7 @@ async function adminDashboard(scope) {
     .where('ct_meetings.status', 'scheduled')
     .where('ct_meetings.starts_at', '>=', nowSql())
     .count({ n: '*' }).first();
+  const training = await trainingCounts(scope, principal);
 
   const recent = await applyOrgScope(db('ct_audit_log as a'), scope, 'a.organisation_id')
     .whereNotNull('a.organisation_id')
@@ -81,6 +98,7 @@ async function adminDashboard(scope) {
     deliverables: { overdue: n(overdue), awaitingClientFeedback: n(awaitingClient), amendmentsRequired: n(amendmentsRequired) },
     actions: { outstanding: n(actionsOutstanding), overdue: n(actionsOverdue) },
     meetings: { upcoming: n(upcomingMeetings) },
+    training,
     recentActivity: recent.map((r) => toDto(r, ['action', 'entity_type', 'entity_id', 'organisation_id', 'organisation_name', 'actor_name', 'created_at'])),
     pendingModules: PENDING_MODULES,
   };
@@ -114,6 +132,7 @@ async function clientDashboard(principal, scope) {
     .where('ct_meetings.status', 'scheduled')
     .where('ct_meetings.starts_at', '>=', nowSql())
     .count({ n: '*' }).first();
+  const training = await trainingCounts(scope, principal);
 
   const deliverableDto = (d) => toDto(d, ['id', 'title', 'project_id', 'project_title', 'status', 'due_date']);
   return {
@@ -125,6 +144,7 @@ async function clientDashboard(principal, scope) {
     upcomingDeadlinesDays: UPCOMING_DAYS,
     actions: { outstanding: n(actionsOutstanding), overdue: n(actionsOverdue) },
     meetings: { upcoming: n(upcomingMeetings) },
+    training,
     pendingModules: PENDING_MODULES,
     generatedAt: new Date().toISOString(),
   };

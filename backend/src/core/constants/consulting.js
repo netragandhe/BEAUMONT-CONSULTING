@@ -57,6 +57,10 @@ const MEETING_STATUSES = Object.freeze(['scheduled', 'held', 'cancelled']);
 
 const PROJECT_TASK_STATUSES = Object.freeze(['open', 'done']);
 
+const COURSE_STATUSES = Object.freeze(['draft', 'active', 'archived']);
+const TRAINING_SESSION_STATUSES = Object.freeze(['scheduled', 'completed', 'cancelled']);
+const TRAINING_BOOKING_STATUSES = Object.freeze(['booked', 'cancelled']);
+
 module.exports = {
   USER_TYPES,
   STAFF_ROLES,
@@ -73,4 +77,7 @@ module.exports = {
   CLIENT_ACTION_STATUSES,
   MEETING_STATUSES,
   PROJECT_TASK_STATUSES,
+  COURSE_STATUSES,
+  TRAINING_SESSION_STATUSES,
+  TRAINING_BOOKING_STATUSES,
 };

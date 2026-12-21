@@ -11,8 +11,9 @@
  */
 
 const express = require('express');
-const { authenticate } = require('../../core/middleware/authenticate');
+const { authenticate, isStaffMfaRequired } = require('../../core/middleware/authenticate');
 const { requireUserType, requirePermission, attachScope } = require('../../core/middleware/authorize');
+const AppError = require('../../core/errors/AppError');
 const { validate } = require('../../core/middleware/validate');
 const { z, uuid, pagination } = require('./common.validation');
 const { getDb } = require('../../config/database');
@@ -30,6 +31,8 @@ const documents = require('./documents/document.routes');
 const documentReviews = require('./document-reviews/document-review.routes');
 const actions = require('./actions/action.routes');
 const meetings = require('./meetings/meeting.routes');
+const training = require('./training/training.routes');
+const messages = require('./messages/message.routes');
 const dashboard = require('./dashboard/dashboard.service');
 
 const router = express.Router();
@@ -38,10 +41,16 @@ router.use('/auth', authRoutes);
 
 // ---- Staff area ---------------------------------------------------------------------------------
 const admin = express.Router();
-admin.use(authenticate, requireUserType('staff'), attachScope);
+function enforceStaffMfa(req, res, next) {
+  if (isStaffMfaRequired() && !req.principal.mfaEnabled) {
+    return next(new AppError(403, 'MFA_REQUIRED', 'MFA setup is required before accessing staff endpoints'));
+  }
+  return next();
+}
+admin.use(authenticate, requireUserType('staff'), enforceStaffMfa, attachScope);
 
 admin.get('/dashboard', requirePermission('dashboard.admin'), async (req, res) => {
-  res.json({ data: await dashboard.adminDashboard(req.scope) });
+  res.json({ data: await dashboard.adminDashboard(req.scope, req.principal) });
 });
 
 admin.use('/organisations/:orgId/users', memberships.adminRouter);
@@ -55,6 +64,8 @@ admin.use(documents.adminRouter);
 admin.use(documentReviews.adminRouter);
 admin.use(actions.adminRouter);
 admin.use(meetings.adminRouter);
+admin.use(training.adminRouter);
+admin.use(messages.adminRouter);
 
 const auditQuery = z.object({ ...pagination, organisationId: uuid.optional(), action: z.string().max(100).optional() }).strict();
 admin.get('/audit-logs', requirePermission('audit.read'), validate({ query: auditQuery }), async (req, res) => {
@@ -95,6 +106,8 @@ client.use(documents.clientRouter);
 client.use(documentReviews.clientRouter);
 client.use(actions.clientRouter);
 client.use(meetings.clientRouter);
+client.use(training.clientRouter);
+client.use(messages.clientRouter);
 
 router.use('/client', client);
 

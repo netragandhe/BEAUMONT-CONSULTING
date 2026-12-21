@@ -2,7 +2,7 @@
 
 **Target:** the existing Beaumont MySQL database (`beaumont_dev` in local development). The existing platform schema hasn't been provided, so this design has **not** been checked against it.
 
-**Change type:** additive only. The Prisma schema defines 21 `ct_*` tables (11 core + 3 documents/folders + 1 document reviews + 2 actions + 2 meetings + 2 project updates/tasks). It doesn't read, alter or drop any existing table, and Prisma records its history in `_prisma_migrations`.
+**Change type:** additive only. The Prisma schema defines 31 `ct_*` tables (11 core + 3 documents/folders + 1 document reviews + 2 actions + 2 meetings + 2 project updates/tasks + 1 MFA recovery codes + 6 training + 3 messaging). It doesn't read, alter or drop any existing table, and Prisma records its history in `_prisma_migrations`.
 
 **Prisma schema:** `backend/prisma/schema.prisma`. Set `DATABASE_URL` in `backend/.env`; the local example targets `127.0.0.1:3307/beaumont_dev`. Run `npm run prisma:validate`, then `npm run migrate` to apply the initial migration, or `npm run migrate:deploy` to apply committed migrations.
 
@@ -42,6 +42,16 @@
 | `ct_meeting_attendees` | Meeting attendance (unique pair) | composite PK `(meeting_id, user_id)`, `attended` (`BOOLEAN`) |
 | `ct_project_updates` | Append-only project progress updates | `organisation_id`, `project_id`, `author_id`, `body`, `progress_percent` (nullable 0–100), `visible_to_client` (`BOOLEAN`, default `false`) |
 | `ct_project_tasks` | Internal staff-only project tasks | `organisation_id`, `project_id`, `title`, `assignee_id` (staff), `due_date`, `status` (`open`\|`done`) |
+| `ct_mfa_recovery_codes` | Single-use hashed MFA recovery codes | `user_id`, `code_hash` (`VARCHAR(64)` SHA-256), `used_at` |
+| `ct_courses` | Global training catalogue | `title`, `description`, `learning_objectives`, `category`, `duration_minutes`, `status` |
+| `ct_training_sessions` | Organisation training sessions | `organisation_id`, `course_id`, `trainer_id`, `starts_at`, `ends_at`, `location`, `capacity`, `status` |
+| `ct_session_materials` | Links sessions to `ct_documents` | composite PK `(session_id, document_id)` |
+| `ct_training_bookings` | Training bookings (org user or guest attendee) | `organisation_id`, `session_id`, `user_id` or `attendee_name`/`attendee_email`, `status` |
+| `ct_attendance` | Attendance records per booking | `organisation_id`, unique `booking_id`, `attended`, `recorded_by`, `recorded_at` |
+| `ct_certificates` | Issued certificates | `organisation_id`, unique `booking_id`, unique `certificate_number` (`BC-YYYY-NNNNN`), `issued_at`, `document_id` |
+| `ct_message_threads` | Threaded messaging headers | `organisation_id`, `project_id` (nullable), `document_id` (nullable), `subject` (`VARCHAR(200)`), `created_by`, `created_at`, `updated_at` |
+| `ct_messages` | Append-only messages (`utf8mb4`, max 10,000 chars) | `thread_id`, `organisation_id`, `sender_id`, `body` (`TEXT`), `created_at`; index `(thread_id, created_at)` |
+| `ct_message_reads` | Per-user thread read watermarks | composite PK `(user_id, thread_id)`, `last_read_at` |
 | `ct_audit_log` | Append-only audit trail | `actor_user_id`, `organisation_id`, `action`, `entity_type`, `entity_id`, `metadata` (JSON text with password, token and hash keys removed), `ip_address` |
 
 ## Relationships

@@ -9,6 +9,7 @@
 const { getDb } = require('../../../config/database');
 const AppError = require('../../../core/errors/AppError');
 const { audit } = require('../../../core/middleware/auditLogger');
+const mail = require('../../../core/mail');
 const { newId, nowSql, toDto } = require('../../../core/utils');
 const { createInviteToken, inviteResponse } = require('../auth/token.service');
 
@@ -73,7 +74,8 @@ async function invite(req, organisationId, body) {
     await audit(req, { action: 'client_user.invited', organisationId, entityType: 'user', entityId: id, metadata: { role: body.role } }, trx);
     return token;
   });
-  return { user: toApi(await findMember(db, organisationId, id)), invite: inviteResponse(created) };
+  const sent = await mail.sendInviteEmail({ to: body.email, token: created.raw });
+  return { user: toApi(await findMember(db, organisationId, id)), invite: inviteResponse(created, { delivery: sent.transport }) };
 }
 
 async function countActiveAdmins(db, organisationId, exceptUserId) {
@@ -139,7 +141,8 @@ async function resendInvite(req, organisationId, userId) {
     await audit(req, { action: 'client_user.invite_resent', organisationId, entityType: 'user', entityId: userId }, trx);
     return t;
   });
-  return { invite: inviteResponse(token) };
+  const sent = await mail.sendInviteEmail({ to: member.email, token: token.raw });
+  return { invite: inviteResponse(token, { delivery: sent.transport }) };
 }
 
 module.exports = { list, invite, update, resendInvite, findMember };

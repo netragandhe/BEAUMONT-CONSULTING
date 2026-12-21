@@ -41,6 +41,9 @@ Base path: `/api/consulting`. JSON only. Every route except `auth/login` and `au
 - action `status`: `open | in_progress | completed | cancelled` (clients may set `open | in_progress | completed` only)
 - meeting `status`: `scheduled | held | cancelled`
 - project task `status`: `open | done`
+- course `status`: `draft | active | archived`
+- training session `status`: `scheduled | completed | cancelled`
+- training booking `status`: `booked | cancelled`
 
 ## Auth — `/auth`
 
@@ -48,6 +51,8 @@ Base path: `/api/consulting`. JSON only. Every route except `auth/login` and `au
 |---|---|---|
 | `POST /auth/login` | `{ email, password }` | `{ token, user: Session }` |
 | `POST /auth/accept-invite` | `{ token, password }` (password ≥12 chars, letters + numbers) | `{ accepted: true }` |
+| `POST /auth/forgot-password` | `{ email }` (rate-limited) | Always `200 { message }` (generic, equalized timing) |
+| `POST /auth/reset-password` | `{ token, password }` (rate-limited; same strength rules) | `{ reset: true }`. Single-use 1h token, revokes all sessions |
 | `GET /auth/me` | — | `Session` |
 | `POST /auth/logout` | — | 204. Revokes **all** of this user's sessions. |
 
@@ -69,9 +74,9 @@ Login failures always return the same 401 message. After 5 failures the account 
 ## Staff area — `/admin` (userType `staff` only)
 
 ### Dashboard
-`GET /admin/dashboard` → `{ data: { clients: {total, active, onboarding, onHold, completed, archived}, projects: {active, nearingCompletion, nearingCompletionDays}, deliverables: {overdue, awaitingClientFeedback, amendmentsRequired}, actions: {outstanding, overdue}, meetings: {upcoming}, recentActivity: [{action, entityType, entityId, organisationId, organisationName, actorName, createdAt}], pendingModules: [..] } }`
+`GET /admin/dashboard` → `{ data: { clients: {total, active, onboarding, onHold, completed, archived}, projects: {active, nearingCompletion, nearingCompletionDays}, deliverables: {overdue, awaitingClientFeedback, amendmentsRequired}, actions: {outstanding, overdue}, meetings: {upcoming}, training: {bookings, attended, certificatesIssued}, recentActivity: [{action, entityType, entityId, organisationId, organisationName, actorName, createdAt}], pendingModules: [..] } }`
 
-Consultants and trainers get figures for their assigned organisations only. `pendingModules` lists sections not built yet (documents, training, messages, notifications). Show them as "coming soon", not as zero.
+Consultants and trainers get figures for their assigned organisations only. `pendingModules` lists sections not built yet (documents, notifications). Show them as "coming soon", not as zero.
 
 ### Organisations
 | Method & path | Permission | Notes |
@@ -93,7 +98,7 @@ Organisation fields: `id, name, registeredName, accountReference, addressLine1, 
 | `POST /admin/organisations/:orgId/users/:userId/resend-invite` | org.users.manage | → `{ invite }` |
 
 User: `{ id, email, fullName, jobTitle, phone, status, role, lastLoginAt, createdAt }`.
-Invite: `{ expiresAt, delivery: "not_sent_email_service_pending", devInviteToken? }`. **Email sending is not built.** `devInviteToken` is returned outside production only, for testing. The accept-invite screen reads `?token=` from its URL.
+Invite: `{ expiresAt, delivery: "console"\|"smtp", devInviteToken? }`. Sends a generic invite email via `backend/src/core/mail/` (console transport when `MAIL_HOST` is empty, SMTP via `nodemailer` otherwise). `devInviteToken` is returned outside production only, for testing. The accept-invite screen reads `?token=` from its URL.
 
 ### Staff assignments
 `GET | POST /admin/organisations/:orgId/staff-assignments` (POST body `{ userId }`, permission org.staff.assign), `DELETE /admin/organisations/:orgId/staff-assignments/:userId`. Returns `[{ id, userId, fullName, email, staffRole, createdAt }]`. You can't remove the organisation's lead consultant (409).
@@ -155,7 +160,7 @@ Deliverable: `{ id, organisationId, projectId, projectTitle, title, description,
 
 Feedback rules: `comment` needs non-empty `comment` and is allowed any time. `amendments_requested` (comment required) and `approved` are allowed only while status is `submitted_for_review` or `awaiting_client_feedback`, otherwise 409. `approved` also needs `client.deliverables.approve` (client_admin, client_director), otherwise 403. The resulting status is `amendments_required` or `approved`. Optional `documentVersionId` is stored on `ct_deliverable_feedback.document_version_id` and must belong to the same organisation and be visible to the caller (otherwise 404).
 
-Client dashboard: `{ welcomeName, organisation: {id, name, status, logoDocumentId}, activeProjects: [{id, title, status, progressPercent, expectedCompletionDate}], deliverablesAwaitingYourReview: [{id, title, projectId, projectTitle, status, dueDate}], upcomingDeadlines: [same], upcomingDeadlinesDays: 30, actions: {outstanding, overdue}, meetings: {upcoming}, pendingModules: [..], generatedAt }`.
+Client dashboard: `{ welcomeName, organisation: {id, name, status, logoDocumentId}, activeProjects: [{id, title, status, progressPercent, expectedCompletionDate}], deliverablesAwaitingYourReview: [{id, title, projectId, projectTitle, status, dueDate}], upcomingDeadlines: [same], upcomingDeadlinesDays: 30, actions: {outstanding, overdue}, meetings: {upcoming}, training: {bookings, attended, certificatesIssued}, pendingModules: [..], generatedAt }`.
 
 ## Example (for Developer 2)
 
@@ -219,3 +224,42 @@ Incoming `startsAt`/`endsAt` must be ISO 8601 datetimes with explicit timezone (
 | Staff | `POST /admin/meetings/:meetingId/actions` | `meeting.write`, `action.write` | Creates an action linked via `ct_actions.meeting_id` |
 | Client | `GET /client/meetings?projectId=&status=&upcoming=&page=&pageSize=` | `client.meetings.read` | Read-only; `client_manager` sees only member-project meetings (`project_id IS NULL` excluded) |
 | Client | `GET /client/meetings/:meetingId` | `client.meetings.read` | Read-only; hides internal `agendaDocument` metadata and ID |
+
+## Training (courses, sessions, materials, bookings, attendance, certificates)
+
+Trainers see and manage **only** sessions assigned to them (`trainer_id = req.principal.id`). Certificate numbers (`BC-YYYY-NNNNN`) are generated inside a transaction with `SELECT ... FOR UPDATE` and a unique index. Materials reuse Developer 3's documents service (`parseSingleFileUpload` + `documentService.upload`).
+
+| Area | Method & path | Permission |
+|---|---|---|
+| Staff | `GET /admin/courses`, `POST /admin/courses`, `PATCH /admin/courses/:courseId` | `training.course.read` / `training.course.manage` |
+| Staff | `GET /admin/training-sessions`, `GET /admin/training-sessions/:sessionId` | `training.session.read` |
+| Staff | `POST /admin/organisations/:orgId/training-sessions` | `training.session.create` (admins only) |
+| Staff | `PATCH /admin/training-sessions/:sessionId` | `training.session.manage` (trainers cannot reassign) |
+| Staff | `POST /admin/training-sessions/:sessionId/materials` | `training.session.manage` (link existing `documentId`) |
+| Staff | `POST /admin/training-sessions/:sessionId/materials/upload` | `training.session.manage`, `document.write` |
+| Staff | `POST /admin/training-sessions/:sessionId/bookings` | `training.session.manage` |
+| Staff | `PUT /admin/training-bookings/:bookingId/attendance` | `training.attendance.manage` |
+| Staff | `POST /admin/training-bookings/:bookingId/certificate` | `training.certificate.issue` |
+| Client | `GET /client/training/courses` (active only) | `client.training.read` |
+| Client | `GET /client/training/sessions`, `GET /client/training/sessions/:sessionId` | `client.training.read` |
+| Client | `POST /client/training/sessions/:sessionId/bookings` | `client.training.book` |
+| Client | `GET /client/training/certificates` | `client.training.read` |
+
+## Messaging (threads, append-only messages, read receipts)
+
+Messages are strictly append-only (no edit or delete endpoints) and support `utf8mb4` (including emoji), up to 10,000 characters. Consultants may message assigned organisations only. `client_manager` users may list, read, create and reply only on threads linked to their member projects (`projectId` required on create). Threads linked to `internal` or archived documents are hidden from clients (`404`).
+
+| Area | Method & path | Permission | Notes |
+|---|---|---|---|
+| Staff | `GET /admin/messages/threads?organisationId=&projectId=&documentId=&page=&pageSize=` | `message.read` | Returns `messageCount`, `unreadCount`, `lastMessageAt`, `lastReadAt` |
+| Staff | `POST /admin/organisations/:orgId/messages/threads` | `message.write` | Body `{ subject, body, projectId?, documentId? }` → `201` thread + `messages[0]` |
+| Staff | `GET /admin/messages/threads/:threadId` | `message.read` | Single thread summary (`404` out of scope) |
+| Staff | `GET /admin/messages/threads/:threadId/messages?page=&pageSize=` | `message.read` | Paginated oldest-first (`createdAt ASC, id ASC`) |
+| Staff | `POST /admin/messages/threads/:threadId/messages` | `message.write` | Body `{ body }` (max 10,000 chars) → `201` message |
+| Staff | `POST /admin/messages/threads/:threadId/read` | `message.read` | Marks thread read up to server UTC timestamp |
+| Client | `GET /client/messages/threads?projectId=&documentId=&page=&pageSize=` | `client.messages.read` | Own org only; `client_manager` member projects only |
+| Client | `POST /client/messages/threads` | `client.messages.write` | Rejects `organisationId` (`422`); `projectId` required for `client_manager` |
+| Client | `GET /client/messages/threads/:threadId` | `client.messages.read` | `404` if cross-tenant, non-member project, or internal document |
+| Client | `GET /client/messages/threads/:threadId/messages?page=&pageSize=` | `client.messages.read` | Paginated oldest-first |
+| Client | `POST /client/messages/threads/:threadId/messages` | `client.messages.write` | Body `{ body }` (append-only) → `201` message |
+| Client | `POST /client/messages/threads/:threadId/read` | `client.messages.read` | Marks thread read up to server UTC timestamp |

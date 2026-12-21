@@ -19,9 +19,10 @@ const AppError = require('../errors/AppError');
 
 const JWT_ALGORITHM = 'HS256';
 const JWT_AUDIENCE = 'beaumont-consulting';
+const MFA_JWT_AUDIENCE = 'beaumont-consulting-mfa';
 
 function signAccessToken(user) {
-  return jwt.sign({ tv: user.token_version }, env.jwt.secret, {
+  return jwt.sign({ tv: user.token_version, typ: 'access' }, env.jwt.secret, {
     algorithm: JWT_ALGORITHM,
     audience: JWT_AUDIENCE,
     subject: user.id,
@@ -29,8 +30,32 @@ function signAccessToken(user) {
   });
 }
 
+function signMfaPendingToken(user) {
+  return jwt.sign({ tv: user.token_version, typ: 'mfa_pending' }, env.jwt.secret, {
+    algorithm: JWT_ALGORITHM,
+    audience: MFA_JWT_AUDIENCE,
+    subject: user.id,
+    expiresIn: '5m',
+  });
+}
+
 function verifyCredentialToken(token) {
-  return jwt.verify(token, env.jwt.secret, { algorithms: [JWT_ALGORITHM], audience: JWT_AUDIENCE });
+  const claims = jwt.verify(token, env.jwt.secret, { algorithms: [JWT_ALGORITHM], audience: JWT_AUDIENCE });
+  if (claims.typ && claims.typ !== 'access') throw new Error('Invalid token type');
+  return claims;
+}
+
+function verifyMfaPendingToken(token) {
+  const claims = jwt.verify(token, env.jwt.secret, { algorithms: [JWT_ALGORITHM], audience: MFA_JWT_AUDIENCE });
+  if (claims.typ !== 'mfa_pending') throw new Error('Invalid MFA token type');
+  return claims;
+}
+
+function isStaffMfaRequired() {
+  if (process.env.MFA_REQUIRED_FOR_STAFF !== undefined) {
+    return ['1', 'true'].includes(String(process.env.MFA_REQUIRED_FOR_STAFF).toLowerCase());
+  }
+  return env.mfa.requiredForStaff;
 }
 
 /** Build the principal every route and repository relies on. Returns null when the user may not act. */
@@ -45,6 +70,7 @@ async function loadPrincipal(userId) {
     fullName: user.full_name,
     userType: user.user_type,
     tokenVersion: user.token_version,
+    mfaEnabled: Boolean(user.mfa_enabled_at),
     staffRole: null,
     clientRole: null,
     organisationId: null,
@@ -89,4 +115,11 @@ async function authenticate(req, res, next) {
   return next();
 }
 
-module.exports = { authenticate, signAccessToken, loadPrincipal };
+module.exports = {
+  authenticate,
+  signAccessToken,
+  signMfaPendingToken,
+  verifyMfaPendingToken,
+  isStaffMfaRequired,
+  loadPrincipal,
+};
