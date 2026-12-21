@@ -8,6 +8,7 @@
 const { getDb } = require('../../../config/database');
 const AppError = require('../../../core/errors/AppError');
 const { audit } = require('../../../core/middleware/auditLogger');
+const mail = require('../../../core/mail');
 const { newId, nowSql, toDto } = require('../../../core/utils');
 const { createInviteToken, inviteResponse } = require('../auth/token.service');
 
@@ -73,8 +74,9 @@ async function createStaff(req, body) {
     await audit(req, { action: 'staff.invited', entityType: 'user', entityId: id, metadata: { staffRole: body.staffRole } }, trx);
     return created;
   });
+  const sent = await mail.sendInviteEmail({ to: body.email, token: invite.raw });
   const user = await db('ct_users').where({ id }).first();
-  return { user: toApi(user), invite: inviteResponse(invite) };
+  return { user: toApi(user), invite: inviteResponse(invite, { delivery: sent.transport }) };
 }
 
 async function updateStaff(req, userId, body) {

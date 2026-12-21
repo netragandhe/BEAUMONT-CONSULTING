@@ -24,15 +24,35 @@ function loadJwtSecret() {
   return secret;
 }
 
+function loadMfaKey() {
+  if (process.env.MFA_ENCRYPTION_KEY) return process.env.MFA_ENCRYPTION_KEY.trim();
+  if (nodeEnv === 'test') return '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  return '';
+}
+
 module.exports = Object.freeze({
   nodeEnv,
   isProduction: nodeEnv === 'production',
   isTest: nodeEnv === 'test',
   port: Number(process.env.PORT || 4000),
   trustProxy: process.env.TRUST_PROXY === '1',
+  corsOrigins: Object.freeze(
+    String(process.env.CORS_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim().replace(/\/+$/, ''))
+      .filter(Boolean),
+  ),
+  rateLimitStore: (process.env.RATE_LIMIT_STORE || 'memory').trim().toLowerCase(),
+  retentionUserDays: Math.max(1, Number.parseInt(process.env.RETENTION_USER_DAYS || '365', 10) || 365),
+  appBaseUrl: (process.env.APP_BASE_URL || `http://localhost:${Number(process.env.PORT || 4000)}`).replace(/\/+$/, ''),
   jwt: Object.freeze({
     secret: loadJwtSecret(),
     expiresIn: process.env.JWT_EXPIRES_IN || '8h',
+  }),
+  mfa: Object.freeze({
+    encryptionKey: loadMfaKey(),
+    requiredForStaff: ['1', 'true'].includes(String(process.env.MFA_REQUIRED_FOR_STAFF || '').toLowerCase()),
+    issuer: process.env.MFA_ISSUER || 'Beaumont Consulting',
   }),
   db: Object.freeze({
     host: process.env.DB_HOST || '127.0.0.1',
@@ -40,6 +60,13 @@ module.exports = Object.freeze({
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME,
+  }),
+  mail: Object.freeze({
+    host: process.env.MAIL_HOST || '',
+    port: Number(process.env.MAIL_PORT || 587),
+    user: process.env.MAIL_USER || '',
+    pass: process.env.MAIL_PASS || '',
+    from: process.env.MAIL_FROM || 'no-reply@beaumont-consulting.example',
   }),
   storageRoot: process.env.STORAGE_ROOT || './private-storage',
 });

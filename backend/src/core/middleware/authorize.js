@@ -19,20 +19,34 @@ const STAFF_PERMISSIONS = {
     'dashboard.admin', 'org.read', 'org.create', 'org.update', 'org.archive', 'org.users.manage',
     'org.staff.assign', 'staff.read', 'staff.manage', 'project.read', 'project.write',
     'deliverable.read', 'deliverable.write', 'document.read', 'document.write',
-    'action.read', 'action.write', 'meeting.read', 'meeting.write', 'audit.read',
+    'action.read', 'action.write', 'meeting.read', 'meeting.write',
+    'training.course.read', 'training.course.manage', 'training.session.read', 'training.session.create',
+    'training.session.manage', 'training.attendance.manage', 'training.certificate.issue',
+    'message.read', 'message.write',
+    'audit.read',
   ],
   admin: [
     'dashboard.admin', 'org.read', 'org.create', 'org.update', 'org.archive', 'org.users.manage',
     'org.staff.assign', 'staff.read', 'project.read', 'project.write',
     'deliverable.read', 'deliverable.write', 'document.read', 'document.write',
-    'action.read', 'action.write', 'meeting.read', 'meeting.write', 'audit.read',
+    'action.read', 'action.write', 'meeting.read', 'meeting.write',
+    'training.course.read', 'training.course.manage', 'training.session.read', 'training.session.create',
+    'training.session.manage', 'training.attendance.manage', 'training.certificate.issue',
+    'message.read', 'message.write',
+    'audit.read',
   ],
   consultant: [
     'dashboard.admin', 'org.read', 'project.read', 'project.write',
     'deliverable.read', 'deliverable.write', 'document.read', 'document.write',
     'action.read', 'action.write', 'meeting.read', 'meeting.write',
+    'training.course.read', 'training.session.read',
+    'message.read', 'message.write',
   ],
-  trainer: ['dashboard.admin', 'org.read', 'document.read'], // training permissions belong to the training module (later phase)
+  trainer: [
+    'dashboard.admin', 'org.read', 'document.read',
+    'training.course.read', 'training.session.read', 'training.session.manage',
+    'training.attendance.manage', 'training.certificate.issue',
+  ],
 };
 
 const CLIENT_PERMISSIONS = {
@@ -41,20 +55,29 @@ const CLIENT_PERMISSIONS = {
     'client.projects.read', 'client.deliverables.read', 'client.deliverables.feedback', 'client.deliverables.approve',
     'client.documents.read', 'client.documents.upload', 'client.documents.review', 'client.documents.approve',
     'client.actions.read', 'client.actions.update', 'client.meetings.read',
+    'client.training.read', 'client.training.book',
+    'client.messages.read', 'client.messages.write',
   ],
   client_director: [
     'client.dashboard', 'client.org.read', 'client.users.read',
     'client.projects.read', 'client.deliverables.read', 'client.deliverables.feedback', 'client.deliverables.approve',
     'client.documents.read', 'client.documents.upload', 'client.documents.review', 'client.documents.approve',
     'client.actions.read', 'client.actions.update', 'client.meetings.read',
+    'client.training.read', 'client.training.book',
+    'client.messages.read', 'client.messages.write',
   ],
   client_manager: [
     'client.dashboard', 'client.org.read',
     'client.projects.read', 'client.deliverables.read', 'client.deliverables.feedback',
     'client.documents.read', 'client.documents.upload', 'client.documents.review',
     'client.actions.read', 'client.actions.update', 'client.meetings.read',
+    'client.training.read',
+    'client.messages.read', 'client.messages.write',
   ],
-  client_training_coordinator: ['client.dashboard', 'client.org.read', 'client.documents.read'],
+  client_training_coordinator: [
+    'client.dashboard', 'client.org.read', 'client.documents.read',
+    'client.training.read', 'client.training.book',
+  ],
 };
 
 function permissionsFor(principal) {

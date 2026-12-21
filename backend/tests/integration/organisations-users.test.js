@@ -71,7 +71,7 @@ test('invite client user -> accept invite -> login -> sees own organisation', as
   assert.equal(inv.status, 201, JSON.stringify(inv.body));
   assert.equal(inv.body.data.user.email, 'new.director@lcs.example');
   assert.equal(inv.body.data.user.status, 'invited');
-  assert.equal(inv.body.data.invite.delivery, 'not_sent_email_service_pending');
+  assert.equal(inv.body.data.invite.delivery, 'console');
   const token = inv.body.data.invite.devInviteToken;
   assert.ok(token);
 

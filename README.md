@@ -35,3 +35,9 @@ npm run dev
 One branch: `main`. Pull with `git pull --rebase origin main` before you start, change only the folders you own, make sure `npm test` passes, then push. Never force-push. Details are in [FILE_OWNERSHIP.md](docs/consulting-portal/FILE_OWNERSHIP.md).
 
 Never commit `.env` files, real credentials, or uploaded documents.
+
+## Rate Limiting & Multi-Instance Scaling
+
+By default, rate limiting uses an in-memory store (`RATE_LIMIT_STORE=memory`). That is only accurate when a **single server instance** is running. Whenever **more than one server instance** runs behind a load balancer or container orchestrator, configure a shared store (such as Redis or a MySQL-backed store) via `configureRateLimitStore()` in [`backend/src/core/middleware/rateLimiter.js`](backend/src/core/middleware/rateLimiter.js).
+
+See [docs/consulting-portal/SECURITY.md](docs/consulting-portal/SECURITY.md) for CORS, MFA, and data retention policies.

@@ -103,6 +103,23 @@ enum ProjectTaskStatus {
   done
 }
 
+enum CourseStatus {
+  draft
+  active
+  archived
+}
+
+enum TrainingSessionStatus {
+  scheduled
+  completed
+  cancelled
+}
+
+enum TrainingBookingStatus {
+  booked
+  cancelled
+}
+
 model User {
   id               String     @id @db.VarChar(36)
   email            String     @unique @db.VarChar(254)
@@ -115,11 +132,13 @@ model User {
   status           UserStatus @default(invited)
   platformUserId   String?    @map("platform_user_id") @db.VarChar(64)
   tokenVersion     Int        @default(0) @map("token_version")
-  failedLoginCount Int        @default(0) @map("failed_login_count")
-  lockedUntil      DateTime?  @map("locked_until") @db.DateTime(3)
-  lastLoginAt      DateTime?  @map("last_login_at") @db.DateTime(3)
-  createdAt        DateTime   @map("created_at") @db.DateTime(3)
-  updatedAt        DateTime   @map("updated_at") @db.DateTime(3)
+  failedLoginCount   Int       @default(0) @map("failed_login_count")
+  lockedUntil        DateTime? @map("locked_until") @db.DateTime(3)
+  lastLoginAt        DateTime? @map("last_login_at") @db.DateTime(3)
+  mfaSecretEncrypted String?   @map("mfa_secret_encrypted") @db.Text
+  mfaEnabledAt       DateTime? @map("mfa_enabled_at") @db.DateTime(3)
+  createdAt          DateTime  @map("created_at") @db.DateTime(3)
+  updatedAt          DateTime  @map("updated_at") @db.DateTime(3)
 
   membership              Membership?
   createdMemberships      Membership[]          @relation("MembershipCreator")
@@ -145,6 +164,16 @@ model User {
   meetingAttendances      MeetingAttendee[]
   authoredProjectUpdates  ProjectUpdate[]
   assignedProjectTasks    ProjectTask[]         @relation("ProjectTaskAssignee")
+  mfaRecoveryCodes        MfaRecoveryCode[]
+  createdCourses          Course[]              @relation("CourseCreator")
+  trainedSessions         TrainingSession[]     @relation("SessionTrainer")
+  createdTrainingSessions TrainingSession[]     @relation("SessionCreator")
+  trainingBookings        TrainingBooking[]     @relation("BookingUser")
+  createdTrainingBookings TrainingBooking[]     @relation("BookingCreator")
+  recordedAttendance      Attendance[]          @relation("AttendanceRecorder")
+  createdMessageThreads   MessageThread[]       @relation("ThreadCreator")
+  sentMessages            Message[]             @relation("MessageSender")
+  messageReads            MessageRead[]
 
   @@index([platformUserId])
   @@map("ct_users")
@@ -190,6 +219,12 @@ model Organisation {
   meetings         Meeting[]
   projectUpdates   ProjectUpdate[]
   projectTasks     ProjectTask[]
+  trainingSessions TrainingSession[]
+  trainingBookings TrainingBooking[]
+  attendance       Attendance[]
+  certificates     Certificate[]
+  messageThreads   MessageThread[]
+  messages         Message[]
 
   @@index([status])
   @@map("ct_organisations")
@@ -272,6 +307,7 @@ model Project {
   meetings     Meeting[]
   updates      ProjectUpdate[]
   tasks        ProjectTask[]
+  threads      MessageThread[]
 
   @@index([organisationId, status])
   @@map("ct_projects")
@@ -428,6 +464,9 @@ model Document {
   reviews      DocumentReview[]
   actionLinks  ActionDocument[]
   agendaFor    Meeting[]
+  sessionMats  SessionMaterial[]
+  certificates Certificate[]
+  threads      MessageThread[]
 
   @@index([organisationId, folderId])
   @@index([organisationId, projectId])
@@ -611,4 +650,187 @@ model ProjectTask {
   @@index([projectId, status])
   @@index([assigneeId])
   @@map("ct_project_tasks")
+}
+
+model MfaRecoveryCode {
+  id       String    @id @db.VarChar(36)
+  userId   String    @map("user_id") @db.VarChar(36)
+  codeHash String    @map("code_hash") @db.VarChar(64)
+  usedAt   DateTime? @map("used_at") @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([userId, codeHash])
+  @@map("ct_mfa_recovery_codes")
+}
+
+// Global training course catalogue.
+model Course {
+  id                 String       @id @db.VarChar(36)
+  title              String       @db.VarChar(200)
+  description        String?      @db.Text
+  learningObjectives String?      @map("learning_objectives") @db.Text
+  category           String?      @db.VarChar(100)
+  durationMinutes    Int?         @map("duration_minutes")
+  status             CourseStatus @default(active)
+  createdBy          String?      @map("created_by") @db.VarChar(36)
+  createdAt          DateTime     @map("created_at") @db.DateTime(3)
+  updatedAt          DateTime     @map("updated_at") @db.DateTime(3)
+
+  creator  User?             @relation("CourseCreator", fields: [createdBy], references: [id])
+  sessions TrainingSession[]
+
+  @@index([status, category])
+  @@map("ct_courses")
+}
+
+model TrainingSession {
+  id             String                @id @db.VarChar(36)
+  organisationId String                @map("organisation_id") @db.VarChar(36)
+  courseId       String                @map("course_id") @db.VarChar(36)
+  trainerId      String?               @map("trainer_id") @db.VarChar(36)
+  startsAt       DateTime              @map("starts_at") @db.DateTime(3)
+  endsAt         DateTime?             @map("ends_at") @db.DateTime(3)
+  location       String?               @db.VarChar(500)
+  capacity       Int?
+  status         TrainingSessionStatus @default(scheduled)
+  createdBy      String?               @map("created_by") @db.VarChar(36)
+  createdAt      DateTime              @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime              @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation      @relation(fields: [organisationId], references: [id])
+  course       Course            @relation(fields: [courseId], references: [id])
+  trainer      User?             @relation("SessionTrainer", fields: [trainerId], references: [id])
+  creator      User?             @relation("SessionCreator", fields: [createdBy], references: [id])
+  materials    SessionMaterial[]
+  bookings     TrainingBooking[]
+
+  @@index([organisationId, status, startsAt])
+  @@index([trainerId, startsAt])
+  @@index([courseId])
+  @@map("ct_training_sessions")
+}
+
+model SessionMaterial {
+  sessionId  String @map("session_id") @db.VarChar(36)
+  documentId String @map("document_id") @db.VarChar(36)
+
+  session  TrainingSession @relation(fields: [sessionId], references: [id])
+  document Document        @relation(fields: [documentId], references: [id])
+
+  @@id([sessionId, documentId])
+  @@index([documentId])
+  @@map("ct_session_materials")
+}
+
+model TrainingBooking {
+  id             String                @id @db.VarChar(36)
+  organisationId String                @map("organisation_id") @db.VarChar(36)
+  sessionId      String                @map("session_id") @db.VarChar(36)
+  userId         String?               @map("user_id") @db.VarChar(36)
+  attendeeName   String?               @map("attendee_name") @db.VarChar(150)
+  attendeeEmail  String?               @map("attendee_email") @db.VarChar(254)
+  status         TrainingBookingStatus @default(booked)
+  createdBy      String?               @map("created_by") @db.VarChar(36)
+  createdAt      DateTime              @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime              @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation    @relation(fields: [organisationId], references: [id])
+  session      TrainingSession @relation(fields: [sessionId], references: [id])
+  user         User?           @relation("BookingUser", fields: [userId], references: [id])
+  creator      User?           @relation("BookingCreator", fields: [createdBy], references: [id])
+  attendance   Attendance?
+  certificate  Certificate?
+
+  @@index([organisationId, status])
+  @@index([sessionId, status])
+  @@index([userId])
+  @@map("ct_training_bookings")
+}
+
+model Attendance {
+  id             String   @id @db.VarChar(36)
+  organisationId String   @map("organisation_id") @db.VarChar(36)
+  bookingId      String   @unique @map("booking_id") @db.VarChar(36)
+  attended       Boolean  @default(false)
+  recordedBy     String?  @map("recorded_by") @db.VarChar(36)
+  recordedAt     DateTime @map("recorded_at") @db.DateTime(3)
+
+  organisation Organisation    @relation(fields: [organisationId], references: [id])
+  booking      TrainingBooking @relation(fields: [bookingId], references: [id])
+  recorder     User?           @relation("AttendanceRecorder", fields: [recordedBy], references: [id])
+
+  @@index([organisationId])
+  @@map("ct_attendance")
+}
+
+model Certificate {
+  id                String   @id @db.VarChar(36)
+  organisationId    String   @map("organisation_id") @db.VarChar(36)
+  bookingId         String   @unique @map("booking_id") @db.VarChar(36)
+  certificateNumber String   @unique @map("certificate_number") @db.VarChar(40)
+  issuedAt          DateTime @map("issued_at") @db.DateTime(3)
+  documentId        String?  @map("document_id") @db.VarChar(36)
+
+  organisation Organisation    @relation(fields: [organisationId], references: [id])
+  booking      TrainingBooking @relation(fields: [bookingId], references: [id])
+  document     Document?       @relation(fields: [documentId], references: [id])
+
+  @@index([organisationId])
+  @@map("ct_certificates")
+}
+
+model MessageThread {
+  id             String   @id @db.VarChar(36)
+  organisationId String   @map("organisation_id") @db.VarChar(36)
+  projectId      String?  @map("project_id") @db.VarChar(36)
+  documentId     String?  @map("document_id") @db.VarChar(36)
+  subject        String   @db.VarChar(200)
+  createdBy      String   @map("created_by") @db.VarChar(36)
+  createdAt      DateTime @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation  @relation(fields: [organisationId], references: [id])
+  project      Project?      @relation(fields: [projectId], references: [id])
+  document     Document?     @relation(fields: [documentId], references: [id])
+  creator      User          @relation("ThreadCreator", fields: [createdBy], references: [id])
+  messages     Message[]
+  reads        MessageRead[]
+
+  @@index([organisationId, updatedAt])
+  @@index([projectId])
+  @@index([documentId])
+  @@map("ct_message_threads")
+}
+
+// Append-only messages (no edits or deletes). utf8mb4_unicode_ci supports full emoji.
+model Message {
+  id             String   @id @db.VarChar(36)
+  threadId       String   @map("thread_id") @db.VarChar(36)
+  organisationId String   @map("organisation_id") @db.VarChar(36)
+  senderId       String   @map("sender_id") @db.VarChar(36)
+  body           String   @db.Text
+  createdAt      DateTime @map("created_at") @db.DateTime(3)
+
+  thread       MessageThread @relation(fields: [threadId], references: [id])
+  organisation Organisation  @relation(fields: [organisationId], references: [id])
+  sender       User          @relation("MessageSender", fields: [senderId], references: [id])
+
+  @@index([threadId, createdAt])
+  @@index([organisationId])
+  @@map("ct_messages")
+}
+
+model MessageRead {
+  userId     String   @map("user_id") @db.VarChar(36)
+  threadId   String   @map("thread_id") @db.VarChar(36)
+  lastReadAt DateTime @map("last_read_at") @db.DateTime(3)
+
+  user   User          @relation(fields: [userId], references: [id])
+  thread MessageThread @relation(fields: [threadId], references: [id])
+
+  @@id([userId, threadId])
+  @@index([threadId])
+  @@map("ct_message_reads")
 }

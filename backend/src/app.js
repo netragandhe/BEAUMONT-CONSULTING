@@ -7,6 +7,7 @@ const helmet = require('helmet');
 const env = require('./config/environment');
 const routes = require('./routes');
 const { apiLimiter } = require('./core/middleware/rateLimiter');
+const { corsAllowList } = require('./core/middleware/cors');
 const { errorHandler, notFoundHandler } = require('./core/errors/errorHandler');
 
 function createApp() {
@@ -31,7 +32,7 @@ function createApp() {
   );
   app.use(express.json({ limit: '200kb' }));
   // API responses contain tenant data: never cache them in shared caches.
-  app.use('/api', (req, res, next) => {
+  app.use('/api', corsAllowList, (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();
   });
