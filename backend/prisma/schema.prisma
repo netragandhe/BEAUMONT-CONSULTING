@@ -120,6 +120,13 @@ enum TrainingBookingStatus {
   cancelled
 }
 
+enum SupportStatus {
+  open
+  in_progress
+  resolved
+  closed
+}
+
 model User {
   id               String     @id @db.VarChar(36)
   email            String     @unique @db.VarChar(254)
@@ -175,6 +182,11 @@ model User {
   sentMessages            Message[]             @relation("MessageSender")
   messageReads            MessageRead[]
   notifications           Notification[]
+  updatedSettings         Setting[]             @relation("SettingUpdater")
+  preference              UserPreference?
+  createdSupportRequests  SupportRequest[]      @relation("SupportCreator")
+  assignedSupportRequests SupportRequest[]      @relation("SupportAssignee")
+  supportReplies          SupportReply[]        @relation("SupportReplyAuthor")
 
   @@index([platformUserId])
   @@map("ct_users")
@@ -227,6 +239,8 @@ model Organisation {
   messageThreads   MessageThread[]
   messages         Message[]
   notifications    Notification[]
+  supportRequests  SupportRequest[]
+  supportReplies   SupportReply[]
 
   @@index([status])
   @@map("ct_organisations")
@@ -856,4 +870,66 @@ model Notification {
   @@index([userId, readAt], map: "ct_notifications_user_id_read_at_idx")
   @@index([organisationId], map: "ct_notifications_organisation_id_idx")
   @@map("ct_notifications")
+}
+
+model Setting {
+  key       String   @id @db.VarChar(100)
+  valueJson String   @map("value_json") @db.Text
+  updatedBy String?  @map("updated_by") @db.VarChar(36)
+  updatedAt DateTime @map("updated_at") @db.DateTime(3)
+
+  updater User? @relation("SettingUpdater", fields: [updatedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("ct_settings")
+}
+
+model UserPreference {
+  userId                String   @id @map("user_id") @db.VarChar(36)
+  notificationEmailJson String   @map("notification_email_json") @db.Text
+  updatedAt             DateTime @map("updated_at") @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("ct_user_preferences")
+}
+
+model SupportRequest {
+  id             String        @id @db.VarChar(36)
+  organisationId String        @map("organisation_id") @db.VarChar(36)
+  createdBy      String        @map("created_by") @db.VarChar(36)
+  subject        String        @db.VarChar(200)
+  body           String        @db.Text
+  category       String        @db.VarChar(40)
+  status         SupportStatus @default(open)
+  assignedTo     String?       @map("assigned_to") @db.VarChar(36)
+  createdAt      DateTime      @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime      @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator      User           @relation("SupportCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignee     User?          @relation("SupportAssignee", fields: [assignedTo], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  replies      SupportReply[]
+
+  @@index([organisationId, status], map: "ct_support_requests_org_status_idx")
+  @@index([assignedTo], map: "ct_support_requests_assigned_to_idx")
+  @@index([createdAt], map: "ct_support_requests_created_at_idx")
+  @@map("ct_support_requests")
+}
+
+// Append-only support request replies (no edits or deletes).
+model SupportReply {
+  id             String   @id @db.VarChar(36)
+  requestId      String   @map("request_id") @db.VarChar(36)
+  organisationId String   @map("organisation_id") @db.VarChar(36)
+  authorId       String   @map("author_id") @db.VarChar(36)
+  body           String   @db.Text
+  createdAt      DateTime @map("created_at") @db.DateTime(3)
+
+  request      SupportRequest @relation(fields: [requestId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  organisation Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  author       User           @relation("SupportReplyAuthor", fields: [authorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([requestId, createdAt], map: "ct_support_replies_req_created_idx")
+  @@index([organisationId], map: "ct_support_replies_organisation_id_idx")
+  @@map("ct_support_replies")
 }

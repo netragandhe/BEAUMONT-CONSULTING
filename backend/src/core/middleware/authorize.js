@@ -25,6 +25,8 @@ const STAFF_PERMISSIONS = {
     'message.read', 'message.write',
     'notification.read',
     'report.read', 'report.training.read', 'report.activity.read',
+    'settings.read', 'settings.write', 'preferences.manage',
+    'support.read', 'support.write',
     'audit.read',
   ],
   admin: [
@@ -37,6 +39,8 @@ const STAFF_PERMISSIONS = {
     'message.read', 'message.write',
     'notification.read',
     'report.read', 'report.training.read', 'report.activity.read',
+    'settings.read', 'settings.write', 'preferences.manage',
+    'support.read', 'support.write',
     'audit.read',
   ],
   consultant: [
@@ -47,6 +51,7 @@ const STAFF_PERMISSIONS = {
     'message.read', 'message.write',
     'notification.read',
     'report.read', 'report.training.read', 'report.activity.read',
+    'preferences.manage', 'support.read', 'support.write',
   ],
   trainer: [
     'dashboard.admin', 'org.read', 'document.read',
@@ -54,6 +59,7 @@ const STAFF_PERMISSIONS = {
     'training.attendance.manage', 'training.certificate.issue',
     'notification.read',
     'report.training.read',
+    'preferences.manage',
   ],
 };
 
@@ -67,6 +73,7 @@ const CLIENT_PERMISSIONS = {
     'client.messages.read', 'client.messages.write',
     'client.notifications.read',
     'client.reports.read', 'client.reports.training.read',
+    'client.preferences.manage', 'client.support.read', 'client.support.write',
   ],
   client_director: [
     'client.dashboard', 'client.org.read', 'client.users.read',
@@ -77,6 +84,7 @@ const CLIENT_PERMISSIONS = {
     'client.messages.read', 'client.messages.write',
     'client.notifications.read',
     'client.reports.read', 'client.reports.training.read',
+    'client.preferences.manage', 'client.support.read', 'client.support.write',
   ],
   client_manager: [
     'client.dashboard', 'client.org.read',
@@ -87,12 +95,14 @@ const CLIENT_PERMISSIONS = {
     'client.messages.read', 'client.messages.write',
     'client.notifications.read',
     'client.reports.read',
+    'client.preferences.manage', 'client.support.read', 'client.support.write',
   ],
   client_training_coordinator: [
     'client.dashboard', 'client.org.read', 'client.documents.read',
     'client.training.read', 'client.training.book',
     'client.notifications.read',
     'client.reports.training.read',
+    'client.preferences.manage', 'client.support.read', 'client.support.write',
   ],
 };
 

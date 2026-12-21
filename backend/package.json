@@ -25,7 +25,6 @@
     "migration:sql": "node src/scripts/print-migration-sql.js"
   },
   "dependencies": {
-    "@prisma/client": "^6.19.3",
     "bcryptjs": "^3.0.3",
     "exceljs": "^4.4.0",
     "express": "^5.3.0",
@@ -39,8 +38,14 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@prisma/client": "^6.19.3",
     "better-sqlite3": "^13.2.0",
     "prisma": "^6.19.3",
     "supertest": "^7.3.2"
+  },
+  "overrides": {
+    "unzipper": "0.12.5",
+    "uuid": "11.1.1",
+    "glob": "14.0.6"
   }
 }

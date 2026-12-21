@@ -99,7 +99,7 @@ test('sanitizeOriginalFilename strips legacy Windows directory prefixes without 
   assert.throws(() => storage.sanitizeOriginalFilename('../secret.pdf'), (err) => err.status === 422);
 });
 
-test('resolveSafePath blocks traversal, malformed keys, cross-org keys and symlink escapes', async () => {
+test('resolveSafePath blocks traversal, malformed keys, cross-org keys and symlink escapes', async (t) => {
   const validKey = storage.generateStorageKey(ORG_ID, 'pdf');
   assert.match(validKey, new RegExp(`^${ORG_ID}/[0-9a-f-]{36}\\.pdf$`));
 
@@ -114,13 +114,25 @@ test('resolveSafePath blocks traversal, malformed keys, cross-org keys and symli
   const tenantDir = path.join(tempRoot, ORG_ID);
   fs.mkdirSync(tenantDir, { recursive: true, mode: 0o700 });
   const symlinkKey = `${ORG_ID}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.txt`;
-  fs.symlinkSync(outsideFile, path.join(tempRoot, symlinkKey));
+  const symlinkPath = path.join(tempRoot, symlinkKey);
 
+  let symlinkCreated = false;
   try {
+    try {
+      fs.symlinkSync(outsideFile, symlinkPath);
+      symlinkCreated = true;
+    } catch (err) {
+      if (err && err.code === 'EPERM') {
+        t.skip('Symlink assertion skipped: symlink creation requires administrator rights or Developer Mode on Windows (EPERM)');
+        return;
+      }
+      throw err;
+    }
+
     await assert.rejects(() => storage.openReadStream(symlinkKey, ORG_ID), (err) => err.status === 404);
   } finally {
-    fs.unlinkSync(path.join(tempRoot, symlinkKey));
-    fs.unlinkSync(outsideFile);
+    if (symlinkCreated && fs.existsSync(symlinkPath)) fs.unlinkSync(symlinkPath);
+    if (fs.existsSync(outsideFile)) fs.unlinkSync(outsideFile);
   }
 });
 

@@ -71,7 +71,13 @@ const NOTIFICATION_TYPES = Object.freeze([
   'training.materials_added',
   'deadline.deliverable_due',
   'deadline.action_due',
+  'support.request_created',
+  'support.reply_added',
+  'support.status_changed',
 ]);
+
+const SUPPORT_STATUSES = Object.freeze(['open', 'in_progress', 'resolved', 'closed']);
+const SUPPORT_CATEGORIES = Object.freeze(['general', 'technical', 'billing', 'training', 'documents', 'access']);
 
 module.exports = {
   USER_TYPES,
@@ -93,4 +99,6 @@ module.exports = {
   TRAINING_SESSION_STATUSES,
   TRAINING_BOOKING_STATUSES,
   NOTIFICATION_TYPES,
+  SUPPORT_STATUSES,
+  SUPPORT_CATEGORIES,
 };
