@@ -484,6 +484,7 @@ function Portal({ user, token, pathname, onNavigate, onLogout }) {
               onNavigate={onNavigate}
               canCreate={permissions.has("org.create")}
               canUpdate={permissions.has("org.update")}
+              canArchive={permissions.has("org.archive")}
               canManageUsers={permissions.has("org.users.manage")}
               canAssignStaff={permissions.has("org.staff.assign")}
               canReadStaff={permissions.has("staff.read")}
@@ -623,13 +624,15 @@ function organisationPayload(form) {
   };
 }
 
-function OrganisationManagement({ token, screen, onNavigate, canCreate, canUpdate, canManageUsers, canAssignStaff, canReadStaff }) {
+function OrganisationManagement({ token, screen, onNavigate, canCreate, canUpdate, canArchive, canManageUsers, canAssignStaff, canReadStaff }) {
   const [searchText, setSearchText] = useState("");
   const [filters, setFilters] = useState({ search: "", status: "" });
   const [page, setPage] = useState(1);
   const [reloadCount, setReloadCount] = useState(0);
   const [listState, setListState] = useState({ status: "loading", rows: [], meta: null, error: "" });
   const [notice, setNotice] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [archivingId, setArchivingId] = useState("");
 
   useEffect(() => {
     if (screen.type !== "list") return undefined;
@@ -678,6 +681,28 @@ function OrganisationManagement({ token, screen, onNavigate, canCreate, canUpdat
     setPage(1);
     setReloadCount((count) => count + 1);
     setNotice(`Organisation ${action} successfully.`);
+    setActionError("");
+  }
+
+  async function handleArchive(organisation) {
+    if (!window.confirm(`Archive "${organisation.name}"? Its client users will no longer be able to sign in.`)) {
+      return;
+    }
+    setArchivingId(organisation.id);
+    setActionError("");
+    setNotice("");
+    try {
+      await apiRequest(`/admin/organisations/${encodeURIComponent(organisation.id)}/archive`, {
+        token,
+        method: "POST",
+      });
+      setNotice(`Organisation "${organisation.name}" archived.`);
+      setReloadCount((count) => count + 1);
+    } catch (error) {
+      setActionError(error.message);
+    } finally {
+      setArchivingId("");
+    }
   }
 
   if (screen.type === "detail") {
@@ -775,6 +800,7 @@ function OrganisationManagement({ token, screen, onNavigate, canCreate, canUpdat
         </div>
       </div>
 
+      {actionError && <div className="alert alert-error organisation-notice" role="alert">{actionError}</div>}
       {notice && <div className="notice organisation-notice" role="status">{notice}</div>}
 
       <section className="panel table-panel">
@@ -792,7 +818,7 @@ function OrganisationManagement({ token, screen, onNavigate, canCreate, canUpdat
                     <th scope="col">Account reference</th>
                     <th scope="col">Main contact</th>
                     <th scope="col">Status</th>
-                    <th scope="col"><span className="visually-hidden">Actions</span></th>
+                    <th scope="col" className="table-actions-head">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -809,19 +835,47 @@ function OrganisationManagement({ token, screen, onNavigate, canCreate, canUpdat
                       <td>
                         <div className="organisation-row-actions">
                           <button
-                            className="button button-secondary button-small"
+                            className="icon-action-btn icon-action-view"
                             type="button"
+                            aria-label={`View ${organisation.name}`}
+                            title="View"
                             onClick={() => onNavigate(`/organisations/${encodeURIComponent(organisation.id)}`)}
                           >
-                            View
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                              <circle cx="12" cy="12" r="3" />
+                            </svg>
                           </button>
                           {canUpdate && (
                             <button
-                              className="button button-secondary button-small"
+                              className="icon-action-btn icon-action-edit"
                               type="button"
+                              aria-label={`Edit ${organisation.name}`}
+                              title="Edit"
                               onClick={() => onNavigate(`/organisations/${encodeURIComponent(organisation.id)}/edit`)}
                             >
-                              Edit
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                            </button>
+                          )}
+                          {canArchive && (
+                            <button
+                              className="icon-action-btn icon-action-danger"
+                              type="button"
+                              disabled={organisation.status === "archived" || archivingId === organisation.id}
+                              aria-label={organisation.status === "archived" ? `${organisation.name} is archived` : `Archive ${organisation.name}`}
+                              title={organisation.status === "archived" ? "Already archived" : "Archive / Delete"}
+                              onClick={() => handleArchive(organisation)}
+                            >
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M3 6h18" />
+                                <path d="M8 6V4h8v2" />
+                                <path d="M19 6l-1 14H6L5 6" />
+                                <path d="M10 11v6" />
+                                <path d="M14 11v6" />
+                              </svg>
                             </button>
                           )}
                         </div>
