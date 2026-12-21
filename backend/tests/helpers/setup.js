@@ -9,12 +9,39 @@ const request = require('supertest');
 const bcrypt = require('bcryptjs');
 const { createApp } = require('../../src/app');
 const { getDb, closeDb } = require('../../src/config/database');
+const { assertSafeTestDatabase } = require('../../src/database/knexfile');
 const { newId, nowSql, todaySql } = require('../../src/core/utils');
 
 const PASSWORD = 'TestPassword123';
 
+async function resetMysqlTestDatabase(db) {
+  const [dbRows] = await db.raw('SELECT DATABASE() AS db_name');
+  const activeDb = dbRows?.[0]?.db_name;
+  // Hard safety guard: never drop tables unless the connected database explicitly ends in _test.
+  assertSafeTestDatabase(activeDb);
+
+  const [tables] = await db.raw(
+    "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'ct\\_%'",
+  );
+  if (tables.length) {
+    await db.raw('SET FOREIGN_KEY_CHECKS = 0');
+    try {
+      for (const row of tables) {
+        const name = row.TABLE_NAME;
+        if (!/^ct_[a-z0-9_]+$/i.test(name)) continue;
+        await db.raw(`DROP TABLE IF EXISTS \`${name}\``);
+      }
+    } finally {
+      await db.raw('SET FOREIGN_KEY_CHECKS = 1');
+    }
+  }
+}
+
 async function setup() {
   const db = getDb();
+  if (String(process.env.TEST_DB || '').toLowerCase() === 'mysql') {
+    await resetMysqlTestDatabase(db);
+  }
   await db.migrate.latest();
   const app = createApp();
   const hash = await bcrypt.hash(PASSWORD, 4);

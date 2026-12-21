@@ -203,8 +203,8 @@ model Organisation {
   createdAt            DateTime           @map("created_at") @db.DateTime(3)
   updatedAt            DateTime           @map("updated_at") @db.DateTime(3)
 
-  leadConsultant   User?                 @relation("LeadConsultant", fields: [assignedConsultantId], references: [id])
-  creator          User?                 @relation("OrganisationCreator", fields: [createdBy], references: [id])
+  leadConsultant   User?                 @relation("LeadConsultant", fields: [assignedConsultantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator          User?                 @relation("OrganisationCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   memberships      Membership[]
   staffAssignments StaffAssignment[]
   projects         Project[]
@@ -241,9 +241,9 @@ model Membership {
   createdAt      DateTime   @map("created_at") @db.DateTime(3)
   updatedAt      DateTime   @map("updated_at") @db.DateTime(3)
 
-  organisation Organisation @relation(fields: [organisationId], references: [id])
-  user         User         @relation(fields: [userId], references: [id])
-  creator      User?        @relation("MembershipCreator", fields: [createdBy], references: [id])
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator      User?        @relation("MembershipCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([organisationId])
   @@map("ct_memberships")
@@ -256,9 +256,9 @@ model StaffAssignment {
   createdBy      String?  @map("created_by") @db.VarChar(36)
   createdAt      DateTime @map("created_at") @db.DateTime(3)
 
-  organisation Organisation @relation(fields: [organisationId], references: [id])
-  user         User         @relation("AssignedStaff", fields: [userId], references: [id])
-  creator      User?        @relation("AssignmentCreator", fields: [createdBy], references: [id])
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user         User         @relation("AssignedStaff", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator      User?        @relation("AssignmentCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([organisationId, userId])
   @@index([userId])
@@ -274,7 +274,7 @@ model UserToken {
   usedAt    DateTime?    @map("used_at") @db.DateTime(3)
   createdAt DateTime     @map("created_at") @db.DateTime(3)
 
-  user User @relation(fields: [userId], references: [id])
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([userId])
   @@map("ct_user_tokens")
@@ -297,9 +297,9 @@ model Project {
   createdAt              DateTime      @map("created_at") @db.DateTime(3)
   updatedAt              DateTime      @map("updated_at") @db.DateTime(3)
 
-  organisation Organisation    @relation(fields: [organisationId], references: [id])
-  consultant   User?           @relation("ProjectConsultant", fields: [consultantId], references: [id])
-  creator      User?           @relation("ProjectCreator", fields: [createdBy], references: [id])
+  organisation Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  consultant   User?           @relation("ProjectConsultant", fields: [consultantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator      User?           @relation("ProjectCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   members      ProjectMember[]
   milestones   Milestone[]
   deliverables Deliverable[]
@@ -322,9 +322,9 @@ model ProjectMember {
   userId         String   @map("user_id") @db.VarChar(36)
   createdAt      DateTime @map("created_at") @db.DateTime(3)
 
-  organisation Organisation @relation(fields: [organisationId], references: [id])
-  project      Project      @relation(fields: [projectId], references: [id])
-  user         User         @relation(fields: [userId], references: [id])
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project      Project      @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([projectId, userId])
   @@index([organisationId])
@@ -344,8 +344,8 @@ model Milestone {
   createdAt      DateTime  @map("created_at") @db.DateTime(3)
   updatedAt      DateTime  @map("updated_at") @db.DateTime(3)
 
-  organisation Organisation @relation(fields: [organisationId], references: [id])
-  project      Project      @relation(fields: [projectId], references: [id])
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project      Project      @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([organisationId])
   @@index([projectId])
@@ -366,10 +366,10 @@ model Deliverable {
   createdAt      DateTime          @map("created_at") @db.DateTime(3)
   updatedAt      DateTime          @map("updated_at") @db.DateTime(3)
 
-  organisation Organisation          @relation(fields: [organisationId], references: [id])
-  project      Project               @relation(fields: [projectId], references: [id])
-  consultant   User?                 @relation("DeliverableConsultant", fields: [consultantId], references: [id])
-  creator      User?                 @relation("DeliverableCreator", fields: [createdBy], references: [id])
+  organisation Organisation          @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project      Project               @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  consultant   User?                 @relation("DeliverableConsultant", fields: [consultantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator      User?                 @relation("DeliverableCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   feedback     DeliverableFeedback[]
   documents    Document[]
 
@@ -388,9 +388,9 @@ model DeliverableFeedback {
   documentVersionId String?          @map("document_version_id") @db.VarChar(36)
   createdAt         DateTime         @map("created_at") @db.DateTime(3)
 
-  organisation Organisation @relation(fields: [organisationId], references: [id])
-  deliverable  Deliverable  @relation(fields: [deliverableId], references: [id])
-  user         User         @relation(fields: [userId], references: [id])
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  deliverable  Deliverable  @relation(fields: [deliverableId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([organisationId])
   @@index([deliverableId])
@@ -425,11 +425,11 @@ model Folder {
   createdAt      DateTime  @map("created_at") @db.DateTime(3)
   updatedAt      DateTime  @map("updated_at") @db.DateTime(3)
 
-  organisation Organisation @relation(fields: [organisationId], references: [id])
-  parent       Folder?      @relation("FolderHierarchy", fields: [parentId], references: [id])
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  parent       Folder?      @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   children     Folder[]     @relation("FolderHierarchy")
-  project      Project?     @relation(fields: [projectId], references: [id])
-  creator      User?        @relation("FolderCreator", fields: [createdBy], references: [id])
+  project      Project?     @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator      User?        @relation("FolderCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   documents    Document[]
 
   @@index([organisationId, parentId])
@@ -456,12 +456,12 @@ model Document {
   createdAt            DateTime           @map("created_at") @db.DateTime(3)
   updatedAt            DateTime           @map("updated_at") @db.DateTime(3)
 
-  organisation Organisation      @relation(fields: [organisationId], references: [id])
-  folder       Folder?           @relation(fields: [folderId], references: [id])
-  project      Project?          @relation(fields: [projectId], references: [id])
-  deliverable  Deliverable?      @relation(fields: [deliverableId], references: [id])
-  creator      User?             @relation("DocumentCreator", fields: [createdBy], references: [id])
-  updater      User?             @relation("DocumentUpdater", fields: [updatedBy], references: [id])
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  folder       Folder?           @relation(fields: [folderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project      Project?          @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  deliverable  Deliverable?      @relation(fields: [deliverableId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator      User?             @relation("DocumentCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updater      User?             @relation("DocumentUpdater", fields: [updatedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   versions     DocumentVersion[]
   reviews      DocumentReview[]
   actionLinks  ActionDocument[]
@@ -493,9 +493,9 @@ model DocumentVersion {
   uploadedBy       String?  @map("uploaded_by") @db.VarChar(36)
   createdAt        DateTime @map("created_at") @db.DateTime(3)
 
-  organisation Organisation @relation(fields: [organisationId], references: [id])
-  document     Document     @relation(fields: [documentId], references: [id])
-  uploader     User?        @relation("DocumentVersionUploader", fields: [uploadedBy], references: [id])
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  document     Document     @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  uploader     User?        @relation("DocumentVersionUploader", fields: [uploadedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   reviews      DocumentReview[]
 
   @@unique([documentId, versionNumber])
@@ -515,10 +515,10 @@ model DocumentReview {
   comment           String?              @db.Text
   createdAt         DateTime             @map("created_at") @db.DateTime(3)
 
-  organisation    Organisation    @relation(fields: [organisationId], references: [id])
-  document        Document        @relation(fields: [documentId], references: [id])
-  documentVersion DocumentVersion @relation(fields: [documentVersionId], references: [id])
-  user            User            @relation(fields: [userId], references: [id])
+  organisation    Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  document        Document        @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  documentVersion DocumentVersion @relation(fields: [documentVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user            User            @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([organisationId])
   @@index([documentId, createdAt])
@@ -542,11 +542,11 @@ model Action {
   createdAt         DateTime     @map("created_at") @db.DateTime(3)
   updatedAt         DateTime     @map("updated_at") @db.DateTime(3)
 
-  organisation    Organisation     @relation(fields: [organisationId], references: [id])
-  project         Project?         @relation(fields: [projectId], references: [id])
-  meeting         Meeting?         @relation(fields: [meetingId], references: [id])
-  responsibleUser User?            @relation("ActionResponsible", fields: [responsibleUserId], references: [id])
-  creator         User?            @relation("ActionCreator", fields: [createdBy], references: [id])
+  organisation    Organisation     @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project         Project?         @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  meeting         Meeting?         @relation(fields: [meetingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  responsibleUser User?            @relation("ActionResponsible", fields: [responsibleUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator         User?            @relation("ActionCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   documentLinks   ActionDocument[]
 
   @@index([organisationId, status, dueDate])
@@ -560,8 +560,8 @@ model ActionDocument {
   actionId   String @map("action_id") @db.VarChar(36)
   documentId String @map("document_id") @db.VarChar(36)
 
-  action   Action   @relation(fields: [actionId], references: [id])
-  document Document @relation(fields: [documentId], references: [id])
+  action   Action   @relation(fields: [actionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  document Document @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([actionId, documentId])
   @@index([documentId])
@@ -585,10 +585,10 @@ model Meeting {
   createdAt        DateTime      @map("created_at") @db.DateTime(3)
   updatedAt        DateTime      @map("updated_at") @db.DateTime(3)
 
-  organisation   Organisation      @relation(fields: [organisationId], references: [id])
-  project        Project?          @relation(fields: [projectId], references: [id])
-  agendaDocument Document?         @relation(fields: [agendaDocumentId], references: [id])
-  creator        User?             @relation("MeetingCreator", fields: [createdBy], references: [id])
+  organisation   Organisation      @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project        Project?          @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  agendaDocument Document?         @relation(fields: [agendaDocumentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator        User?             @relation("MeetingCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   attendees      MeetingAttendee[]
   actions        Action[]
 
@@ -603,8 +603,8 @@ model MeetingAttendee {
   userId    String  @map("user_id") @db.VarChar(36)
   attended  Boolean @default(false)
 
-  meeting Meeting @relation(fields: [meetingId], references: [id])
-  user    User    @relation(fields: [userId], references: [id])
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([meetingId, userId])
   @@index([userId])
@@ -622,9 +622,9 @@ model ProjectUpdate {
   visibleToClient Boolean  @default(false) @map("visible_to_client")
   createdAt       DateTime @map("created_at") @db.DateTime(3)
 
-  organisation Organisation @relation(fields: [organisationId], references: [id])
-  project      Project      @relation(fields: [projectId], references: [id])
-  author       User         @relation(fields: [authorId], references: [id])
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project      Project      @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  author       User         @relation(fields: [authorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([organisationId])
   @@index([projectId, createdAt])
@@ -644,9 +644,9 @@ model ProjectTask {
   createdAt      DateTime          @map("created_at") @db.DateTime(3)
   updatedAt      DateTime          @map("updated_at") @db.DateTime(3)
 
-  organisation Organisation @relation(fields: [organisationId], references: [id])
-  project      Project      @relation(fields: [projectId], references: [id])
-  assignee     User?        @relation("ProjectTaskAssignee", fields: [assigneeId], references: [id])
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project      Project      @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignee     User?        @relation("ProjectTaskAssignee", fields: [assigneeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([organisationId, status])
   @@index([projectId, status])
@@ -660,7 +660,7 @@ model MfaRecoveryCode {
   codeHash String    @map("code_hash") @db.VarChar(64)
   usedAt   DateTime? @map("used_at") @db.DateTime(3)
 
-  user User @relation(fields: [userId], references: [id])
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([userId])
   @@index([userId, codeHash])
@@ -680,7 +680,7 @@ model Course {
   createdAt          DateTime     @map("created_at") @db.DateTime(3)
   updatedAt          DateTime     @map("updated_at") @db.DateTime(3)
 
-  creator  User?             @relation("CourseCreator", fields: [createdBy], references: [id])
+  creator  User?             @relation("CourseCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   sessions TrainingSession[]
 
   @@index([status, category])
@@ -701,10 +701,10 @@ model TrainingSession {
   createdAt      DateTime              @map("created_at") @db.DateTime(3)
   updatedAt      DateTime              @map("updated_at") @db.DateTime(3)
 
-  organisation Organisation      @relation(fields: [organisationId], references: [id])
-  course       Course            @relation(fields: [courseId], references: [id])
-  trainer      User?             @relation("SessionTrainer", fields: [trainerId], references: [id])
-  creator      User?             @relation("SessionCreator", fields: [createdBy], references: [id])
+  organisation Organisation      @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  course       Course            @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  trainer      User?             @relation("SessionTrainer", fields: [trainerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator      User?             @relation("SessionCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   materials    SessionMaterial[]
   bookings     TrainingBooking[]
 
@@ -718,8 +718,8 @@ model SessionMaterial {
   sessionId  String @map("session_id") @db.VarChar(36)
   documentId String @map("document_id") @db.VarChar(36)
 
-  session  TrainingSession @relation(fields: [sessionId], references: [id])
-  document Document        @relation(fields: [documentId], references: [id])
+  session  TrainingSession @relation(fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  document Document        @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([sessionId, documentId])
   @@index([documentId])
@@ -738,10 +738,10 @@ model TrainingBooking {
   createdAt      DateTime              @map("created_at") @db.DateTime(3)
   updatedAt      DateTime              @map("updated_at") @db.DateTime(3)
 
-  organisation Organisation    @relation(fields: [organisationId], references: [id])
-  session      TrainingSession @relation(fields: [sessionId], references: [id])
-  user         User?           @relation("BookingUser", fields: [userId], references: [id])
-  creator      User?           @relation("BookingCreator", fields: [createdBy], references: [id])
+  organisation Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  session      TrainingSession @relation(fields: [sessionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user         User?           @relation("BookingUser", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator      User?           @relation("BookingCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   attendance   Attendance?
   certificate  Certificate?
 
@@ -759,9 +759,9 @@ model Attendance {
   recordedBy     String?  @map("recorded_by") @db.VarChar(36)
   recordedAt     DateTime @map("recorded_at") @db.DateTime(3)
 
-  organisation Organisation    @relation(fields: [organisationId], references: [id])
-  booking      TrainingBooking @relation(fields: [bookingId], references: [id])
-  recorder     User?           @relation("AttendanceRecorder", fields: [recordedBy], references: [id])
+  organisation Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  booking      TrainingBooking @relation(fields: [bookingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recorder     User?           @relation("AttendanceRecorder", fields: [recordedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([organisationId])
   @@map("ct_attendance")
@@ -775,9 +775,9 @@ model Certificate {
   issuedAt          DateTime @map("issued_at") @db.DateTime(3)
   documentId        String?  @map("document_id") @db.VarChar(36)
 
-  organisation Organisation    @relation(fields: [organisationId], references: [id])
-  booking      TrainingBooking @relation(fields: [bookingId], references: [id])
-  document     Document?       @relation(fields: [documentId], references: [id])
+  organisation Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  booking      TrainingBooking @relation(fields: [bookingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  document     Document?       @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([organisationId])
   @@map("ct_certificates")
@@ -793,10 +793,10 @@ model MessageThread {
   createdAt      DateTime @map("created_at") @db.DateTime(3)
   updatedAt      DateTime @map("updated_at") @db.DateTime(3)
 
-  organisation Organisation  @relation(fields: [organisationId], references: [id])
-  project      Project?      @relation(fields: [projectId], references: [id])
-  document     Document?     @relation(fields: [documentId], references: [id])
-  creator      User          @relation("ThreadCreator", fields: [createdBy], references: [id])
+  organisation Organisation  @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  project      Project?      @relation(fields: [projectId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  document     Document?     @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator      User          @relation("ThreadCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   messages     Message[]
   reads        MessageRead[]
 
@@ -815,9 +815,9 @@ model Message {
   body           String   @db.Text
   createdAt      DateTime @map("created_at") @db.DateTime(3)
 
-  thread       MessageThread @relation(fields: [threadId], references: [id])
-  organisation Organisation  @relation(fields: [organisationId], references: [id])
-  sender       User          @relation("MessageSender", fields: [senderId], references: [id])
+  thread       MessageThread @relation(fields: [threadId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  organisation Organisation  @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sender       User          @relation("MessageSender", fields: [senderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([threadId, createdAt])
   @@index([organisationId])
@@ -829,8 +829,8 @@ model MessageRead {
   threadId   String   @map("thread_id") @db.VarChar(36)
   lastReadAt DateTime @map("last_read_at") @db.DateTime(3)
 
-  user   User          @relation(fields: [userId], references: [id])
-  thread MessageThread @relation(fields: [threadId], references: [id])
+  user   User          @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  thread MessageThread @relation(fields: [threadId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@id([userId, threadId])
   @@index([threadId])
@@ -849,8 +849,8 @@ model Notification {
   readAt         DateTime? @map("read_at") @db.DateTime(3)
   createdAt      DateTime  @map("created_at") @db.DateTime(3)
 
-  user         User         @relation(fields: [userId], references: [id])
-  organisation Organisation @relation(fields: [organisationId], references: [id])
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@unique([userId, type, sourceId, dedupeDate], map: "ct_notifications_user_type_src_date_uq")
   @@index([userId, readAt], map: "ct_notifications_user_id_read_at_idx")

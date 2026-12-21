@@ -20,6 +20,7 @@
     "knex:migrate:status": "knex --knexfile src/database/knexfile.js migrate:status",
     "seed:dev": "knex --knexfile src/database/knexfile.js seed:run",
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
+    "test:mysql": "node -e \"process.env.TEST_DB='mysql'; const cp=require('node:child_process'); const r=cp.spawnSync(process.execPath,['--test','--test-concurrency=1','tests/**/*.test.js'],{stdio:'inherit',env:process.env}); process.exit(r.status??1);\"",
     "create-super-admin": "node src/scripts/create-super-admin.js",
     "migration:sql": "node src/scripts/print-migration-sql.js"
   },
