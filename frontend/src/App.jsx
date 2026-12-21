@@ -564,6 +564,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
 
           return (
             <div className="portal">
+              {menuOpen && <div className="mobile-nav-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
               <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
                 <div className="sidebar-brand">
                   <span className="brand-mark">B</span>
