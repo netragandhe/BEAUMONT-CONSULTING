@@ -223,6 +223,61 @@ tbody tr:hover { background: #fcfdff; }
 .organisation-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .organisation-title h2 { margin: 0; color: #27344e; font-family: "Manrope", sans-serif; font-size: 17px; }
 .organisation-details p { margin: 7px 0 0; color: #8994a7; font-size: 11px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.organisation-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 17px; }
+.organisation-search, .organisation-toolbar-actions { display: flex; align-items: center; gap: 8px; }
+.organisation-search { flex: 1; }
+.organisation-search .organisation-control { max-width: 370px; }
+.organisation-toolbar-actions { justify-content: flex-end; }
+.organisation-control { width: 100%; min-width: 0; min-height: 42px; padding: 0 12px; border: 1px solid #dfe4ed; border-radius: 8px; outline: none; color: var(--ink); background: #fff; font: inherit; font-size: 12px; }
+.organisation-control:focus { border-color: #7088ed; box-shadow: 0 0 0 3px #7189ed1c; }
+.organisation-control[aria-invalid="true"] { border-color: #c65a5a; }
+.organisation-notice { margin: 0 0 16px; }
+.organisation-row-actions { display: flex; align-items: center; gap: 6px; }
+.organisation-pagination { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 17px; border-top: 1px solid #edf0f4; color: #8993a6; font-size: 10px; }
+.organisation-pagination-actions { display: flex; align-items: center; gap: 10px; }
+.organisation-detail-panel { padding: 22px; }
+.organisation-detail-actions { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 20px; }
+.organisation-detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; margin: 0; }
+.organisation-detail-field { min-width: 0; padding: 14px 0; border-top: 1px solid #f0f2f6; }
+.organisation-detail-field dt { margin-bottom: 6px; color: #8993a6; font-size: 10px; font-weight: 600; }
+.organisation-detail-field dd { margin: 0; color: #39465f; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; white-space: pre-wrap; }
+.organisation-form { padding: 22px; }
+.organisation-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 17px; }
+.organisation-form-field { display: flex; flex-direction: column; min-width: 0; gap: 7px; }
+.organisation-form-field > label { color: #35425a; font-size: 11px; font-weight: 700; }
+.organisation-form-field > label span { color: #a23e3e; }
+.organisation-form-field-wide { grid-column: 1 / -1; }
+.organisation-textarea { min-height: 90px; padding: 10px 12px; resize: vertical; }
+.organisation-field-error { color: #a23e3e; font-size: 10px; line-height: 1.4; }
+.organisation-form-error { margin: 0 0 16px; }
+.organisation-form-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 22px; padding-top: 18px; border-top: 1px solid #edf0f4; }
+.org-subpanel { margin-top: 18px; padding: 22px; overflow: hidden; }
+.org-subpanel-heading { margin-bottom: 16px; }
+.org-subpanel-alert { margin-bottom: 14px; }
+.org-inline-form { margin-bottom: 18px; padding: 18px; border: 1px solid #e9edf3; border-radius: 10px; background: #fbfcfe; }
+.org-inline-form h3 { margin: 0 0 14px; color: #27344e; font-family: "Manrope", sans-serif; font-size: 13px; }
+.staff-assign-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+.staff-assign-bar .organisation-control { max-width: 380px; }
+.lead-badge { margin-left: 8px; }
+.invite-delivery-notice { margin-bottom: 16px; align-items: flex-start; }
+.invite-delivery-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.invite-delivery-meta { color: #566789; font-size: 11px; }
+.invite-dev-link-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.invite-dev-code { padding: 3px 7px; border-radius: 5px; background: #fff; border: 1px solid #d9e3ff; color: #27344e; font-size: 11px; word-break: break-all; }
+.invite-field-error { margin-top: -16px; margin-bottom: 16px; }
+.invite-success-box { display: flex; flex-direction: column; gap: 16px; }
+.invite-back-button { width: 100%; margin-top: 10px; }
+.demo-access { margin-top: 22px; padding: 14px; border: 1px solid #e4e9f2; border-radius: 10px; background: #f8faff; }
+.demo-access-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.demo-access-pass { color: #78839a; font-size: 10px; }
+.demo-access-pass code { padding: 1px 5px; border-radius: 4px; background: #eef1f8; color: #35425a; font-size: 10px; }
+.demo-access-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.demo-access-btn { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 10px; border: 1px solid #dce2ed; border-radius: 7px; background: #fff; color: #17233b; text-align: left; transition: border-color .15s, background .15s; }
+.demo-access-btn:hover:not(:disabled) { border-color: #6e8aff; background: #f3f6ff; }
+.demo-access-btn:disabled { opacity: .65; cursor: wait; }
+.demo-access-btn strong { font-size: 11px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.demo-access-btn span { font-size: 9px; font-weight: 700; color: #4968df; background: #eef1ff; padding: 2px 6px; border-radius: 999px; flex: 0 0 auto; }
 
 .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; gap: 14px; color: #7e899e; font-size: 12px; }
 .loading-brand { margin-bottom: 15px; }
@@ -259,6 +314,13 @@ tbody tr:hover { background: #fcfdff; }
   .stat-card { min-height: 140px; }
   .dashboard-grid { grid-template-columns: 1fr; }
   .pending-panel, .review-panel { grid-column: auto; }
+  .organisation-toolbar { align-items: stretch; flex-direction: column; }
+  .organisation-search { flex-wrap: wrap; }
+  .organisation-search .organisation-control { max-width: none; flex: 1 1 100%; }
+  .organisation-toolbar-actions { justify-content: space-between; flex-wrap: wrap; }
+  .organisation-toolbar-actions .organisation-control { flex: 1 1 150px; }
+  .organisation-detail-grid, .organisation-form-grid { grid-template-columns: 1fr; }
+  .organisation-form-field-wide { grid-column: auto; }
 }
 
 @media (max-width: 430px) {
@@ -271,4 +333,8 @@ tbody tr:hover { background: #fcfdff; }
   .activity-panel, .project-panel, .review-panel, .pending-panel { padding: 15px; }
   .page-heading h1 { font-size: 24px; }
   .organisation-card { align-items: flex-start; padding: 17px; }
+  .organisation-detail-panel, .organisation-form { padding: 16px; }
+  .organisation-detail-actions, .organisation-pagination { align-items: stretch; flex-direction: column; }
+  .organisation-pagination-actions { justify-content: space-between; }
+  .organisation-row-actions { flex-wrap: wrap; }
 }
