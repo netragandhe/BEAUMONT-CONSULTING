@@ -72,6 +72,61 @@ adminRouter.delete(
   },
 );
 
+adminRouter.get(
+  '/projects/:projectId/updates',
+  requirePermission('project.read'),
+  validate({ params: v.projectIdParam }),
+  async (req, res) => {
+    res.json({ data: await service.listUpdates(req.scope, req.valid.params.projectId) });
+  },
+);
+
+adminRouter.post(
+  '/projects/:projectId/updates',
+  requirePermission('project.write'),
+  validate({ params: v.projectIdParam, body: v.createProjectUpdate }),
+  async (req, res) => {
+    res.status(201).json({ data: await service.addUpdate(req, req.valid.params.projectId, req.valid.body) });
+  },
+);
+
+adminRouter.get(
+  '/projects/:projectId/tasks',
+  requirePermission('project.read'),
+  validate({ params: v.projectIdParam }),
+  async (req, res) => {
+    res.json({ data: await service.listTasks(req.scope, req.valid.params.projectId) });
+  },
+);
+
+adminRouter.post(
+  '/projects/:projectId/tasks',
+  requirePermission('project.write'),
+  validate({ params: v.projectIdParam, body: v.createTask }),
+  async (req, res) => {
+    res.status(201).json({ data: await service.addTask(req, req.valid.params.projectId, req.valid.body) });
+  },
+);
+
+adminRouter.patch(
+  '/tasks/:taskId',
+  requirePermission('project.write'),
+  validate({ params: v.taskIdParam, body: v.updateTask }),
+  async (req, res) => {
+    res.json({ data: await service.updateTask(req, req.valid.params.taskId, req.valid.body) });
+  },
+);
+
+adminRouter.delete(
+  '/tasks/:taskId',
+  requirePermission('project.write'),
+  validate({ params: v.taskIdParam }),
+  async (req, res) => {
+    await service.deleteTask(req, req.valid.params.taskId);
+    res.status(204).end();
+  },
+);
+
 // ---- Client: mounted at /api/consulting/client ------------------------------------------------
 const clientRouter = express.Router();
 
@@ -85,6 +140,15 @@ clientRouter.get(
   validate({ params: v.projectIdParam }),
   async (req, res) => {
     res.json({ data: await service.get(req.scope, req.valid.params.projectId) });
+  },
+);
+
+clientRouter.get(
+  '/projects/:projectId/updates',
+  requirePermission('client.projects.read'),
+  validate({ params: v.projectIdParam }),
+  async (req, res) => {
+    res.json({ data: await service.listUpdates(req.scope, req.valid.params.projectId, { clientVisibleOnly: true }) });
   },
 );
 

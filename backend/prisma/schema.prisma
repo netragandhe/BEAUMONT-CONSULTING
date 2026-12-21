@@ -73,6 +73,36 @@ enum FeedbackDecision {
   approved
 }
 
+enum DocumentVisibility {
+  internal
+  shared
+}
+
+enum DocumentReviewAction {
+  review_requested
+  comment
+  amendment_requested
+  approved
+}
+
+enum ActionStatus {
+  open
+  in_progress
+  completed
+  cancelled
+}
+
+enum MeetingStatus {
+  scheduled
+  held
+  cancelled
+}
+
+enum ProjectTaskStatus {
+  open
+  done
+}
+
 model User {
   id               String     @id @db.VarChar(36)
   email            String     @unique @db.VarChar(254)
@@ -104,6 +134,17 @@ model User {
   consultedDeliverables   Deliverable[]         @relation("DeliverableConsultant")
   createdDeliverables     Deliverable[]         @relation("DeliverableCreator")
   feedback                DeliverableFeedback[]
+  createdFolders          Folder[]              @relation("FolderCreator")
+  createdDocuments        Document[]            @relation("DocumentCreator")
+  updatedDocuments        Document[]            @relation("DocumentUpdater")
+  uploadedVersions        DocumentVersion[]     @relation("DocumentVersionUploader")
+  documentReviews         DocumentReview[]
+  responsibleActions      Action[]              @relation("ActionResponsible")
+  createdActions          Action[]              @relation("ActionCreator")
+  createdMeetings         Meeting[]             @relation("MeetingCreator")
+  meetingAttendances      MeetingAttendee[]
+  authoredProjectUpdates  ProjectUpdate[]
+  assignedProjectTasks    ProjectTask[]         @relation("ProjectTaskAssignee")
 
   @@index([platformUserId])
   @@map("ct_users")
@@ -141,6 +182,14 @@ model Organisation {
   milestones       Milestone[]
   deliverables     Deliverable[]
   feedback         DeliverableFeedback[]
+  folders          Folder[]
+  documents        Document[]
+  documentVersions DocumentVersion[]
+  documentReviews  DocumentReview[]
+  actions          Action[]
+  meetings         Meeting[]
+  projectUpdates   ProjectUpdate[]
+  projectTasks     ProjectTask[]
 
   @@index([status])
   @@map("ct_organisations")
@@ -217,6 +266,12 @@ model Project {
   members      ProjectMember[]
   milestones   Milestone[]
   deliverables Deliverable[]
+  folders      Folder[]
+  documents    Document[]
+  actions      Action[]
+  meetings     Meeting[]
+  updates      ProjectUpdate[]
+  tasks        ProjectTask[]
 
   @@index([organisationId, status])
   @@map("ct_projects")
@@ -278,6 +333,7 @@ model Deliverable {
   consultant   User?                 @relation("DeliverableConsultant", fields: [consultantId], references: [id])
   creator      User?                 @relation("DeliverableCreator", fields: [createdBy], references: [id])
   feedback     DeliverableFeedback[]
+  documents    Document[]
 
   @@index([organisationId, status])
   @@index([projectId])
@@ -317,4 +373,242 @@ model AuditLog {
   @@index([organisationId, createdAt])
   @@index([actorUserId])
   @@map("ct_audit_log")
+}
+
+model Folder {
+  id             String    @id @db.VarChar(36)
+  organisationId String    @map("organisation_id") @db.VarChar(36)
+  parentId       String?   @map("parent_id") @db.VarChar(36)
+  projectId      String?   @map("project_id") @db.VarChar(36)
+  name           String    @db.VarChar(150)
+  description    String?   @db.Text
+  createdBy      String?   @map("created_by") @db.VarChar(36)
+  archivedAt     DateTime? @map("archived_at") @db.DateTime(3)
+  createdAt      DateTime  @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime  @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  parent       Folder?      @relation("FolderHierarchy", fields: [parentId], references: [id])
+  children     Folder[]     @relation("FolderHierarchy")
+  project      Project?     @relation(fields: [projectId], references: [id])
+  creator      User?        @relation("FolderCreator", fields: [createdBy], references: [id])
+  documents    Document[]
+
+  @@index([organisationId, parentId])
+  @@index([organisationId, projectId])
+  @@index([organisationId, archivedAt])
+  @@map("ct_folders")
+}
+
+model Document {
+  id                   String             @id @db.VarChar(36)
+  organisationId       String             @map("organisation_id") @db.VarChar(36)
+  folderId             String?            @map("folder_id") @db.VarChar(36)
+  projectId            String?            @map("project_id") @db.VarChar(36)
+  deliverableId        String?            @map("deliverable_id") @db.VarChar(36)
+  title                String             @db.VarChar(200)
+  description          String?            @db.Text
+  category             String?            @db.VarChar(60)
+  visibility           DocumentVisibility @default(shared)
+  currentVersionId     String?            @map("current_version_id") @db.VarChar(36)
+  currentVersionNumber Int                @default(0) @map("current_version_number")
+  createdBy            String?            @map("created_by") @db.VarChar(36)
+  updatedBy            String?            @map("updated_by") @db.VarChar(36)
+  archivedAt           DateTime?          @map("archived_at") @db.DateTime(3)
+  createdAt            DateTime           @map("created_at") @db.DateTime(3)
+  updatedAt            DateTime           @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation      @relation(fields: [organisationId], references: [id])
+  folder       Folder?           @relation(fields: [folderId], references: [id])
+  project      Project?          @relation(fields: [projectId], references: [id])
+  deliverable  Deliverable?      @relation(fields: [deliverableId], references: [id])
+  creator      User?             @relation("DocumentCreator", fields: [createdBy], references: [id])
+  updater      User?             @relation("DocumentUpdater", fields: [updatedBy], references: [id])
+  versions     DocumentVersion[]
+  reviews      DocumentReview[]
+  actionLinks  ActionDocument[]
+  agendaFor    Meeting[]
+
+  @@index([organisationId, folderId])
+  @@index([organisationId, projectId])
+  @@index([organisationId, deliverableId])
+  @@index([organisationId, visibility, archivedAt])
+  @@map("ct_documents")
+}
+
+model DocumentVersion {
+  id               String   @id @db.VarChar(36)
+  organisationId   String   @map("organisation_id") @db.VarChar(36)
+  documentId       String   @map("document_id") @db.VarChar(36)
+  versionNumber    Int      @map("version_number")
+  originalFilename String   @map("original_filename") @db.VarChar(255)
+  extension        String   @db.VarChar(20)
+  mimeType         String   @map("mime_type") @db.VarChar(150)
+  sizeBytes        BigInt   @map("size_bytes")
+  sha256Checksum   String   @map("sha256_checksum") @db.VarChar(64)
+  storageDriver    String   @default("local_private") @map("storage_driver") @db.VarChar(30)
+  storageKey       String   @unique @map("storage_key") @db.VarChar(255)
+  changeNote       String?  @map("change_note") @db.VarChar(500)
+  uploadedBy       String?  @map("uploaded_by") @db.VarChar(36)
+  createdAt        DateTime @map("created_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  document     Document     @relation(fields: [documentId], references: [id])
+  uploader     User?        @relation("DocumentVersionUploader", fields: [uploadedBy], references: [id])
+  reviews      DocumentReview[]
+
+  @@unique([documentId, versionNumber])
+  @@index([organisationId])
+  @@index([documentId])
+  @@map("ct_document_versions")
+}
+
+// Append-only review & approval history bound to one specific document version.
+model DocumentReview {
+  id                String               @id @db.VarChar(36)
+  organisationId    String               @map("organisation_id") @db.VarChar(36)
+  documentId        String               @map("document_id") @db.VarChar(36)
+  documentVersionId String               @map("document_version_id") @db.VarChar(36)
+  userId            String               @map("user_id") @db.VarChar(36)
+  action            DocumentReviewAction
+  comment           String?              @db.Text
+  createdAt         DateTime             @map("created_at") @db.DateTime(3)
+
+  organisation    Organisation    @relation(fields: [organisationId], references: [id])
+  document        Document        @relation(fields: [documentId], references: [id])
+  documentVersion DocumentVersion @relation(fields: [documentVersionId], references: [id])
+  user            User            @relation(fields: [userId], references: [id])
+
+  @@index([organisationId])
+  @@index([documentId, createdAt])
+  @@index([documentVersionId])
+  @@map("ct_document_reviews")
+}
+
+model Action {
+  id                String       @id @db.VarChar(36)
+  organisationId    String       @map("organisation_id") @db.VarChar(36)
+  projectId         String?      @map("project_id") @db.VarChar(36)
+  meetingId         String?      @map("meeting_id") @db.VarChar(36)
+  title             String       @db.VarChar(200)
+  description       String?      @db.Text
+  responsibleUserId String?      @map("responsible_user_id") @db.VarChar(36)
+  dueDate           DateTime?    @map("due_date") @db.Date
+  status            ActionStatus @default(open)
+  completionNotes   String?      @map("completion_notes") @db.Text
+  createdBy         String?      @map("created_by") @db.VarChar(36)
+  completedAt       DateTime?    @map("completed_at") @db.DateTime(3)
+  createdAt         DateTime     @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime     @map("updated_at") @db.DateTime(3)
+
+  organisation    Organisation     @relation(fields: [organisationId], references: [id])
+  project         Project?         @relation(fields: [projectId], references: [id])
+  meeting         Meeting?         @relation(fields: [meetingId], references: [id])
+  responsibleUser User?            @relation("ActionResponsible", fields: [responsibleUserId], references: [id])
+  creator         User?            @relation("ActionCreator", fields: [createdBy], references: [id])
+  documentLinks   ActionDocument[]
+
+  @@index([organisationId, status, dueDate])
+  @@index([projectId])
+  @@index([meetingId])
+  @@index([responsibleUserId])
+  @@map("ct_actions")
+}
+
+model ActionDocument {
+  actionId   String @map("action_id") @db.VarChar(36)
+  documentId String @map("document_id") @db.VarChar(36)
+
+  action   Action   @relation(fields: [actionId], references: [id])
+  document Document @relation(fields: [documentId], references: [id])
+
+  @@id([actionId, documentId])
+  @@index([documentId])
+  @@map("ct_action_documents")
+}
+
+model Meeting {
+  id               String        @id @db.VarChar(36)
+  organisationId   String        @map("organisation_id") @db.VarChar(36)
+  projectId        String?       @map("project_id") @db.VarChar(36)
+  title            String        @db.VarChar(200)
+  startsAt         DateTime      @map("starts_at") @db.DateTime(3)
+  endsAt           DateTime?     @map("ends_at") @db.DateTime(3)
+  locationOrLink   String?       @map("location_or_link") @db.VarChar(500)
+  agendaDocumentId String?       @map("agenda_document_id") @db.VarChar(36)
+  minutes          String?       @db.Text
+  decisions        String?       @db.Text
+  followUpDate     DateTime?     @map("follow_up_date") @db.Date
+  status           MeetingStatus @default(scheduled)
+  createdBy        String?       @map("created_by") @db.VarChar(36)
+  createdAt        DateTime      @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime      @map("updated_at") @db.DateTime(3)
+
+  organisation   Organisation      @relation(fields: [organisationId], references: [id])
+  project        Project?          @relation(fields: [projectId], references: [id])
+  agendaDocument Document?         @relation(fields: [agendaDocumentId], references: [id])
+  creator        User?             @relation("MeetingCreator", fields: [createdBy], references: [id])
+  attendees      MeetingAttendee[]
+  actions        Action[]
+
+  @@index([organisationId, status, startsAt])
+  @@index([projectId])
+  @@index([agendaDocumentId])
+  @@map("ct_meetings")
+}
+
+model MeetingAttendee {
+  meetingId String  @map("meeting_id") @db.VarChar(36)
+  userId    String  @map("user_id") @db.VarChar(36)
+  attended  Boolean @default(false)
+
+  meeting Meeting @relation(fields: [meetingId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@id([meetingId, userId])
+  @@index([userId])
+  @@map("ct_meeting_attendees")
+}
+
+// Append-only project progress updates. An update with progressPercent also updates ct_projects.progress_percent.
+model ProjectUpdate {
+  id              String   @id @db.VarChar(36)
+  organisationId  String   @map("organisation_id") @db.VarChar(36)
+  projectId       String   @map("project_id") @db.VarChar(36)
+  authorId        String   @map("author_id") @db.VarChar(36)
+  body            String   @db.Text
+  progressPercent Int?     @map("progress_percent")
+  visibleToClient Boolean  @default(false) @map("visible_to_client")
+  createdAt       DateTime @map("created_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  project      Project      @relation(fields: [projectId], references: [id])
+  author       User         @relation(fields: [authorId], references: [id])
+
+  @@index([organisationId])
+  @@index([projectId, createdAt])
+  @@index([projectId, visibleToClient, createdAt])
+  @@map("ct_project_updates")
+}
+
+// Internal project tasks: visible to Beaumont staff only.
+model ProjectTask {
+  id             String            @id @db.VarChar(36)
+  organisationId String            @map("organisation_id") @db.VarChar(36)
+  projectId      String            @map("project_id") @db.VarChar(36)
+  title          String            @db.VarChar(200)
+  assigneeId     String?           @map("assignee_id") @db.VarChar(36)
+  dueDate        DateTime?         @map("due_date") @db.Date
+  status         ProjectTaskStatus @default(open)
+  createdAt      DateTime          @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime          @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  project      Project      @relation(fields: [projectId], references: [id])
+  assignee     User?        @relation("ProjectTaskAssignee", fields: [assigneeId], references: [id])
+
+  @@index([organisationId, status])
+  @@index([projectId, status])
+  @@index([assigneeId])
+  @@map("ct_project_tasks")
 }

@@ -38,6 +38,9 @@ Base path: `/api/consulting`. JSON only. Every route except `auth/login` and `au
 - project `status`: `not_started | onboarding | in_progress | awaiting_client_information | awaiting_beaumont_review | awaiting_client_approval | completed | on_hold`
 - deliverable `status`: `not_started | in_progress | draft | submitted_for_review | awaiting_client_feedback | amendments_required | approved | completed`
 - feedback `decision`: `comment | amendments_requested | approved`
+- action `status`: `open | in_progress | completed | cancelled` (clients may set `open | in_progress | completed` only)
+- meeting `status`: `scheduled | held | cancelled`
+- project task `status`: `open | done`
 
 ## Auth — `/auth`
 
@@ -66,9 +69,9 @@ Login failures always return the same 401 message. After 5 failures the account 
 ## Staff area — `/admin` (userType `staff` only)
 
 ### Dashboard
-`GET /admin/dashboard` → `{ data: { clients: {total, active, onboarding, onHold, completed, archived}, projects: {active, nearingCompletion, nearingCompletionDays}, deliverables: {overdue, awaitingClientFeedback, amendmentsRequired}, recentActivity: [{action, entityType, entityId, organisationId, organisationName, actorName, createdAt}], pendingModules: [..] } }`
+`GET /admin/dashboard` → `{ data: { clients: {total, active, onboarding, onHold, completed, archived}, projects: {active, nearingCompletion, nearingCompletionDays}, deliverables: {overdue, awaitingClientFeedback, amendmentsRequired}, actions: {outstanding, overdue}, meetings: {upcoming}, recentActivity: [{action, entityType, entityId, organisationId, organisationName, actorName, createdAt}], pendingModules: [..] } }`
 
-Consultants and trainers get figures for their assigned organisations only. `pendingModules` lists sections not built yet (documents, actions, meetings, training, messages, notifications). Show them as "coming soon", not as zero.
+Consultants and trainers get figures for their assigned organisations only. `pendingModules` lists sections not built yet (documents, training, messages, notifications). Show them as "coming soon", not as zero.
 
 ### Organisations
 | Method & path | Permission | Notes |
@@ -109,6 +112,12 @@ Invite: `{ expiresAt, delivery: "not_sent_email_service_pending", devInviteToken
 | `POST /admin/projects/:projectId/milestones` | project.write |
 | `PATCH /admin/milestones/:milestoneId` | project.write |
 | `DELETE /admin/milestones/:milestoneId` | project.write → 204 |
+| `GET /admin/projects/:projectId/updates` | project.read — lists all updates (internal + client-visible), newest first |
+| `POST /admin/projects/:projectId/updates` | project.write — `{ body, progressPercent?, visibleToClient? }` (default `false`); `progressPercent` also updates `ct_projects.progress_percent` in the same transaction |
+| `GET /admin/projects/:projectId/tasks` | project.read — internal staff-only tasks |
+| `POST /admin/projects/:projectId/tasks` | project.write — `{ title, assigneeId?, dueDate?, status? }` (`assigneeId` must be active staff assigned to org or admin) |
+| `PATCH /admin/tasks/:taskId` | project.write — `{ title?, assigneeId?, dueDate?, status? }` |
+| `DELETE /admin/tasks/:taskId` | project.write → 204 |
 
 Project: `{ id, organisationId, organisationName, title, description, scope, agreedServices, consultantId, consultantName, status, progressPercent (0–100), startDate, expectedCompletionDate, completedDate, createdAt, updatedAt }`. Detail adds `milestones[]`, `deliverableCounts { [status]: n }` and, for staff only, `clientMembers[]`. Writable: `title` (required on create), `description, scope, agreedServices, consultantId, status, progressPercent, startDate, expectedCompletionDate, completedDate`. `consultantId` must be an admin or a staff member assigned to that organisation (422). Status `completed` sets `completedDate` to today if empty.
 
@@ -122,7 +131,7 @@ Milestone: `{ id, projectId, title, description, dueDate, completedDate, sortOrd
 | `GET /admin/deliverables/:deliverableId` | deliverable.read |
 | `PATCH /admin/deliverables/:deliverableId` | deliverable.write |
 
-Deliverable: `{ id, organisationId, projectId, projectTitle, title, description, consultantId, consultantName, status, dueDate, completedDate, createdAt, updatedAt }`. Detail adds `feedback: [{ id, deliverableId, userId, userName, decision, comment, createdAt }]` (oldest first, never edited). Staff **cannot** set `approved`; only a client decision does.
+Deliverable: `{ id, organisationId, projectId, projectTitle, title, description, consultantId, consultantName, status, dueDate, completedDate, createdAt, updatedAt }`. Detail adds `feedback: [{ id, deliverableId, userId, userName, decision, comment, documentVersionId, createdAt }]` (oldest first, never edited). Staff **cannot** set `approved`; only a client decision does.
 
 ### Audit log
 `GET /admin/audit-logs?organisationId=&action=&page=&pageSize=` (audit.read: super_admin, admin) → `[{ id, actorUserId, actorName, actorEmail, organisationId, action, entityType, entityId, ipAddress, metadata, createdAt }]`.
@@ -139,13 +148,14 @@ Deliverable: `{ id, organisationId, projectId, projectTitle, title, description,
 | `POST /client/users/:userId/resend-invite` | client.users.manage | |
 | `GET /client/projects?status=&page=&pageSize=` | client.projects.read | client_manager: only member projects |
 | `GET /client/projects/:projectId` | client.projects.read | |
+| `GET /client/projects/:projectId/updates` | client.projects.read | Only updates with `visibleToClient = true` (`404` for out-of-scope projects). Internal tasks are never exposed to clients. |
 | `GET /client/deliverables?projectId=&status=&overdue=&page=&pageSize=` | client.deliverables.read | |
 | `GET /client/deliverables/:deliverableId` | client.deliverables.read | includes `feedback[]` |
-| `POST /client/deliverables/:deliverableId/feedback` | client.deliverables.feedback | `{ decision, comment? }` → 201 updated deliverable |
+| `POST /client/deliverables/:deliverableId/feedback` | client.deliverables.feedback | `{ decision, comment?, documentVersionId? }` → 201 updated deliverable |
 
-Feedback rules: `comment` needs non-empty `comment` and is allowed any time. `amendments_requested` (comment required) and `approved` are allowed only while status is `submitted_for_review` or `awaiting_client_feedback`, otherwise 409. `approved` also needs `client.deliverables.approve` (client_admin, client_director), otherwise 403. The resulting status is `amendments_required` or `approved`.
+Feedback rules: `comment` needs non-empty `comment` and is allowed any time. `amendments_requested` (comment required) and `approved` are allowed only while status is `submitted_for_review` or `awaiting_client_feedback`, otherwise 409. `approved` also needs `client.deliverables.approve` (client_admin, client_director), otherwise 403. The resulting status is `amendments_required` or `approved`. Optional `documentVersionId` is stored on `ct_deliverable_feedback.document_version_id` and must belong to the same organisation and be visible to the caller (otherwise 404).
 
-Client dashboard: `{ welcomeName, organisation: {id, name, status, logoDocumentId}, activeProjects: [{id, title, status, progressPercent, expectedCompletionDate}], deliverablesAwaitingYourReview: [{id, title, projectId, projectTitle, status, dueDate}], upcomingDeadlines: [same], upcomingDeadlinesDays: 30, pendingModules: [..], generatedAt }`.
+Client dashboard: `{ welcomeName, organisation: {id, name, status, logoDocumentId}, activeProjects: [{id, title, status, progressPercent, expectedCompletionDate}], deliverablesAwaitingYourReview: [{id, title, projectId, projectTitle, status, dueDate}], upcomingDeadlines: [same], upcomingDeadlinesDays: 30, actions: {outstanding, overdue}, meetings: {upcoming}, pendingModules: [..], generatedAt }`.
 
 ## Example (for Developer 2)
 
@@ -168,3 +178,44 @@ Don't add document routes to other modules' files. Build `src/modules/consulting
 - `audit(req, {...}, trx)` for uploads, downloads, deletes and new versions.
 - Use `ct_` table names and add a new migration file. Don't edit `20261221_001_ct_core.js`.
 - `ct_organisations.logo_document_id` and `ct_deliverable_feedback.document_version_id` are reserved for your IDs.
+
+## Document version reviews (append-only)
+
+Each row in `ct_document_reviews` binds to one specific `document_version_id`. Approval never modifies or overwrites any `ct_document_versions` row, and staff cannot approve on a client's behalf.
+
+| Area | Method & path | Permission | Notes |
+|---|---|---|---|
+| Staff | `GET /admin/documents/:documentId/reviews?versionId=` | `document.read` | Lists review history oldest-first (404 if out of scope) |
+| Staff | `POST /admin/documents/:documentId/versions/:versionId/request-review` | `document.write` | Body `{ comment? }`. Fails `409` on `internal` docs or already-approved versions |
+| Client | `GET /client/documents/:documentId/reviews?versionId=` | `client.documents.read` | Own org, shared docs only (`internal` and cross-tenant return 404) |
+| Client | `POST /client/documents/:documentId/versions/:versionId/reviews` | `client.documents.review` (`approved` also requires `client.documents.approve`) | Body `{ action: "comment"\|"amendment_requested"\|"approved", comment? }`. `comment` and `amendment_requested` require non-empty `comment`. `amendment_requested` and `approved` require prior `review_requested` and fail `409` if already approved |
+
+Review DTO: `{ id, organisationId, documentId, documentVersionId, versionNumber, userId, userName, action, comment, createdAt }` (never exposes `storageKey` or `storageDriver`).
+
+## Actions tracker
+
+| Area | Method & path | Permission | Notes |
+|---|---|---|---|
+| Staff | `GET /admin/actions?organisationId=&projectId=&status=&overdue=&search=&page=&pageSize=` | `action.read` | Scoped to assigned orgs for consultants |
+| Staff | `POST /admin/organisations/:orgId/actions` | `action.write` | Body `{ title, description?, projectId?, responsibleUserId?, dueDate?, status?, completionNotes?, documentIds? }` → `201` |
+| Staff | `GET /admin/actions/:actionId` | `action.read` | Detail adds `documents[]` (linked docs) |
+| Staff | `PATCH /admin/actions/:actionId` | `action.write` | Any subset of writable fields; sets/clears `completedAt` |
+| Staff | `POST /admin/actions/:actionId/cancel` | `action.write` | Sets `status: "cancelled"` (`409` if already `completed`) |
+| Client | `GET /client/actions?projectId=&status=&overdue=&search=&page=&pageSize=` | `client.actions.read` | Own org only; `client_manager` sees only member-project actions (`project_id IS NULL` excluded) |
+| Client | `GET /client/actions/:actionId` | `client.actions.read` | `documents[]` omits `internal` documents |
+| Client | `PATCH /client/actions/:actionId` | `client.actions.update` | Body `{ status?: "open"\|"in_progress"\|"completed", completionNotes? }` only (`409` if cancelled) |
+
+## Meetings
+
+Incoming `startsAt`/`endsAt` must be ISO 8601 datetimes with explicit timezone (`Z` or `±HH:MM`) and are stored in UTC `DATETIME(3)`.
+
+| Area | Method & path | Permission | Notes |
+|---|---|---|---|
+| Staff | `GET /admin/meetings?organisationId=&projectId=&status=&upcoming=&page=&pageSize=` | `meeting.read` | Scoped to assigned orgs for consultants |
+| Staff | `POST /admin/organisations/:orgId/meetings` | `meeting.write` | Body `{ title, startsAt, endsAt?, projectId?, locationOrLink?, agendaDocumentId?, minutes?, decisions?, followUpDate?, status?, attendees? }` → `201` |
+| Staff | `GET /admin/meetings/:meetingId` | `meeting.read` | Detail adds `attendees[]`, `agendaDocument`, `actions[]` |
+| Staff | `PATCH /admin/meetings/:meetingId` | `meeting.write` | Edit details, minutes, decisions, follow-up date, attendees, or status |
+| Staff | `POST /admin/meetings/:meetingId/cancel` | `meeting.write` | Sets `status: "cancelled"` (`409` if already `held`) |
+| Staff | `POST /admin/meetings/:meetingId/actions` | `meeting.write`, `action.write` | Creates an action linked via `ct_actions.meeting_id` |
+| Client | `GET /client/meetings?projectId=&status=&upcoming=&page=&pageSize=` | `client.meetings.read` | Read-only; `client_manager` sees only member-project meetings (`project_id IS NULL` excluded) |
+| Client | `GET /client/meetings/:meetingId` | `client.meetings.read` | Read-only; hides internal `agendaDocument` metadata and ID |

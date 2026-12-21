@@ -16,6 +16,9 @@ const recorder = {
     createTable: async (name, cb) => {
       statements.push(...builder.schema.createTable(name, cb).toSQL().map((s) => `${s.sql};`));
     },
+    alterTable: async (name, cb) => {
+      statements.push(...builder.schema.alterTable(name, cb).toSQL().map((s) => `${s.sql};`));
+    },
   },
 };
 

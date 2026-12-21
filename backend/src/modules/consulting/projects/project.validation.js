@@ -41,10 +41,31 @@ const updateMilestone = z
 
 const setMembers = z.object({ userIds: z.array(uuid).max(200) }).strict();
 
+const createProjectUpdate = z
+  .object({
+    body: trimmed(10000),
+    progressPercent: z.number().int().min(0).max(100).nullable().optional(),
+    visibleToClient: z.boolean().optional(),
+  })
+  .strict();
+
+const taskFields = {
+  title: trimmed(200),
+  assigneeId: uuid.nullable().optional(),
+  dueDate: isoDate.nullable().optional(),
+  status: z.enum(C.PROJECT_TASK_STATUSES).optional(),
+};
+const createTask = z.object(taskFields).strict();
+const updateTask = z
+  .object({ ...taskFields, title: taskFields.title.optional() })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, 'At least one field is required');
+
 module.exports = {
   orgIdParam: idParam('orgId'),
   projectIdParam: idParam('projectId'),
   milestoneIdParam: idParam('milestoneId'),
+  taskIdParam: idParam('taskId'),
   createProject,
   updateProject,
   listProjects,
@@ -52,4 +73,7 @@ module.exports = {
   createMilestone,
   updateMilestone,
   setMembers,
+  createProjectUpdate,
+  createTask,
+  updateTask,
 };

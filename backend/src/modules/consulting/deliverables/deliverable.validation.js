@@ -32,7 +32,7 @@ const feedback = z
   .object({
     decision: z.enum(C.FEEDBACK_DECISIONS),
     comment: z.string().trim().max(5000).optional(),
-    // documentVersionId will be accepted once Developer 3's document versions exist and can be tenant-checked.
+    documentVersionId: uuid.nullable().optional(),
   })
   .strict()
   .refine((v) => v.decision !== 'amendments_requested' || (v.comment && v.comment.length > 0), {

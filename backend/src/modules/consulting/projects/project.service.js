@@ -14,9 +14,18 @@ const COLUMNS = [
   'created_at', 'updated_at',
 ];
 const MILESTONE_COLUMNS = ['id', 'project_id', 'title', 'description', 'due_date', 'completed_date', 'sort_order', 'created_at', 'updated_at'];
+const UPDATE_COLUMNS = ['id', 'organisation_id', 'project_id', 'author_id', 'author_name', 'body', 'progress_percent', 'visible_to_client', 'created_at'];
+const TASK_COLUMNS = ['id', 'organisation_id', 'project_id', 'title', 'assignee_id', 'assignee_name', 'due_date', 'status', 'created_at', 'updated_at'];
+
+function supportsRowLock(trx) {
+  const dialect = trx?.client?.config?.client;
+  return dialect === 'mysql' || dialect === 'mysql2';
+}
 
 const toApi = (row) => toDto(row, COLUMNS);
 const milestoneToApi = (row) => toDto(row, MILESTONE_COLUMNS);
+const updateToApi = (row) => ({ ...toDto(row, UPDATE_COLUMNS), visibleToClient: Boolean(row.visible_to_client) });
+const taskToApi = (row) => toDto(row, TASK_COLUMNS);
 
 function toRow(b) {
   return compact({
@@ -217,6 +226,195 @@ async function deleteMilestone(req, milestoneId) {
   });
 }
 
+// ---- Project updates (append-only) ------------------------------------------------------------
+
+async function listUpdates(scope, projectId, { clientVisibleOnly = false } = {}) {
+  await findOr404(scope, projectId);
+  const q = getDb()('ct_project_updates as pu')
+    .join('ct_users as u', 'u.id', 'pu.author_id')
+    .where('pu.project_id', projectId)
+    .orderBy('pu.created_at', 'desc')
+    .select('pu.*', 'u.full_name as author_name');
+  if (clientVisibleOnly) q.andWhere('pu.visible_to_client', true);
+  return (await q).map(updateToApi);
+}
+
+async function addUpdate(req, projectId, body) {
+  const db = getDb();
+  const project = await findOr404(req.scope, projectId, db);
+  const id = newId();
+  const now = nowSql();
+  const visibleToClient = Boolean(body.visibleToClient);
+
+  await db.transaction(async (trx) => {
+    const projectQ = trx('ct_projects').where({ id: projectId, organisation_id: project.organisation_id });
+    if (supportsRowLock(trx)) projectQ.forUpdate();
+    const locked = await projectQ.first('id');
+    if (!locked) throw AppError.notFound();
+
+    await trx('ct_project_updates').insert({
+      id,
+      organisation_id: project.organisation_id,
+      project_id: projectId,
+      author_id: req.principal.id,
+      body: body.body,
+      progress_percent: body.progressPercent ?? null,
+      visible_to_client: visibleToClient,
+      created_at: now,
+    });
+
+    if (body.progressPercent !== undefined && body.progressPercent !== null) {
+      await trx('ct_projects').where({ id: projectId }).update({
+        progress_percent: body.progressPercent,
+        updated_at: now,
+      });
+    }
+
+    await audit(req, {
+      action: 'project.update_posted',
+      organisationId: project.organisation_id,
+      entityType: 'project',
+      entityId: projectId,
+      metadata: { updateId: id, progressPercent: body.progressPercent ?? null, visibleToClient },
+    }, trx);
+  });
+
+  const row = await db('ct_project_updates as pu')
+    .join('ct_users as u', 'u.id', 'pu.author_id')
+    .where('pu.id', id)
+    .first('pu.*', 'u.full_name as author_name');
+  return updateToApi(row);
+}
+
+// ---- Internal project tasks (staff only) ------------------------------------------------------
+
+function taskRow(b) {
+  return compact({
+    title: b.title,
+    assignee_id: b.assigneeId,
+    due_date: b.dueDate,
+    status: b.status,
+  });
+}
+
+async function listTasks(scope, projectId) {
+  await findOr404(scope, projectId);
+  const rows = await getDb()('ct_project_tasks as t')
+    .leftJoin('ct_users as u', 'u.id', 't.assignee_id')
+    .where('t.project_id', projectId)
+    .orderBy([{ column: 't.due_date', order: 'asc' }, { column: 't.created_at', order: 'desc' }])
+    .select('t.*', 'u.full_name as assignee_name');
+  return rows.map(taskToApi);
+}
+
+async function findTaskOr404(scope, taskId) {
+  const task = await getDb()('ct_project_tasks').where({ id: taskId }).first();
+  if (!task) throw AppError.notFound();
+  await findOr404(scope, task.project_id);
+  return task;
+}
+
+async function getTaskOne(db, id) {
+  const row = await db('ct_project_tasks as t')
+    .leftJoin('ct_users as u', 'u.id', 't.assignee_id')
+    .where('t.id', id)
+    .first('t.*', 'u.full_name as assignee_name');
+  return taskToApi(row);
+}
+
+async function assertStaffAssignee(db, organisationId, assigneeId) {
+  if (!assigneeId) return;
+  const user = await db('ct_users').where({ id: assigneeId, user_type: 'staff', status: 'active' }).first('staff_role');
+  const ok = user && (['admin', 'super_admin'].includes(user.staff_role)
+    || Boolean(await db('ct_staff_assignments').where({ organisation_id: organisationId, user_id: assigneeId }).first('id')));
+  if (!ok) {
+    throw AppError.validation([{ field: 'body.assigneeId', message: 'Must be active Beaumont staff assigned to this organisation' }]);
+  }
+}
+
+async function addTask(req, projectId, body) {
+  const db = getDb();
+  const project = await findOr404(req.scope, projectId, db);
+  await assertStaffAssignee(db, project.organisation_id, body.assigneeId);
+
+  const id = newId();
+  const now = nowSql();
+  await db.transaction(async (trx) => {
+    await trx('ct_project_tasks').insert({
+      ...taskRow(body),
+      id,
+      organisation_id: project.organisation_id,
+      project_id: projectId,
+      status: body.status || 'open',
+      created_at: now,
+      updated_at: now,
+    });
+    await audit(req, {
+      action: 'project.task_created',
+      organisationId: project.organisation_id,
+      entityType: 'project_task',
+      entityId: id,
+      metadata: { projectId, assigneeId: body.assigneeId ?? null },
+    }, trx);
+  });
+
+  return getTaskOne(db, id);
+}
+
+async function updateTask(req, taskId, body) {
+  const db = getDb();
+  const task = await findTaskOr404(req.scope, taskId);
+  if (body.assigneeId !== undefined) await assertStaffAssignee(db, task.organisation_id, body.assigneeId);
+
+  const patch = taskRow(body);
+  await db.transaction(async (trx) => {
+    const q = trx('ct_project_tasks').where({ id: taskId, organisation_id: task.organisation_id });
+    if (supportsRowLock(trx)) q.forUpdate();
+    const locked = await q.first();
+    if (!locked) throw AppError.notFound();
+
+    await trx('ct_project_tasks').where({ id: taskId }).update({ ...patch, updated_at: nowSql() });
+    await audit(req, {
+      action: patch.status && patch.status !== locked.status ? 'project.task_status_changed' : 'project.task_updated',
+      organisationId: task.organisation_id,
+      entityType: 'project_task',
+      entityId: taskId,
+      metadata: { fields: Object.keys(patch), from: locked.status, to: patch.status },
+    }, trx);
+  });
+
+  return getTaskOne(db, taskId);
+}
+
+async function deleteTask(req, taskId) {
+  const task = await findTaskOr404(req.scope, taskId);
+  await getDb().transaction(async (trx) => {
+    await trx('ct_project_tasks').where({ id: taskId }).del();
+    await audit(req, {
+      action: 'project.task_deleted',
+      organisationId: task.organisation_id,
+      entityType: 'project_task',
+      entityId: taskId,
+      metadata: { title: task.title, projectId: task.project_id },
+    }, trx);
+  });
+}
+
 module.exports = {
-  list, get, create, update, setMembers, findOr404, addMilestone, updateMilestone, deleteMilestone, COLUMNS,
+  list,
+  get,
+  create,
+  update,
+  setMembers,
+  findOr404,
+  addMilestone,
+  updateMilestone,
+  deleteMilestone,
+  listUpdates,
+  addUpdate,
+  listTasks,
+  addTask,
+  updateTask,
+  deleteTask,
+  COLUMNS,
 };

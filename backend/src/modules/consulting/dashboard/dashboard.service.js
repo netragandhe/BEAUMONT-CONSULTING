@@ -11,11 +11,13 @@
 
 const { getDb } = require('../../../config/database');
 const { applyOrgScope } = require('../../../core/middleware/authorize');
-const { todaySql, toDto } = require('../../../core/utils');
+const { todaySql, nowSql, toDto } = require('../../../core/utils');
 const projectRepo = require('../projects/project.repository');
 const deliverableService = require('../deliverables/deliverable.service');
+const actionRepo = require('../actions/action.repository');
+const meetingRepo = require('../meetings/meeting.repository');
 
-const PENDING_MODULES = ['documents', 'actions', 'meetings', 'training', 'messages', 'notifications'];
+const PENDING_MODULES = ['documents', 'training', 'messages', 'notifications'];
 const CLOSED_PROJECT = ['completed'];
 const DONE_DELIVERABLE = ['approved', 'completed'];
 const NEARING_COMPLETION_DAYS = 14;
@@ -48,6 +50,14 @@ async function adminDashboard(scope) {
     .where('ct_deliverables.status', 'amendments_required')
     .count({ n: '*' }).first();
 
+  const actionsQuery = () => actionRepo.visibleActions(scope).whereIn('ct_actions.status', actionRepo.OPEN_STATUSES);
+  const actionsOutstanding = await actionsQuery().count({ n: '*' }).first();
+  const actionsOverdue = await actionsQuery().where('ct_actions.due_date', '<', todaySql()).count({ n: '*' }).first();
+  const upcomingMeetings = await meetingRepo.visibleMeetings(scope)
+    .where('ct_meetings.status', 'scheduled')
+    .where('ct_meetings.starts_at', '>=', nowSql())
+    .count({ n: '*' }).first();
+
   const recent = await applyOrgScope(db('ct_audit_log as a'), scope, 'a.organisation_id')
     .whereNotNull('a.organisation_id')
     .leftJoin('ct_users as u', 'u.id', 'a.actor_user_id')
@@ -69,6 +79,8 @@ async function adminDashboard(scope) {
     },
     projects: { active: n(activeProjects), nearingCompletion: n(nearingCompletion), nearingCompletionDays: NEARING_COMPLETION_DAYS },
     deliverables: { overdue: n(overdue), awaitingClientFeedback: n(awaitingClient), amendmentsRequired: n(amendmentsRequired) },
+    actions: { outstanding: n(actionsOutstanding), overdue: n(actionsOverdue) },
+    meetings: { upcoming: n(upcomingMeetings) },
     recentActivity: recent.map((r) => toDto(r, ['action', 'entity_type', 'entity_id', 'organisation_id', 'organisation_name', 'actor_name', 'created_at'])),
     pendingModules: PENDING_MODULES,
   };
@@ -95,6 +107,14 @@ async function clientDashboard(principal, scope) {
     .orderBy('ct_deliverables.due_date', 'asc')
     .limit(10);
 
+  const actionsQuery = () => actionRepo.visibleActions(scope).whereIn('ct_actions.status', actionRepo.OPEN_STATUSES);
+  const actionsOutstanding = await actionsQuery().count({ n: '*' }).first();
+  const actionsOverdue = await actionsQuery().where('ct_actions.due_date', '<', todaySql()).count({ n: '*' }).first();
+  const upcomingMeetings = await meetingRepo.visibleMeetings(scope)
+    .where('ct_meetings.status', 'scheduled')
+    .where('ct_meetings.starts_at', '>=', nowSql())
+    .count({ n: '*' }).first();
+
   const deliverableDto = (d) => toDto(d, ['id', 'title', 'project_id', 'project_title', 'status', 'due_date']);
   return {
     welcomeName: principal.fullName,
@@ -103,6 +123,8 @@ async function clientDashboard(principal, scope) {
     deliverablesAwaitingYourReview: awaitingYou.map(deliverableDto),
     upcomingDeadlines: upcoming.map(deliverableDto),
     upcomingDeadlinesDays: UPCOMING_DAYS,
+    actions: { outstanding: n(actionsOutstanding), overdue: n(actionsOverdue) },
+    meetings: { upcoming: n(upcomingMeetings) },
     pendingModules: PENDING_MODULES,
     generatedAt: new Date().toISOString(),
   };

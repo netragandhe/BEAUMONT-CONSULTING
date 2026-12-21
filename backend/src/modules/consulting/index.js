@@ -25,6 +25,11 @@ const { staffRouter, assignmentRouter } = require('./staff/staff.routes');
 const memberships = require('./memberships/membership.routes');
 const projects = require('./projects/project.routes');
 const deliverables = require('./deliverables/deliverable.routes');
+const folders = require('./folders/folder.routes');
+const documents = require('./documents/document.routes');
+const documentReviews = require('./document-reviews/document-review.routes');
+const actions = require('./actions/action.routes');
+const meetings = require('./meetings/meeting.routes');
 const dashboard = require('./dashboard/dashboard.service');
 
 const router = express.Router();
@@ -45,6 +50,11 @@ admin.use('/organisations', organisationRoutes);
 admin.use('/staff', staffRouter);
 admin.use(projects.adminRouter);
 admin.use(deliverables.adminRouter);
+admin.use(folders.adminRouter);
+admin.use(documents.adminRouter);
+admin.use(documentReviews.adminRouter);
+admin.use(actions.adminRouter);
+admin.use(meetings.adminRouter);
 
 const auditQuery = z.object({ ...pagination, organisationId: uuid.optional(), action: z.string().max(100).optional() }).strict();
 admin.get('/audit-logs', requirePermission('audit.read'), validate({ query: auditQuery }), async (req, res) => {
@@ -80,6 +90,11 @@ client.get('/organisation', requirePermission('client.org.read'), async (req, re
 client.use('/users', memberships.clientRouter);
 client.use(projects.clientRouter);
 client.use(deliverables.clientRouter);
+client.use(folders.clientRouter);
+client.use(documents.clientRouter);
+client.use(documentReviews.clientRouter);
+client.use(actions.clientRouter);
+client.use(meetings.clientRouter);
 
 router.use('/client', client);
 
