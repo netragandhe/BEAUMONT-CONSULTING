@@ -35,6 +35,8 @@ const training = require('./training/training.routes');
 const messages = require('./messages/message.routes');
 const notifications = require('./notifications/notification.routes');
 const reports = require('./reports/report.routes');
+const settings = require('./settings/settings.routes');
+const support = require('./support/support.routes');
 const notificationService = require('./notifications/notification.service');
 const dashboard = require('./dashboard/dashboard.service');
 
@@ -85,11 +87,13 @@ router.use('/auth', authRoutes);
 // ---- Staff area ---------------------------------------------------------------------------------
 const admin = express.Router();
 function enforceStaffMfa(req, res, next) {
-  if (isStaffMfaRequired() && !req.principal.mfaEnabled) {
+  if (req.principal?.userType === 'staff' && isStaffMfaRequired() && !req.principal.mfaEnabled) {
     return next(new AppError(403, 'MFA_REQUIRED', 'MFA setup is required before accessing staff endpoints'));
   }
   return next();
 }
+router.use('/me', authenticate, enforceStaffMfa, settings.meRouter);
+
 admin.use(authenticate, requireUserType('staff'), enforceStaffMfa, attachScope);
 
 admin.get('/dashboard', requirePermission('dashboard.admin'), async (req, res) => {
@@ -126,6 +130,8 @@ admin.use(training.adminRouter);
 admin.use(messages.adminRouter);
 admin.use(notifications.adminRouter);
 admin.use(reports.adminRouter);
+admin.use(settings.adminRouter);
+admin.use(support.adminRouter);
 
 const auditQuery = z.object({ ...pagination, organisationId: uuid.optional(), action: z.string().max(100).optional() }).strict();
 admin.get('/audit-logs', requirePermission('audit.read'), validate({ query: auditQuery }), async (req, res) => {
@@ -171,6 +177,7 @@ client.use(training.clientRouter);
 client.use(messages.clientRouter);
 client.use(notifications.clientRouter);
 client.use(reports.clientRouter);
+client.use(support.clientRouter);
 
 router.use('/client', client);
 

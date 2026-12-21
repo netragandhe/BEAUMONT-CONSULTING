@@ -302,3 +302,28 @@ Report types:
 |---|---|---|
 | Staff | `GET /admin/reports/:type?format=&organisationId=&from=&to=&page=&pageSize=` | `report.read` (1–4), `report.training.read` (5–6), `report.activity.read` (7) |
 | Client | `GET /client/reports/:type?format=&from=&to=&page=&pageSize=` | `client.reports.read` (1–4), `client.reports.training.read` (5–6); `7` always `403` |
+
+## Settings & User Preferences
+
+| Area | Method & path | Permission | Notes |
+|---|---|---|---|
+| Staff | `GET /admin/settings` | `settings.read` (`super_admin`, `admin` only) | Returns portal defaults merged with stored overrides |
+| Staff | `PATCH /admin/settings` | `settings.write` (`super_admin`, `admin` only) | Allowed keys: `portalName`, `supportEmail`, `defaultNotificationPreferences`, `documentUploadLimits`, `sessionLength` (unknown keys `422`) |
+| Any user | `GET /me/preferences` | `preferences.manage` / `client.preferences.manage` | Returns caller's per-type email preferences |
+| Any user | `PATCH /me/preferences` | `preferences.manage` / `client.preferences.manage` | Body `{ notificationEmail: { [type]: boolean } }` (strict) |
+
+## Help & Support
+
+Replies are append-only (no edit/delete routes). Support events notify via `notify()` using generic non-confidential titles (`support.request_created`, `support.status_changed`, `support.reply_added`).
+
+| Area | Method & path | Permission | Notes |
+|---|---|---|---|
+| Client | `GET /client/help/articles` | `client.support.read` | Static help topics from JSON file (no DB) |
+| Client | `GET /client/support/requests` | `client.support.read` | Own organisation only |
+| Client | `POST /client/support/requests` | `client.support.write` | Body `{ subject, body, category? }` (`organisationId` rejected `422`) |
+| Client | `GET /client/support/requests/:requestId` | `client.support.read` | Detail + `replies[]` (`404` out of scope) |
+| Client | `POST /client/support/requests/:requestId/replies` | `client.support.write` | Append-only reply |
+| Staff | `GET /admin/support/requests` | `support.read` | Filters: `organisationId`, `status`, `category`, `assignedTo` |
+| Staff | `GET /admin/support/requests/:requestId` | `support.read` | Detail + `replies[]` (`404` out of scope) |
+| Staff | `PATCH /admin/support/requests/:requestId` | `support.write` | Body `{ status?, assignedTo? }` |
+| Staff | `POST /admin/support/requests/:requestId/replies` | `support.write` | Append-only reply |
