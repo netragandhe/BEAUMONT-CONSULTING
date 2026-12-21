@@ -27,7 +27,16 @@ export async function apiRequest(path, { token, method = "GET", body, signal } =
     return null;
   }
 
-  const payload = await response.json();
+  const rawText = await response.text();
+  let payload = null;
+  if (rawText) {
+    try {
+      payload = JSON.parse(rawText);
+    } catch {
+      payload = null;
+    }
+  }
+
   if (!response.ok) {
     throw new ApiError(
       payload?.error?.message || `Request failed (${response.status}).`,
