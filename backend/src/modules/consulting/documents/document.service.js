@@ -1,7 +1,9 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const { getDb } = require('../../../config/database');
 const storage = require('../../../config/storage');
+const av = require('../../../config/antivirus');
 const AppError = require('../../../core/errors/AppError');
 const { assertOrgInScope } = require('../../../core/middleware/authorize');
 const { audit } = require('../../../core/middleware/auditLogger');
@@ -40,7 +42,18 @@ function supportsRowLock(trx) {
   return dialect === 'mysql' || dialect === 'mysql2';
 }
 
-async function cleanupStoredFile(storageKey, organisationId, context) {
+async function safeAudit(req, payload) {
+  try {
+    await audit(req, payload);
+  } catch (auditErr) {
+    console.error('[documents] audit_log_failed', {
+      action: payload?.action,
+      errorCode: auditErr?.code || auditErr?.name || 'AUDIT_ERROR',
+    });
+  }
+}
+
+async function cleanupStoredFile(storageKey, organisationId, context, req = null) {
   const result = await storage.removeFile(storageKey, organisationId);
   if (result && result.removed === false && result.reason !== 'not_found') {
     console.error('[documents] orphaned_file_cleanup_failed', {
@@ -48,8 +61,198 @@ async function cleanupStoredFile(storageKey, organisationId, context) {
       organisationId,
       errorCode: result.errorCode || result.reason || 'UNKNOWN',
     });
+    if (req) {
+      await safeAudit(req, {
+        action: 'document.storage_failed',
+        organisationId,
+        entityType: 'document',
+        entityId: null,
+        metadata: { operation: context, errorCode: result.errorCode || result.reason || 'CLEANUP_FAILED' },
+      });
+    }
   }
   return result;
+}
+
+/**
+ * Stage -> scan -> promote upload helper (D3-MP5).
+ * Ensures unscanned files are NEVER marked CLEAN, infected files are quarantined before
+ * entering permanent storage, and scanner errors/timeouts fail closed with temp cleanup.
+ */
+async function stageScanAndPromote(req, organisationId, validatedFile, entityId = null) {
+  const sha256Checksum = crypto.createHash('sha256').update(validatedFile.buffer).digest('hex');
+  const sizeBytes = validatedFile.buffer.length;
+  const storageKey = storage.generateStorageKey(organisationId, validatedFile.extension);
+  const staged = await storage.stageTempFile(organisationId, validatedFile.buffer);
+
+  let avScanStatus = av.SCAN_STATUSES.PENDING;
+  let avEngine = null;
+
+  if (av.isScannerEnabled()) {
+    let verdict;
+    try {
+      const scanner = av.getMalwareScanner();
+      verdict = await scanner.scanBuffer(validatedFile.buffer, {
+        extension: validatedFile.extension,
+        mimeType: validatedFile.mimeType,
+        organisationId,
+      });
+    } catch (err) {
+      verdict = {
+        status: av.SCAN_STATUSES.ERROR,
+        engine: null,
+        signature: null,
+        errorCode: err?.code || err?.name || 'SCANNER_EXCEPTION',
+      };
+    }
+
+    if (verdict?.status === av.SCAN_STATUSES.INFECTED) {
+      const q = await storage.quarantineTempFile(staged, organisationId, 'malware_detected');
+      await safeAudit(req, {
+        action: 'document.malware_detected',
+        organisationId,
+        entityType: 'document',
+        entityId,
+        metadata: {
+          engine: verdict.engine || null,
+          signature: verdict.signature || null,
+          originalFilename: validatedFile.originalFilename,
+          extension: validatedFile.extension,
+          sizeBytes,
+          avScanStatus: av.SCAN_STATUSES.INFECTED,
+        },
+      });
+      await safeAudit(req, {
+        action: 'document.quarantined',
+        organisationId,
+        entityType: 'document',
+        entityId,
+        metadata: {
+          quarantineRef: q?.quarantineRef || null,
+          reasonCode: q?.reasonCode || 'malware_detected',
+          avScanStatus: av.SCAN_STATUSES.QUARANTINED,
+        },
+      });
+      throw AppError.validation([{ field: 'file', message: 'File rejected by security scan' }]);
+    }
+
+    if (verdict?.status !== av.SCAN_STATUSES.CLEAN) {
+      await storage.discardTempFile(staged);
+      await safeAudit(req, {
+        action: 'document.scanner_unavailable',
+        organisationId,
+        entityType: 'document',
+        entityId,
+        metadata: {
+          engine: verdict?.engine || null,
+          errorCode: verdict?.errorCode || 'SCAN_FAILED',
+          avScanStatus: av.SCAN_STATUSES.ERROR,
+        },
+      });
+      await safeAudit(req, {
+        action: 'document.rejected',
+        organisationId,
+        entityType: 'document',
+        entityId,
+        metadata: {
+          reason: 'scanner_unavailable',
+          avScanStatus: av.SCAN_STATUSES.ERROR,
+        },
+      });
+      throw new AppError(503, 'SCANNER_UNAVAILABLE', 'Security scanner temporarily unavailable. Please try again later.');
+    }
+
+    avScanStatus = av.SCAN_STATUSES.CLEAN;
+    avEngine = verdict.engine || null;
+  }
+
+  try {
+    const promoted = await storage.promoteTempFile(staged, storageKey, organisationId, {
+      contentType: validatedFile.mimeType,
+    });
+    return {
+      storageDriver: promoted.storageDriver,
+      storageKey: promoted.storageKey || storageKey,
+      sizeBytes,
+      sha256Checksum,
+      avScanStatus,
+      avEngine,
+    };
+  } catch (err) {
+    await storage.discardTempFile(staged);
+    await safeAudit(req, {
+      action: 'document.storage_failed',
+      organisationId,
+      entityType: 'document',
+      entityId,
+      metadata: {
+        operation: 'promote',
+        errorCode: err?.code || err?.name || 'STORAGE_WRITE_FAILED',
+      },
+    });
+    throw err;
+  }
+}
+
+async function assertCleanScanForDownload(db, req, organisationId, documentId, versionId) {
+  const rows = await db('ct_audit_log')
+    .where({ organisation_id: organisationId, entity_type: 'document', entity_id: documentId })
+    .whereIn('action', [
+      'document.uploaded',
+      'document.version_uploaded',
+      'document.scan_completed',
+      'document.quarantined',
+      'document.malware_detected',
+    ])
+    .orderBy('created_at', 'desc')
+    .select('action', 'metadata');
+
+  let hasClean = false;
+  let latestStatus = av.SCAN_STATUSES.PENDING;
+
+  for (const row of rows) {
+    let meta = null;
+    try {
+      meta = row.metadata ? JSON.parse(row.metadata) : null;
+    } catch (_) {
+      meta = null;
+    }
+    if (!meta || meta.versionId !== versionId) continue;
+
+    if (
+      row.action === 'document.quarantined'
+      || row.action === 'document.malware_detected'
+      || meta.avScanStatus === av.SCAN_STATUSES.INFECTED
+      || meta.avScanStatus === av.SCAN_STATUSES.QUARANTINED
+    ) {
+      await safeAudit(req, {
+        action: 'document.rejected',
+        organisationId,
+        entityType: 'document',
+        entityId: documentId,
+        metadata: { reason: 'quarantined_or_infected', versionId, avScanStatus: meta.avScanStatus || av.SCAN_STATUSES.QUARANTINED },
+      });
+      throw new AppError(403, 'SCAN_REQUIRED', 'Document cannot be downloaded until it passes a security scan');
+    }
+
+    if (meta.avScanStatus === av.SCAN_STATUSES.CLEAN) {
+      hasClean = true;
+      latestStatus = av.SCAN_STATUSES.CLEAN;
+    } else if (meta.avScanStatus && latestStatus === av.SCAN_STATUSES.PENDING) {
+      latestStatus = meta.avScanStatus;
+    }
+  }
+
+  if (!hasClean) {
+    await safeAudit(req, {
+      action: 'document.rejected',
+      organisationId,
+      entityType: 'document',
+      entityId: documentId,
+      metadata: { reason: 'clean_scan_required', versionId, avScanStatus: latestStatus },
+    });
+    throw new AppError(403, 'SCAN_REQUIRED', 'Document cannot be downloaded until it passes a security scan');
+  }
 }
 
 function toDocDto(row) {
@@ -148,7 +351,7 @@ async function upload(req, organisationId, rawFile, body) {
   const visibility = req.principal.userType === 'client' ? 'shared' : (body.visibility || 'shared');
   const title = body.title || validatedFile.originalFilename;
 
-  const stored = await storage.writeFile(organisationId, validatedFile.extension, validatedFile.buffer);
+  const stored = await stageScanAndPromote(req, organisationId, validatedFile, null);
   const documentId = newId();
   const versionId = newId();
   const now = nowSql();
@@ -212,12 +415,14 @@ async function upload(req, organisationId, rawFile, body) {
           folderId: links.folderId,
           projectId: links.projectId,
           deliverableId: links.deliverableId,
+          avScanStatus: stored.avScanStatus,
+          avEngine: stored.avEngine,
         },
       }, trx);
     });
   } catch (err) {
     // Avoid orphaned private files if the DB transaction fails.
-    await cleanupStoredFile(stored.storageKey, organisationId, 'upload');
+    await cleanupStoredFile(stored.storageKey, organisationId, 'upload', req);
     throw err;
   }
 
@@ -230,7 +435,7 @@ async function uploadVersion(req, documentId, rawFile, body) {
   if (!existing) throw AppError.notFound();
 
   const validatedFile = storage.validateUpload(rawFile);
-  const stored = await storage.writeFile(existing.organisation_id, validatedFile.extension, validatedFile.buffer);
+  const stored = await stageScanAndPromote(req, existing.organisation_id, validatedFile, documentId);
   const versionId = newId();
   const now = nowSql();
 
@@ -283,11 +488,13 @@ async function uploadVersion(req, documentId, rawFile, body) {
           originalFilename: validatedFile.originalFilename,
           mimeType: validatedFile.mimeType,
           sizeBytes: stored.sizeBytes,
+          avScanStatus: stored.avScanStatus,
+          avEngine: stored.avEngine,
         },
       }, trx);
     });
   } catch (err) {
-    await cleanupStoredFile(stored.storageKey, existing.organisation_id, 'upload_version');
+    await cleanupStoredFile(stored.storageKey, existing.organisation_id, 'upload_version', req);
     if (isVersionConflictError(err)) {
       throw AppError.conflict('Document was updated concurrently; please retry');
     }
@@ -383,6 +590,10 @@ async function prepareDownload(req, documentId, versionId = null) {
 
   const version = await repo.findVersionForDownload(db, documentId, existing.organisation_id, targetVersionId);
   if (!version) throw AppError.notFound();
+
+  if (av.isCleanScanRequiredForDownload()) {
+    await assertCleanScanForDownload(db, req, existing.organisation_id, documentId, version.id);
+  }
 
   const stream = await storage.openReadStream(version.storage_key, existing.organisation_id);
 

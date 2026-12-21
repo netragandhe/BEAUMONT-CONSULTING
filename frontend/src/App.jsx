@@ -1,9 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { apiRequest, formatDate, initials, label, TOKEN_KEY } from "./api";
+import { apiRequest, formatDate, initials, label, setUnauthorizedHandler, TOKEN_KEY } from "./api";
+import { buildNavigation, normalizePath, resolvePortalRoute } from "./routes";
 import AcceptInvitePage from "./components/AcceptInvitePage";
 import OrganisationUsersSection from "./components/OrganisationUsersSection";
 import StaffAssignmentsSection from "./components/StaffAssignmentsSection";
 import StaffManagement from "./components/StaffManagement";
+import { ForgotPasswordPage, MfaChallengeForm, ResetPasswordPage, SecuritySettingsPage } from "./components/SecurityMfaSection";
+import DocumentsPage from "./components/DocumentsPage";
+import ProjectsPage from "./components/ProjectsPage";
+import DeliverablesPage from "./components/DeliverablesPage";
+import ActionsPage from "./components/ActionsPage";
+import MeetingsPage from "./components/MeetingsPage";
+import TrainingPage from "./components/TrainingPage";
+import MessagesPage from "./components/MessagesPage";
+import NotificationsPage, { NotificationBell } from "./components/NotificationsPanel";
+import ReportsPage from "./components/ReportsPage";
+import { AuditLogsPage, SettingsPage, SupportPage } from "./components/SettingsSupportPage";
+import { UnauthorizedPanel } from "./components/SharedUI";
 
 const ORGANISATION_STATUSES = ["onboarding", "active", "on_hold", "completed", "archived"];
 const ORGANISATION_PAGE_SIZE = 10;
@@ -12,66 +25,6 @@ const DEMO_ACCOUNTS = [
   { label: "Super Admin", role: "Staff", email: "superadmin@demo.beaumont.test", password: "DemoPassword123" },
   { label: "Client Admin", role: "Client", email: "admin@abc-care.demo.test", password: "DemoPassword123" },
 ];
-
-function normalizePath(pathname = "/") {
-  if (!pathname || pathname === "/") return "/";
-  return pathname.replace(/\/+$/, "") || "/";
-}
-
-function resolvePortalRoute(pathname, isStaff, permissions) {
-  const path = normalizePath(pathname);
-
-  if (path === "/overview") {
-    return permissions.has(isStaff ? "dashboard.admin" : "client.dashboard")
-      ? { page: "dashboard", path: "/overview" }
-      : null;
-  }
-  if (path === "/organisations") {
-    return isStaff && permissions.has("org.read")
-      ? { page: "organisations", screen: { type: "list" }, path: "/organisations" }
-      : null;
-  }
-  if (path === "/organisations/new") {
-    return isStaff && permissions.has("org.create")
-      ? { page: "organisations", screen: { type: "form", mode: "create" }, path: "/organisations/new" }
-      : null;
-  }
-  const orgEditMatch = path.match(/^\/organisations\/([^/]+)\/edit$/);
-  if (orgEditMatch) {
-    const id = decodeURIComponent(orgEditMatch[1]);
-    return isStaff && permissions.has("org.update")
-      ? { page: "organisations", screen: { type: "form", mode: "edit", id }, path }
-      : null;
-  }
-  const orgDetailMatch = path.match(/^\/organisations\/([^/]+)$/);
-  if (orgDetailMatch) {
-    const id = decodeURIComponent(orgDetailMatch[1]);
-    return isStaff && permissions.has("org.read")
-      ? { page: "organisations", screen: { type: "detail", id }, path }
-      : null;
-  }
-  if (path === "/organisation") {
-    return !isStaff && permissions.has("client.org.read")
-      ? { page: "organisation", path: "/organisation" }
-      : null;
-  }
-  if (path === "/staff") {
-    return isStaff && permissions.has("staff.read")
-      ? { page: "staff", path: "/staff" }
-      : null;
-  }
-  if (path === "/projects") {
-    return permissions.has(isStaff ? "project.read" : "client.projects.read")
-      ? { page: "projects", path: "/projects" }
-      : null;
-  }
-  if (path === "/deliverables") {
-    return permissions.has(isStaff ? "deliverable.read" : "client.deliverables.read")
-      ? { page: "deliverables", path: "/deliverables" }
-      : null;
-  }
-  return null;
-}
 
 const ORGANISATION_FORM_FIELDS = [
   { name: "name", label: "Organisation name", maxLength: 200, required: true },
@@ -101,6 +54,7 @@ function App() {
   const [authError, setAuthError] = useState("");
   const [loginNotice, setLoginNotice] = useState("");
   const [authAttempt, setAuthAttempt] = useState(0);
+  const [mfaPendingToken, setMfaPendingToken] = useState("");
 
   function navigateTo(nextPath, { replace = false } = {}) {
     const normalized = normalizePath(nextPath);
@@ -114,6 +68,19 @@ function App() {
   }
 
   useEffect(() => {
+    setUnauthorizedHandler((msg) => {
+      localStorage.removeItem(TOKEN_KEY);
+      setToken(null);
+      setUser(null);
+      setMfaPendingToken("");
+      setAuthStatus("signed-out");
+      setLoginNotice(msg || "Your session expired. Please sign in again.");
+      navigateTo("/", { replace: true });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  useEffect(() => {
     function handlePopState() {
       setPathname(normalizePath(window.location.pathname));
     }
@@ -122,7 +89,7 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (pathname === "/accept-invite") return undefined;
+    if (pathname === "/accept-invite" || pathname === "/forgot-password" || pathname === "/reset-password") return undefined;
     if (!token) {
       setAuthStatus("signed-out");
       setUser(null);
@@ -166,23 +133,50 @@ function App() {
     );
   }
 
-  async function handleLogin(email, password) {
-    const result = await apiRequest("/auth/login", {
-      method: "POST",
-      body: { email, password },
-    });
+  if (pathname === "/forgot-password") {
+    return <ForgotPasswordPage onGoToLogin={() => navigateTo("/", { replace: true })} />;
+  }
+
+  if (pathname === "/reset-password") {
+    return <ResetPasswordPage initialToken={inviteToken} onGoToLogin={() => navigateTo("/", { replace: true })} />;
+  }
+
+  function finishSignIn(result) {
     if (!result?.token || !result?.user) {
       throw new Error("The server returned an invalid sign-in response.");
     }
     localStorage.setItem(TOKEN_KEY, result.token);
+    setMfaPendingToken("");
     setToken(result.token);
     setUser(result.user);
     setAuthError("");
     setLoginNotice("");
     setAuthStatus("signed-in");
-    if (pathname === "/" || pathname === "/accept-invite") {
+    if (result.user.mfaEnrollmentRequired) {
+      navigateTo("/security", { replace: true });
+    } else if (pathname === "/" || pathname === "/accept-invite" || pathname === "/forgot-password" || pathname === "/reset-password") {
       navigateTo("/overview", { replace: true });
     }
+  }
+
+  async function handleLogin(email, password) {
+    const result = await apiRequest("/auth/login", {
+      method: "POST",
+      body: { email, password },
+      skipUnauthorizedHook: true,
+    });
+    if (result?.mfaRequired && result?.mfaToken) {
+      // Keep pending MFA token strictly in React memory (never persisted in browser storage).
+      setMfaPendingToken(result.mfaToken);
+      return;
+    }
+    finishSignIn(result);
+  }
+
+  async function refreshCurrentUser() {
+    if (!token) return;
+    const session = await apiRequest("/auth/me", { token });
+    setUser(session);
   }
 
   async function handleLogout() {
@@ -228,13 +222,26 @@ function App() {
     return (
       <LoginPage
         onLogin={handleLogin}
+        mfaPendingToken={mfaPendingToken}
+        onMfaSuccess={finishSignIn}
+        onCancelMfa={() => setMfaPendingToken("")}
+        onForgotPassword={() => navigateTo("/forgot-password")}
         notice={loginNotice}
         onDismissNotice={() => setLoginNotice("")}
       />
     );
   }
 
-  return <Portal user={user} token={token} pathname={pathname} onNavigate={navigateTo} onLogout={handleLogout} />;
+  return (
+    <Portal
+      user={user}
+      token={token}
+      pathname={pathname}
+      onNavigate={navigateTo}
+      onLogout={handleLogout}
+      onUserUpdated={refreshCurrentUser}
+    />
+  );
 }
 
 function LoadingScreen({ message, action }) {
@@ -248,7 +255,7 @@ function LoadingScreen({ message, action }) {
   );
 }
 
-function LoginPage({ onLogin, notice, onDismissNotice }) {
+function LoginPage({ onLogin, mfaPendingToken, onMfaSuccess, onCancelMfa, onForgotPassword, notice, onDismissNotice }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -297,6 +304,13 @@ function LoginPage({ onLogin, notice, onDismissNotice }) {
       </section>
 
       <section className="login-panel">
+        {mfaPendingToken ? (
+          <MfaChallengeForm
+            mfaToken={mfaPendingToken}
+            onVerifySuccess={onMfaSuccess}
+            onCancel={onCancelMfa}
+          />
+        ) : (
         <div className="login-form-wrap">
           <div className="mobile-brand brand-lockup">
             <span className="brand-mark">B</span>
@@ -328,6 +342,7 @@ function LoginPage({ onLogin, notice, onDismissNotice }) {
 
             <div className="field-heading">
               <label htmlFor="password">Password</label>
+              <button type="button" className="link-btn" onClick={onForgotPassword}>Forgot password?</button>
             </div>
             <input
               id="password"
@@ -374,28 +389,19 @@ function LoginPage({ onLogin, notice, onDismissNotice }) {
             </div>
           )}
         </div>
+        )}
         <footer className="login-copyright">© {new Date().getFullYear()} Beaumont. All rights reserved.</footer>
       </section>
     </main>
   );
 }
 
-function Portal({ user, token, pathname, onNavigate, onLogout }) {
+function Portal({ user, token, pathname, onNavigate, onLogout, onUserUpdated }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const permissions = useMemo(() => new Set(user.permissions || []), [user.permissions]);
   const isStaff = user.userType === "staff";
 
-  const navigation = [
-    { id: "dashboard", path: "/overview", title: "Overview", code: "OV", permission: isStaff ? "dashboard.admin" : "client.dashboard" },
-    ...(isStaff
-      ? [
-          { id: "organisations", path: "/organisations", title: "Organisations", code: "OR", permission: "org.read" },
-          { id: "staff", path: "/staff", title: "Staff", code: "ST", permission: "staff.read" },
-        ]
-      : [{ id: "organisation", path: "/organisation", title: "My organisation", code: "OR", permission: "client.org.read" }]),
-    { id: "projects", path: "/projects", title: "Projects", code: "PR", permission: isStaff ? "project.read" : "client.projects.read" },
-    { id: "deliverables", path: "/deliverables", title: "Deliverables", code: "DL", permission: isStaff ? "deliverable.read" : "client.deliverables.read" },
-  ].filter((item) => permissions.has(item.permission));
+  const navigation = useMemo(() => buildNavigation(isStaff, permissions), [isStaff, permissions]);
 
   const fallbackPath = navigation[0]?.path || "/overview";
   const resolvedRoute = resolvePortalRoute(pathname, isStaff, permissions);
@@ -408,6 +414,7 @@ function Portal({ user, token, pathname, onNavigate, onLogout }) {
 
   const activePage = resolvedRoute?.page || "";
   const currentPage = navigation.find((item) => item.id === activePage) || navigation[0];
+  const canNotifications = permissions.has(isStaff ? "notification.read" : "client.notifications.read");
 
   function navigate(path) {
     onNavigate(path);
@@ -468,14 +475,22 @@ function Portal({ user, token, pathname, onNavigate, onLogout }) {
           >
             ☰
           </button>
-          <div className="breadcrumbs"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{currentPage?.title || "Overview"}</strong></div>
+          <div className="breadcrumbs"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{activePage === "unauthorized" ? "Access restricted" : (currentPage?.title || "Overview")}</strong></div>
           <div className="topbar-right">
             <div className="topbar-date">{new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" }).format(new Date())}</div>
-            <ProfileMenu user={user} onLogout={onLogout} />
+            {canNotifications && <NotificationBell isStaff={isStaff} token={token} onOpen={() => navigate("/notifications")} />}
+            <ProfileMenu user={user} onLogout={onLogout} onOpenSecurity={() => navigate("/security")} />
           </div>
         </header>
 
         <div className="page-content">
+          {user.mfaEnrollmentRequired && activePage !== "security" && (
+            <div className="alert alert-error module-notice" role="alert">
+              <span>MFA enrollment is required for staff accounts. Please complete setup under Security &amp; MFA.</span>
+              <button type="button" className="button button-secondary button-small" onClick={() => navigate("/security")}>Open Security &amp; MFA</button>
+            </div>
+          )}
+          {activePage === "unauthorized" && <UnauthorizedPanel onGoHome={() => navigate(fallbackPath)} />}
           {activePage === "dashboard" && <Dashboard user={user} token={token} />}
           {activePage === "organisations" && (
             <OrganisationManagement
@@ -499,36 +514,26 @@ function Portal({ user, token, pathname, onNavigate, onLogout }) {
           )}
           {activePage === "organisation" && <ClientOrganisation token={token} />}
           {activePage === "projects" && (
-            <ResourcePage
-              key="projects"
-              title="Projects"
-              subtitle="Track project progress, ownership and next milestones."
-              token={token}
-              path={`/${isStaff ? "admin" : "client"}/projects?page=1&pageSize=100`}
-              columns={[
-                { key: "title", title: "Project", strong: true },
-                ...(isStaff ? [{ key: "organisationName", title: "Organisation" }] : []),
-                { key: "status", title: "Status", badge: true },
-                { key: "progressPercent", title: "Progress", progress: true },
-                { key: "expectedCompletionDate", title: "Expected completion", date: true },
-              ]}
-            />
+            <ProjectsPage user={user} token={token} permissions={permissions} projectId={resolvedRoute.projectId} onNavigate={onNavigate} />
           )}
           {activePage === "deliverables" && (
-            <ResourcePage
-              key="deliverables"
-              title="Deliverables"
-              subtitle="Keep track of work in progress, reviews and due dates."
-              token={token}
-              path={`/${isStaff ? "admin" : "client"}/deliverables?page=1&pageSize=100`}
-              columns={[
-                { key: "title", title: "Deliverable", strong: true },
-                { key: "projectTitle", title: "Project" },
-                { key: "status", title: "Status", badge: true },
-                { key: "dueDate", title: "Due date", date: true },
-              ]}
-            />
+            <DeliverablesPage user={user} token={token} permissions={permissions} deliverableId={resolvedRoute.deliverableId} onNavigate={onNavigate} />
           )}
+          {activePage === "documents" && (
+            <DocumentsPage user={user} token={token} permissions={permissions} documentId={resolvedRoute.documentId} onNavigate={onNavigate} />
+          )}
+          {activePage === "actions" && <ActionsPage user={user} token={token} permissions={permissions} />}
+          {activePage === "meetings" && <MeetingsPage user={user} token={token} permissions={permissions} />}
+          {activePage === "training" && <TrainingPage user={user} token={token} permissions={permissions} />}
+          {activePage === "messages" && (
+            <MessagesPage user={user} token={token} permissions={permissions} threadId={resolvedRoute.threadId} onNavigate={onNavigate} />
+          )}
+          {activePage === "notifications" && <NotificationsPage user={user} token={token} onNavigate={onNavigate} />}
+          {activePage === "reports" && <ReportsPage user={user} token={token} permissions={permissions} />}
+          {activePage === "support" && <SupportPage user={user} token={token} permissions={permissions} />}
+          {activePage === "settings" && <SettingsPage user={user} token={token} permissions={permissions} />}
+          {activePage === "audit" && <AuditLogsPage token={token} />}
+          {activePage === "security" && <SecuritySettingsPage user={user} token={token} onUserUpdated={onUserUpdated} />}
         </div>
       </main>
     </div>
@@ -1169,7 +1174,7 @@ function OrganisationForm({ token, mode, id, onCancel, onSaved }) {
   );
 }
 
-function ProfileMenu({ user, onLogout }) {
+function ProfileMenu({ user, onLogout, onOpenSecurity }) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef(null);
 
@@ -1214,6 +1219,17 @@ function ProfileMenu({ user, onLogout }) {
               {user.organisation?.name ? ` · ${user.organisation.name}` : ""}
             </span>
           </div>
+          <button
+            type="button"
+            className="profile-logout-item"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onOpenSecurity();
+            }}
+          >
+            Security &amp; MFA
+          </button>
           <button
             type="button"
             className="profile-logout-item"

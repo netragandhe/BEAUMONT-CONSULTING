@@ -304,12 +304,23 @@ test('upload endpoint rejects dangerous files, path traversal filenames, oversiz
 
 test('private storage is never exposed via public static URLs', async () => {
   const row = await ctx.db('ct_document_versions').where({ id: docA1SharedV1 }).first();
+  // API namespace probes must strictly 404.
+  const apiProbe = await ctx.request().get(`/api/private-storage/${row.storage_key}`);
+  assert.equal(apiProbe.status, 404, 'API storage probe must return 404');
+
+  // Non-API probes must return 404, or (when frontend/dist SPA fallback is present) only the HTML shell — never PDF bytes.
   for (const probe of [
     `/private-storage/${row.storage_key}`,
     `/uploads/${row.storage_key}`,
     `/files/${row.storage_key}`,
-    `/api/private-storage/${row.storage_key}`,
   ]) {
-    assert.equal((await ctx.request().get(probe)).status, 404, `Storage path should not be served: ${probe}`);
+    const res = await ctx.request().get(probe);
+    if (res.status === 200) {
+      assert.match(String(res.headers['content-type'] || ''), /text\/html/i, `Expected SPA HTML fallback, not file bytes on ${probe}`);
+      assert.equal(String(res.text || '').includes('org-a-project-a1'), false, `Private file content leaked on ${probe}`);
+      assert.equal(String(res.text || '').includes('%PDF-'), false, `PDF content leaked on ${probe}`);
+    } else {
+      assert.equal(res.status, 404, `Storage path should not be served: ${probe}`);
+    }
   }
 });

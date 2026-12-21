@@ -1,0 +1,81 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { availableReports, buildNavigation, resolvePortalRoute } from "../src/routes.js";
+
+// Load backend authorize.js directly so frontend role checks are verified against the real backend registry.
+const require = createRequire(import.meta.url);
+const { STAFF_PERMISSIONS, CLIENT_PERMISSIONS } = require("../../backend/src/core/middleware/authorize.js");
+
+test("staff navigation and route guards match backend permissions for all 4 staff roles", () => {
+  // super_admin sees full staff workspace including audit logs and settings
+  const sa = new Set(STAFF_PERMISSIONS.super_admin);
+  const saNav = buildNavigation(true, sa).map((i) => i.id);
+  for (const id of ["dashboard", "organisations", "staff", "projects", "deliverables", "documents", "actions", "meetings", "training", "messages", "notifications", "reports", "support", "settings", "audit", "security"]) {
+    assert.ok(saNav.includes(id), `super_admin should see ${id}`);
+  }
+  assert.equal(resolvePortalRoute("/documents/abc-123", true, sa).page, "documents");
+  assert.equal(resolvePortalRoute("/audit-logs", true, sa).page, "audit");
+  assert.equal(resolvePortalRoute("/organisation", true, sa).page, "unauthorized");
+
+  // admin matches staff permissions (no staff.manage, no settings.write)
+  const ad = new Set(STAFF_PERMISSIONS.admin);
+  assert.equal(resolvePortalRoute("/staff", true, ad).page, "staff");
+  assert.equal(resolvePortalRoute("/audit-logs", true, ad).page, "audit");
+
+  // consultant cannot access staff, audit-logs, or global organisations create
+  const co = new Set(STAFF_PERMISSIONS.consultant);
+  assert.equal(resolvePortalRoute("/projects", true, co).page, "projects");
+  assert.equal(resolvePortalRoute("/documents", true, co).page, "documents");
+  assert.equal(resolvePortalRoute("/staff", true, co).page, "unauthorized");
+  assert.equal(resolvePortalRoute("/audit-logs", true, co).page, "unauthorized");
+  assert.equal(resolvePortalRoute("/organisations/new", true, co).page, "unauthorized");
+
+  // trainer sees dashboard, documents (read-only), training, notifications, training reports, security
+  const tr = new Set(STAFF_PERMISSIONS.trainer);
+  const trNav = buildNavigation(true, tr).map((i) => i.id);
+  assert.ok(trNav.includes("documents"));
+  assert.ok(trNav.includes("training"));
+  assert.ok(trNav.includes("reports"));
+  assert.equal(trNav.includes("projects"), false);
+  assert.equal(trNav.includes("actions"), false);
+  assert.equal(resolvePortalRoute("/projects", true, tr).page, "unauthorized");
+  assert.deepEqual(
+    availableReports(true, tr).map((r) => r.type),
+    ["training-attendance", "training-certificates"],
+  );
+});
+
+test("client navigation and route guards match backend permissions for all 4 client roles", () => {
+  for (const role of ["client_admin", "client_director", "client_manager", "client_training_coordinator"]) {
+    const perms = new Set(CLIENT_PERMISSIONS[role]);
+    assert.equal(resolvePortalRoute("/organisations", false, perms).page, "unauthorized", `${role} must not access /organisations`);
+    assert.equal(resolvePortalRoute("/staff", false, perms).page, "unauthorized", `${role} must not access /staff`);
+    assert.equal(resolvePortalRoute("/audit-logs", false, perms).page, "unauthorized", `${role} must not access /audit-logs`);
+    assert.equal(resolvePortalRoute("/organisation", false, perms).page, "organisation", `${role} should access /organisation`);
+    assert.equal(resolvePortalRoute("/documents", false, perms).page, "documents", `${role} should access /documents`);
+    assert.equal(
+      availableReports(false, perms).some((r) => r.type === "client-activity"),
+      false,
+      `${role} must never see client-activity report`,
+    );
+  }
+
+  // client_training_coordinator is restricted to dashboard, org, docs, training, notifications, training reports, settings, support
+  const tc = new Set(CLIENT_PERMISSIONS.client_training_coordinator);
+  assert.equal(resolvePortalRoute("/projects", false, tc).page, "unauthorized");
+  assert.equal(resolvePortalRoute("/deliverables", false, tc).page, "unauthorized");
+  assert.equal(resolvePortalRoute("/actions", false, tc).page, "unauthorized");
+  assert.equal(resolvePortalRoute("/messages", false, tc).page, "unauthorized");
+  assert.equal(resolvePortalRoute("/training", false, tc).page, "training");
+  assert.deepEqual(
+    availableReports(false, tc).map((r) => r.type),
+    ["training-attendance", "training-certificates"],
+  );
+});
+
+test("unknown or root paths return null so caller redirects cleanly", () => {
+  const perms = new Set(STAFF_PERMISSIONS.super_admin);
+  assert.equal(resolvePortalRoute("/", true, perms), null);
+  assert.equal(resolvePortalRoute("/does-not-exist", true, perms), null);
+});
