@@ -79,7 +79,9 @@ button { cursor: pointer; }
 .login-form input { width: 100%; height: 49px; margin-bottom: 22px; padding: 0 14px; border: 1px solid #dfe4ed; border-radius: 8px; outline: none; color: var(--ink); background: #fff; transition: border-color .2s, box-shadow .2s; }
 .login-form input::placeholder { color: #abb3c1; }
 .login-form input:focus { border-color: #7088ed; box-shadow: 0 0 0 3px #7189ed1c; }
-.field-heading { display: flex; justify-content: space-between; }
+.field-heading { display: flex; justify-content: space-between; align-items: baseline; }
+.text-link-button { padding: 0; border: 0; background: transparent; color: #4968df; font-size: 12px; font-weight: 600; }
+.text-link-button:hover { text-decoration: underline; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 14px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 8px; font-size: 14px; font-weight: 700; white-space: nowrap; transition: transform .18s, background .18s, box-shadow .18s; }
 .button:disabled { cursor: wait; opacity: .7; }
 .button-primary { color: #fff; background: #4968df; box-shadow: 0 8px 18px #4968df2b; }
@@ -114,7 +116,7 @@ button { cursor: pointer; }
 .sidebar-bottom { margin-top: auto; }
 .sidebar-support { display: flex; gap: 10px; margin: 0 2px 18px; padding: 13px 11px; border: 1px solid #edf0f5; border-radius: 9px; background: #fafbfe; }
 .support-icon { display: grid; place-items: center; width: 22px; height: 22px; flex: 0 0 auto; border-radius: 7px; color: #6075d6; background: #e9edff; font-size: 12px; font-weight: 700; }
-.sidebar-support strong, .sidebar-support span { display: block; }
+.sidebar-support strong, .sidebar-support > div span { display: block; }
 .sidebar-support strong { margin-bottom: 4px; font-size: 12px; }
 .sidebar-support div span { color: #8a94a7; font-size: 11px; line-height: 1.45; }
 .sidebar-user { display: flex; align-items: center; gap: 9px; padding: 13px 3px 2px; border-top: 1px solid #edf0f4; }
@@ -298,6 +300,23 @@ tbody tr:hover { background: #fcfdff; }
 .profile-role-tag { color: #4968df !important; font-weight: 600; font-size: 10px !important; margin-top: 2px; }
 .profile-logout-item { width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: #a23e3e; font-size: 12px; font-weight: 600; text-align: left; }
 .profile-logout-item:hover { background: #fff5f4; }
+.profile-menu-item { width: 100%; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: #17233b; font-size: 12px; font-weight: 600; text-align: left; }
+.profile-menu-item:hover { background: #f3f6ff; color: #3f5fd5; }
+.mfa-panel { padding: 22px; margin-bottom: 18px; }
+.mfa-panel h2 { margin: 0; color: #27344e; font-family: "Manrope", sans-serif; font-size: 16px; }
+.mfa-status-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.mfa-action-row { margin-top: 16px; }
+.mfa-setup-box { margin-top: 18px; padding-top: 18px; border-top: 1px solid #edf0f4; display: flex; flex-direction: column; gap: 12px; }
+.mfa-setup-box h3 { margin: 0; color: #27344e; font-size: 14px; }
+.mfa-copy-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.mfa-copy-label { color: #566789; font-size: 12px; font-weight: 600; min-width: 120px; }
+.mfa-inline-form { margin-top: 10px; display: flex; flex-direction: column; gap: 12px; }
+.mfa-recovery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 16px; }
+.mfa-recovery-code { padding: 8px 10px; border: 1px solid #d9e3ff; border-radius: 7px; background: #f8faff; color: #17233b; font-size: 13px; font-weight: 700; text-align: center; }
+.mfa-manage-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.button-danger { color: #fff; background: #b04b4b; }
+.button-danger:hover:not(:disabled) { background: #962e2e; }
+@media (max-width: 760px) { .mfa-manage-grid { grid-template-columns: 1fr; } }
 
 .loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; gap: 14px; color: #7e899e; font-size: 12px; }
 .loading-brand { margin-bottom: 15px; }

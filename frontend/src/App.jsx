@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest, formatDate, initials, label, TOKEN_KEY } from "./api";
 import AcceptInvitePage from "./components/AcceptInvitePage";
+import ForgotPasswordPage from "./components/ForgotPasswordPage";
+import MfaSecurityPage from "./components/MfaSecurityPage";
 import OrganisationUsersSection from "./components/OrganisationUsersSection";
+import ResetPasswordPage from "./components/ResetPasswordPage";
 import StaffAssignmentsSection from "./components/StaffAssignmentsSection";
 import StaffManagement from "./components/StaffManagement";
 
@@ -16,6 +19,26 @@ const DEMO_ACCOUNTS = [
 function normalizePath(pathname = "/") {
   if (!pathname || pathname === "/") return "/";
   return pathname.replace(/\/+$/, "") || "/";
+}
+
+function readPublicAuthRoute() {
+  const hash = window.location.hash || "";
+  if (hash.startsWith("#/")) {
+    try {
+      const parsed = new URL(hash.slice(1), window.location.origin);
+      const hashPath = normalizePath(parsed.pathname);
+      if (hashPath === "/accept-invite" || hashPath === "/forgot-password" || hashPath === "/reset-password") {
+        return { route: hashPath, token: parsed.searchParams.get("token") || "" };
+      }
+    } catch {
+      // Ignore malformed hash
+    }
+  }
+  const path = normalizePath(window.location.pathname);
+  if (path === "/accept-invite" || path === "/forgot-password" || path === "/reset-password") {
+    return { route: path, token: new URLSearchParams(window.location.search).get("token") || "" };
+  }
+  return null;
 }
 
 function resolvePortalRoute(pathname, isStaff, permissions) {
@@ -70,6 +93,9 @@ function resolvePortalRoute(pathname, isStaff, permissions) {
       ? { page: "deliverables", path: "/deliverables" }
       : null;
   }
+  if (path === "/security") {
+    return { page: "security", path: "/security" };
+  }
   return null;
 }
 
@@ -92,7 +118,7 @@ const ORGANISATION_FORM_FIELDS = [
 
 function App() {
   const [pathname, setPathname] = useState(() => normalizePath(window.location.pathname));
-  const [inviteToken] = useState(() => new URLSearchParams(window.location.search).get("token") || "");
+  const [publicAuthRoute, setPublicAuthRoute] = useState(() => readPublicAuthRoute());
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY));
   const [user, setUser] = useState(null);
   const [authStatus, setAuthStatus] = useState(() =>
@@ -104,25 +130,32 @@ function App() {
 
   function navigateTo(nextPath, { replace = false } = {}) {
     const normalized = normalizePath(nextPath);
-    if (normalizePath(window.location.pathname) === normalized) return;
+    const hasHash = Boolean(window.location.hash);
+    if (normalizePath(window.location.pathname) === normalized && !hasHash) return;
     if (replace) {
       window.history.replaceState({}, "", normalized);
     } else {
       window.history.pushState({}, "", normalized);
     }
     setPathname(normalized);
+    setPublicAuthRoute(readPublicAuthRoute());
   }
 
   useEffect(() => {
-    function handlePopState() {
+    function syncLocation() {
       setPathname(normalizePath(window.location.pathname));
+      setPublicAuthRoute(readPublicAuthRoute());
     }
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
+    window.addEventListener("popstate", syncLocation);
+    window.addEventListener("hashchange", syncLocation);
+    return () => {
+      window.removeEventListener("popstate", syncLocation);
+      window.removeEventListener("hashchange", syncLocation);
+    };
   }, []);
 
   useEffect(() => {
-    if (pathname === "/accept-invite") return undefined;
+    if (publicAuthRoute) return undefined;
     if (!token) {
       setAuthStatus("signed-out");
       setUser(null);
@@ -152,18 +185,45 @@ function App() {
       });
 
     return () => controller.abort();
-  }, [authAttempt, pathname, token]);
+  }, [authAttempt, publicAuthRoute, token]);
 
-  if (pathname === "/accept-invite") {
+  if (publicAuthRoute?.route === "/accept-invite") {
     return (
       <AcceptInvitePage
-        initialToken={inviteToken}
-        onGoToLogin={() => {
-          window.history.pushState({}, "", "/");
-          setPathname("/");
-        }}
+        initialToken={publicAuthRoute.token}
+        onGoToLogin={() => navigateTo("/")}
       />
     );
+  }
+
+  if (publicAuthRoute?.route === "/forgot-password") {
+    return (
+      <ForgotPasswordPage
+        onGoToLogin={() => navigateTo("/")}
+      />
+    );
+  }
+
+  if (publicAuthRoute?.route === "/reset-password") {
+    return (
+      <ResetPasswordPage
+        token={publicAuthRoute.token}
+        onGoToLogin={() => navigateTo("/")}
+        onGoToForgotPassword={() => navigateTo("/forgot-password")}
+      />
+    );
+  }
+
+  function completeSignIn(result) {
+    localStorage.setItem(TOKEN_KEY, result.token);
+    setToken(result.token);
+    setUser(result.user);
+    setAuthError("");
+    setLoginNotice("");
+    setAuthStatus("signed-in");
+    if (pathname === "/" || pathname === "/accept-invite" || pathname === "/forgot-password" || pathname === "/reset-password") {
+      navigateTo("/overview", { replace: true });
+    }
   }
 
   async function handleLogin(email, password) {
@@ -171,18 +231,44 @@ function App() {
       method: "POST",
       body: { email, password },
     });
+    if (result?.mfaRequired && result?.mfaToken) {
+      return {
+        mfaRequired: true,
+        mfaToken: result.mfaToken,
+        expiresIn: result.expiresIn,
+      };
+    }
     if (!result?.token || !result?.user) {
       throw new Error("The server returned an invalid sign-in response.");
     }
-    localStorage.setItem(TOKEN_KEY, result.token);
-    setToken(result.token);
-    setUser(result.user);
-    setAuthError("");
-    setLoginNotice("");
-    setAuthStatus("signed-in");
-    if (pathname === "/" || pathname === "/accept-invite") {
-      navigateTo("/overview", { replace: true });
+    completeSignIn(result);
+    return { mfaRequired: false };
+  }
+
+  async function handleVerifyMfa(mfaToken, code) {
+    const result = await apiRequest("/auth/mfa/verify", {
+      method: "POST",
+      body: { mfaToken, code },
+    });
+    if (!result?.token || !result?.user) {
+      throw new Error("The server returned an invalid verification response.");
     }
+    completeSignIn(result);
+  }
+
+  async function refreshSession() {
+    if (!token) return;
+    const session = await apiRequest("/auth/me", { token });
+    setUser(session);
+  }
+
+  function handleMfaDisabled() {
+    localStorage.removeItem(TOKEN_KEY);
+    setToken(null);
+    setUser(null);
+    setAuthStatus("signed-out");
+    setLoginNotice("Two-factor authentication has been disabled. Please sign in again.");
+    navigateTo("/", { replace: true });
   }
 
   async function handleLogout() {
@@ -228,13 +314,25 @@ function App() {
     return (
       <LoginPage
         onLogin={handleLogin}
+        onVerifyMfa={handleVerifyMfa}
+        onForgotPassword={() => navigateTo("/forgot-password")}
         notice={loginNotice}
         onDismissNotice={() => setLoginNotice("")}
       />
     );
   }
 
-  return <Portal user={user} token={token} pathname={pathname} onNavigate={navigateTo} onLogout={handleLogout} />;
+  return (
+    <Portal
+      user={user}
+      token={token}
+      pathname={pathname}
+      onNavigate={navigateTo}
+      onRefreshSession={refreshSession}
+      onMfaDisabled={handleMfaDisabled}
+      onLogout={handleLogout}
+    />
+  );
 }
 
 function LoadingScreen({ message, action }) {
@@ -248,18 +346,26 @@ function LoadingScreen({ message, action }) {
   );
 }
 
-function LoginPage({ onLogin, notice, onDismissNotice }) {
+function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNotice }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [mfaChallenge, setMfaChallenge] = useState(null);
+  const [mfaCode, setMfaCode] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   async function submit(event) {
     event.preventDefault();
+    if (submitting) return;
     setSubmitting(true);
     setError("");
     try {
-      await onLogin(email.trim(), password);
+      const outcome = await onLogin(email.trim(), password);
+      if (outcome?.mfaRequired) {
+        setMfaChallenge({ mfaToken: outcome.mfaToken, expiresIn: outcome.expiresIn });
+        setMfaCode("");
+        setPassword("");
+      }
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -268,17 +374,48 @@ function LoginPage({ onLogin, notice, onDismissNotice }) {
   }
 
   async function quickLogin(account) {
+    if (submitting) return;
     setEmail(account.email);
     setPassword(account.password);
     setSubmitting(true);
     setError("");
     try {
-      await onLogin(account.email, account.password);
+      const outcome = await onLogin(account.email, account.password);
+      if (outcome?.mfaRequired) {
+        setMfaChallenge({ mfaToken: outcome.mfaToken, expiresIn: outcome.expiresIn });
+        setMfaCode("");
+        setPassword("");
+      }
     } catch (requestError) {
       setError(requestError.message);
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function submitMfa(event) {
+    event.preventDefault();
+    if (submitting || !mfaChallenge) return;
+    const trimmedCode = mfaCode.trim();
+    if (trimmedCode.length < 6 || trimmedCode.length > 32) {
+      setError("Enter a 6-digit authenticator code or a recovery code.");
+      return;
+    }
+    setSubmitting(true);
+    setError("");
+    try {
+      await onVerifyMfa(mfaChallenge.mfaToken, trimmedCode);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function exitMfa() {
+    setMfaChallenge(null);
+    setMfaCode("");
+    setError("");
   }
 
   return (
@@ -302,9 +439,13 @@ function LoginPage({ onLogin, notice, onDismissNotice }) {
             <span className="brand-mark">B</span>
             <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
           </div>
-          <span className="eyebrow">WELCOME BACK</span>
-          <h2>Sign in to your portal</h2>
-          <p className="muted">Use your Beaumont account to continue.</p>
+          <span className="eyebrow">{mfaChallenge ? "TWO-FACTOR AUTHENTICATION" : "WELCOME BACK"}</span>
+          <h2>{mfaChallenge ? "Verify your identity" : "Sign in to your portal"}</h2>
+          <p className="muted">
+            {mfaChallenge
+              ? "Enter the 6-digit code from your authenticator app or a recovery code."
+              : "Use your Beaumont account to continue."}
+          </p>
 
           {notice && (
             <div className="notice" role="status">
@@ -314,43 +455,79 @@ function LoginPage({ onLogin, notice, onDismissNotice }) {
           )}
           {error && <div className="alert alert-error" role="alert">{error}</div>}
 
-          <form className="login-form" onSubmit={submit}>
-            <label htmlFor="email">Email address</label>
-            <input
-              id="email"
-              type="email"
-              autoComplete="username"
-              placeholder="you@organisation.com"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              required
-            />
+          {mfaChallenge ? (
+            <form className="login-form" onSubmit={submitMfa} noValidate>
+              <label htmlFor="mfa-code">Verification or recovery code</label>
+              <input
+                id="mfa-code"
+                type="text"
+                autoComplete="one-time-code"
+                placeholder="123456 or recovery code"
+                maxLength={32}
+                value={mfaCode}
+                onChange={(event) => {
+                  setMfaCode(event.target.value);
+                  setError("");
+                }}
+                required
+              />
 
-            <div className="field-heading">
-              <label htmlFor="password">Password</label>
-            </div>
-            <input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              placeholder="Enter your password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              required
-            />
+              <button className="button button-primary login-button" disabled={submitting}>
+                {submitting ? "Verifying…" : "Verify & sign in"}
+                {!submitting && <span aria-hidden="true">→</span>}
+              </button>
 
-            <button className="button button-primary login-button" disabled={submitting}>
-              {submitting ? "Signing in…" : "Sign in"}
-              {!submitting && <span aria-hidden="true">→</span>}
-            </button>
-          </form>
+              <button
+                type="button"
+                className="button button-secondary invite-back-button"
+                onClick={exitMfa}
+                disabled={submitting}
+              >
+                Back to sign in
+              </button>
+            </form>
+          ) : (
+            <form className="login-form" onSubmit={submit}>
+              <label htmlFor="email">Email address</label>
+              <input
+                id="email"
+                type="email"
+                autoComplete="username"
+                placeholder="you@organisation.com"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                required
+              />
+
+              <div className="field-heading">
+                <label htmlFor="password">Password</label>
+                <button type="button" className="text-link-button" onClick={onForgotPassword}>
+                  Forgot password?
+                </button>
+              </div>
+              <input
+                id="password"
+                type="password"
+                autoComplete="current-password"
+                placeholder="Enter your password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+              />
+
+              <button className="button button-primary login-button" disabled={submitting}>
+                {submitting ? "Signing in…" : "Sign in"}
+                {!submitting && <span aria-hidden="true">→</span>}
+              </button>
+            </form>
+          )}
 
           <div className="login-help">
             <span className="help-dot" />
             <span>Need access? Contact your Beaumont account administrator.</span>
           </div>
 
-          {import.meta.env.DEV && (
+          {!mfaChallenge && import.meta.env.DEV && (
             <div className="demo-access">
               <div className="demo-access-header">
                 <span className="eyebrow">DEMO ACCESS (DEV ONLY)</span>
@@ -380,12 +557,13 @@ function LoginPage({ onLogin, notice, onDismissNotice }) {
   );
 }
 
-function Portal({ user, token, pathname, onNavigate, onLogout }) {
+function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisabled, onLogout }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const permissions = useMemo(() => new Set(user.permissions || []), [user.permissions]);
   const isStaff = user.userType === "staff";
+  const mfaLocked = Boolean(user.mfaEnrollmentRequired && !user.mfaEnabled);
 
-  const navigation = [
+  const fullNavigation = [
     { id: "dashboard", path: "/overview", title: "Overview", code: "OV", permission: isStaff ? "dashboard.admin" : "client.dashboard" },
     ...(isStaff
       ? [
@@ -397,8 +575,15 @@ function Portal({ user, token, pathname, onNavigate, onLogout }) {
     { id: "deliverables", path: "/deliverables", title: "Deliverables", code: "DL", permission: isStaff ? "deliverable.read" : "client.deliverables.read" },
   ].filter((item) => permissions.has(item.permission));
 
-  const fallbackPath = navigation[0]?.path || "/overview";
-  const resolvedRoute = resolvePortalRoute(pathname, isStaff, permissions);
+  const navigation = mfaLocked
+    ? [{ id: "security", path: "/security", title: "Security & MFA", code: "SC" }]
+    : fullNavigation;
+
+  const fallbackPath = mfaLocked ? "/security" : (navigation[0]?.path || "/overview");
+  const rawResolved = resolvePortalRoute(pathname, isStaff, permissions);
+  const resolvedRoute = mfaLocked
+    ? (rawResolved?.page === "security" ? rawResolved : null)
+    : rawResolved;
 
   useEffect(() => {
     if (!resolvedRoute) {
@@ -407,7 +592,10 @@ function Portal({ user, token, pathname, onNavigate, onLogout }) {
   }, [fallbackPath, onNavigate, resolvedRoute]);
 
   const activePage = resolvedRoute?.page || "";
-  const currentPage = navigation.find((item) => item.id === activePage) || navigation[0];
+  const currentPage =
+    activePage === "security"
+      ? { title: "Security & MFA" }
+      : (navigation.find((item) => item.id === activePage) || navigation[0]);
 
   function navigate(path) {
     onNavigate(path);
@@ -471,7 +659,7 @@ function Portal({ user, token, pathname, onNavigate, onLogout }) {
           <div className="breadcrumbs"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{currentPage?.title || "Overview"}</strong></div>
           <div className="topbar-right">
             <div className="topbar-date">{new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" }).format(new Date())}</div>
-            <ProfileMenu user={user} onLogout={onLogout} />
+            <ProfileMenu user={user} onOpenSecurity={() => navigate("/security")} onLogout={onLogout} />
           </div>
         </header>
 
@@ -527,6 +715,14 @@ function Portal({ user, token, pathname, onNavigate, onLogout }) {
                 { key: "status", title: "Status", badge: true },
                 { key: "dueDate", title: "Due date", date: true },
               ]}
+            />
+          )}
+          {activePage === "security" && (
+            <MfaSecurityPage
+              user={user}
+              token={token}
+              onMfaEnabled={onRefreshSession}
+              onMfaDisabled={onMfaDisabled}
             />
           )}
         </div>
@@ -1169,7 +1365,7 @@ function OrganisationForm({ token, mode, id, onCancel, onSaved }) {
   );
 }
 
-function ProfileMenu({ user, onLogout }) {
+function ProfileMenu({ user, onOpenSecurity, onLogout }) {
   const [open, setOpen] = useState(false);
   const menuRef = useRef(null);
 
@@ -1214,6 +1410,17 @@ function ProfileMenu({ user, onLogout }) {
               {user.organisation?.name ? ` · ${user.organisation.name}` : ""}
             </span>
           </div>
+          <button
+            type="button"
+            className="profile-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onOpenSecurity();
+            }}
+          >
+            Security &amp; MFA
+          </button>
           <button
             type="button"
             className="profile-logout-item"

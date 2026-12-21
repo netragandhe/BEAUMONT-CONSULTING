@@ -73,14 +73,6 @@ export function formatDate(value) {
   }).format(date);
 }
 
-export function inviteNoticeMessage(invite, targetLabel = "Invitation") {
-  if (!invite) return `${targetLabel} created.`;
-  if (invite.delivery === "not_sent_email_service_pending") {
-    return `${targetLabel} created, but email delivery is pending (no email was sent).`;
-  }
-  return `${targetLabel} created.`;
-}
-
 export function buildAcceptInviteUrl(devInviteToken) {
   if (!devInviteToken) return "";
   return `${window.location.origin}/accept-invite?token=${encodeURIComponent(devInviteToken)}`;
