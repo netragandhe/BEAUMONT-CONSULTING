@@ -45,6 +45,18 @@ const DELIVERABLE_CLIENT_REVIEWABLE = Object.freeze(['submitted_for_review', 'aw
 
 const FEEDBACK_DECISIONS = Object.freeze(['comment', 'amendments_requested', 'approved']);
 
+const DOCUMENT_REVIEW_ACTIONS = Object.freeze(['review_requested', 'comment', 'amendment_requested', 'approved']);
+
+const CLIENT_DOCUMENT_REVIEW_ACTIONS = Object.freeze(['comment', 'amendment_requested', 'approved']);
+
+const ACTION_STATUSES = Object.freeze(['open', 'in_progress', 'completed', 'cancelled']);
+
+const CLIENT_ACTION_STATUSES = Object.freeze(['open', 'in_progress', 'completed']);
+
+const MEETING_STATUSES = Object.freeze(['scheduled', 'held', 'cancelled']);
+
+const PROJECT_TASK_STATUSES = Object.freeze(['open', 'done']);
+
 module.exports = {
   USER_TYPES,
   STAFF_ROLES,
@@ -55,4 +67,10 @@ module.exports = {
   DELIVERABLE_STATUSES,
   DELIVERABLE_CLIENT_REVIEWABLE,
   FEEDBACK_DECISIONS,
+  DOCUMENT_REVIEW_ACTIONS,
+  CLIENT_DOCUMENT_REVIEW_ACTIONS,
+  ACTION_STATUSES,
+  CLIENT_ACTION_STATUSES,
+  MEETING_STATUSES,
+  PROJECT_TASK_STATUSES,
 };

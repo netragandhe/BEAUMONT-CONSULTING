@@ -8,13 +8,14 @@ const { hasPermission } = require('../../../core/middleware/authorize');
 const { newId, nowSql, todaySql, toDto, compact, paginate } = require('../../../core/utils');
 const C = require('../../../core/constants/consulting');
 const projectRepo = require('../projects/project.repository');
+const documentRepo = require('../documents/document.repository');
 
 const T = 'ct_deliverables';
 const COLUMNS = [
   'id', 'organisation_id', 'project_id', 'project_title', 'title', 'description', 'consultant_id', 'consultant_name',
   'status', 'due_date', 'completed_date', 'created_at', 'updated_at',
 ];
-const FEEDBACK_COLUMNS = ['id', 'deliverable_id', 'user_id', 'user_name', 'decision', 'comment', 'created_at'];
+const FEEDBACK_COLUMNS = ['id', 'deliverable_id', 'user_id', 'user_name', 'decision', 'comment', 'document_version_id', 'created_at'];
 const DONE = ['approved', 'completed'];
 
 const toApi = (row) => toDto(row, COLUMNS);
@@ -133,8 +134,20 @@ async function addFeedback(req, id, body) {
   }
 
   const nextStatus = { approved: 'approved', amendments_requested: 'amendments_required' }[body.decision];
+  const documentVersionId = body.documentVersionId || null;
   const feedbackId = newId();
   await db.transaction(async (trx) => {
+    if (documentVersionId) {
+      // Ensure the version exists in this organisation AND its parent document is visible in req.scope
+      // (prevents linking cross-tenant or internal-only document versions).
+      const inOrg = await documentRepo.versionExistsInOrg(trx, existing.organisation_id, documentVersionId);
+      if (!inOrg) throw AppError.notFound();
+      const version = await trx('ct_document_versions').where({ id: documentVersionId, organisation_id: existing.organisation_id }).first('document_id');
+      if (!version) throw AppError.notFound();
+      const doc = await documentRepo.findVisible(req.scope, version.document_id, trx);
+      if (!doc || doc.organisation_id !== existing.organisation_id) throw AppError.notFound();
+    }
+
     await trx('ct_deliverable_feedback').insert({
       id: feedbackId,
       organisation_id: existing.organisation_id,
@@ -142,7 +155,7 @@ async function addFeedback(req, id, body) {
       user_id: req.principal.id,
       decision: body.decision,
       comment: body.comment || null,
-      document_version_id: null,
+      document_version_id: documentVersionId,
       created_at: nowSql(),
     });
     if (nextStatus) {
@@ -158,7 +171,7 @@ async function addFeedback(req, id, body) {
       organisationId: existing.organisation_id,
       entityType: 'deliverable',
       entityId: id,
-      metadata: { from: existing.status, to: nextStatus },
+      metadata: { from: existing.status, to: nextStatus, documentVersionId },
     }, trx);
   });
   return get(req.scope, id);

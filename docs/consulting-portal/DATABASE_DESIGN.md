@@ -2,7 +2,7 @@
 
 **Target:** the existing Beaumont MySQL database (`beaumont_dev` in local development). The existing platform schema hasn't been provided, so this design has **not** been checked against it.
 
-**Change type:** additive only. The Prisma schema defines 11 new `ct_*` tables. It doesn't read, alter or drop any existing table, and Prisma records its history in `_prisma_migrations`.
+**Change type:** additive only. The Prisma schema defines 21 `ct_*` tables (11 core + 3 documents/folders + 1 document reviews + 2 actions + 2 meetings + 2 project updates/tasks). It doesn't read, alter or drop any existing table, and Prisma records its history in `_prisma_migrations`.
 
 **Prisma schema:** `backend/prisma/schema.prisma`. Set `DATABASE_URL` in `backend/.env`; the local example targets `127.0.0.1:3307/beaumont_dev`. Run `npm run prisma:validate`, then `npm run migrate` to apply the initial migration, or `npm run migrate:deploy` to apply committed migrations.
 
@@ -31,7 +31,17 @@
 | `ct_project_members` | Client users on a project (client_manager visibility) | unique (`project_id`, `user_id`) |
 | `ct_milestones` | Project milestones | `organisation_id`, `project_id`, `due_date`, `completed_date`, `sort_order` |
 | `ct_deliverables` | Deliverables tracker | `organisation_id`, `project_id`, `status`, `due_date`, `completed_date`, `consultant_id` |
-| `ct_deliverable_feedback` | Client comments, amendment requests and approvals (append-only) | `decision`, `comment`, `user_id`, `document_version_id` (reserved for Developer 3) |
+| `ct_deliverable_feedback` | Client comments, amendment requests and approvals (append-only) | `decision`, `comment`, `user_id`, `document_version_id` (validated against caller org and visibility) |
+| `ct_folders` | Document library folders (soft-archived via `archived_at`) | `organisation_id`, `parent_id`, `project_id`, `name`, `created_by` |
+| `ct_documents` | Document metadata and active version pointer | `organisation_id`, `folder_id`, `project_id`, `deliverable_id`, `visibility` (`internal`\|`shared`), `current_version_id`, `current_version_number` |
+| `ct_document_versions` | Append-only document version rows | `organisation_id`, `document_id`, `version_number` (unique per doc), `storage_key` (unique, never exposed), `sha256_checksum`, `size_bytes` (`BIGINT`) |
+| `ct_document_reviews` | Append-only review requests, comments, amendment requests and approvals bound to one version | `organisation_id`, `document_id`, `document_version_id`, `user_id`, `action` (`review_requested`\|`comment`\|`amendment_requested`\|`approved`), `comment`, `created_at` |
+| `ct_actions` | Staff-managed actions tracker | `organisation_id`, `project_id` (nullable), `meeting_id` (nullable), `title`, `responsible_user_id`, `due_date`, `status` (`open`\|`in_progress`\|`completed`\|`cancelled`), `completion_notes`, `completed_at`; index `(organisation_id, status, due_date)` |
+| `ct_action_documents` | Links actions to documents (unique pair) | composite PK `(action_id, document_id)` |
+| `ct_meetings` | Scheduled/held/cancelled meetings, minutes and decisions | `organisation_id`, `project_id` (nullable), `title`, `starts_at`, `ends_at`, `location_or_link`, `agenda_document_id` (nullable), `minutes`, `decisions`, `follow_up_date`, `status` |
+| `ct_meeting_attendees` | Meeting attendance (unique pair) | composite PK `(meeting_id, user_id)`, `attended` (`BOOLEAN`) |
+| `ct_project_updates` | Append-only project progress updates | `organisation_id`, `project_id`, `author_id`, `body`, `progress_percent` (nullable 0–100), `visible_to_client` (`BOOLEAN`, default `false`) |
+| `ct_project_tasks` | Internal staff-only project tasks | `organisation_id`, `project_id`, `title`, `assignee_id` (staff), `due_date`, `status` (`open`\|`done`) |
 | `ct_audit_log` | Append-only audit trail | `actor_user_id`, `organisation_id`, `action`, `entity_type`, `entity_id`, `metadata` (JSON text with password, token and hash keys removed), `ip_address` |
 
 ## Relationships
@@ -42,6 +52,10 @@ ct_organisations 1─* ct_staff_assignments *─1 ct_users (staff)
 ct_organisations 1─* ct_projects 1─* ct_milestones
                                  1─* ct_deliverables 1─* ct_deliverable_feedback
                                  1─* ct_project_members *─1 ct_users (client)
+ct_organisations 1─* ct_folders (self-referencing parent_id) 1─* ct_documents 1─* ct_document_versions 1─* ct_document_reviews
+ct_organisations 1─* ct_actions *─* ct_documents (via ct_action_documents)
+ct_organisations 1─* ct_meetings *─* ct_users (via ct_meeting_attendees); ct_meetings 1─* ct_actions
+ct_projects 1─* ct_project_updates; ct_projects 1─* ct_project_tasks
 ```
 
 ## Not in this migration (later phases)

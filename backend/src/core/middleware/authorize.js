@@ -18,31 +18,43 @@ const STAFF_PERMISSIONS = {
   super_admin: [
     'dashboard.admin', 'org.read', 'org.create', 'org.update', 'org.archive', 'org.users.manage',
     'org.staff.assign', 'staff.read', 'staff.manage', 'project.read', 'project.write',
-    'deliverable.read', 'deliverable.write', 'audit.read',
+    'deliverable.read', 'deliverable.write', 'document.read', 'document.write',
+    'action.read', 'action.write', 'meeting.read', 'meeting.write', 'audit.read',
   ],
   admin: [
     'dashboard.admin', 'org.read', 'org.create', 'org.update', 'org.archive', 'org.users.manage',
     'org.staff.assign', 'staff.read', 'project.read', 'project.write',
-    'deliverable.read', 'deliverable.write', 'audit.read',
+    'deliverable.read', 'deliverable.write', 'document.read', 'document.write',
+    'action.read', 'action.write', 'meeting.read', 'meeting.write', 'audit.read',
   ],
-  consultant: ['dashboard.admin', 'org.read', 'project.read', 'project.write', 'deliverable.read', 'deliverable.write'],
-  trainer: ['dashboard.admin', 'org.read'], // training permissions belong to the training module (later phase)
+  consultant: [
+    'dashboard.admin', 'org.read', 'project.read', 'project.write',
+    'deliverable.read', 'deliverable.write', 'document.read', 'document.write',
+    'action.read', 'action.write', 'meeting.read', 'meeting.write',
+  ],
+  trainer: ['dashboard.admin', 'org.read', 'document.read'], // training permissions belong to the training module (later phase)
 };
 
 const CLIENT_PERMISSIONS = {
   client_admin: [
     'client.dashboard', 'client.org.read', 'client.users.read', 'client.users.manage',
     'client.projects.read', 'client.deliverables.read', 'client.deliverables.feedback', 'client.deliverables.approve',
+    'client.documents.read', 'client.documents.upload', 'client.documents.review', 'client.documents.approve',
+    'client.actions.read', 'client.actions.update', 'client.meetings.read',
   ],
   client_director: [
     'client.dashboard', 'client.org.read', 'client.users.read',
     'client.projects.read', 'client.deliverables.read', 'client.deliverables.feedback', 'client.deliverables.approve',
+    'client.documents.read', 'client.documents.upload', 'client.documents.review', 'client.documents.approve',
+    'client.actions.read', 'client.actions.update', 'client.meetings.read',
   ],
   client_manager: [
     'client.dashboard', 'client.org.read',
     'client.projects.read', 'client.deliverables.read', 'client.deliverables.feedback',
+    'client.documents.read', 'client.documents.upload', 'client.documents.review',
+    'client.actions.read', 'client.actions.update', 'client.meetings.read',
   ],
-  client_training_coordinator: ['client.dashboard', 'client.org.read'],
+  client_training_coordinator: ['client.dashboard', 'client.org.read', 'client.documents.read'],
 };
 
 function permissionsFor(principal) {

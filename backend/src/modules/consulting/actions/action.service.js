@@ -1,0 +1,262 @@
+'use strict';
+
+const { getDb } = require('../../../config/database');
+const AppError = require('../../../core/errors/AppError');
+const { assertOrgInScope } = require('../../../core/middleware/authorize');
+const { audit } = require('../../../core/middleware/auditLogger');
+const { newId, nowSql, toDto, compact } = require('../../../core/utils');
+const projectRepo = require('../projects/project.repository');
+const documentRepo = require('../documents/document.repository');
+const repo = require('./action.repository');
+
+const COLUMNS = [
+  'id',
+  'organisation_id',
+  'organisation_name',
+  'project_id',
+  'project_title',
+  'meeting_id',
+  'title',
+  'description',
+  'responsible_user_id',
+  'responsible_user_name',
+  'due_date',
+  'status',
+  'completion_notes',
+  'created_by',
+  'created_by_name',
+  'completed_at',
+  'created_at',
+  'updated_at',
+];
+
+const DOC_COLUMNS = ['id', 'title', 'visibility', 'current_version_id', 'current_version_number'];
+
+function supportsRowLock(trx) {
+  const dialect = trx?.client?.config?.client;
+  return dialect === 'mysql' || dialect === 'mysql2';
+}
+
+const toApi = (row) => toDto(row, COLUMNS);
+const toDocApi = (row) => toDto(row, DOC_COLUMNS);
+
+async function lockAction(trx, id, organisationId) {
+  const q = trx('ct_actions').where({ id, organisation_id: organisationId });
+  if (supportsRowLock(trx)) q.forUpdate();
+  const row = await q.first();
+  if (!row) throw AppError.notFound();
+  return row;
+}
+
+/**
+ * Responsible user must be active and either:
+ *  - Beaumont staff (admin/super_admin, or assigned to this organisation), OR
+ *  - a client user belonging to this organisation.
+ */
+async function assertResponsibleUser(db, organisationId, userId) {
+  if (!userId) return;
+  const user = await db('ct_users').where({ id: userId, status: 'active' }).first('id', 'user_type', 'staff_role');
+  if (!user) {
+    throw AppError.validation([{ field: 'body.responsibleUserId', message: 'Must be an active user in this organisation' }]);
+  }
+  if (user.user_type === 'staff') {
+    const ok = ['admin', 'super_admin'].includes(user.staff_role)
+      || Boolean(await db('ct_staff_assignments').where({ organisation_id: organisationId, user_id: userId }).first('id'));
+    if (!ok) {
+      throw AppError.validation([{ field: 'body.responsibleUserId', message: 'Staff member is not assigned to this organisation' }]);
+    }
+    return;
+  }
+  const membership = await db('ct_memberships').where({ organisation_id: organisationId, user_id: userId }).first('id');
+  if (!membership) {
+    throw AppError.validation([{ field: 'body.responsibleUserId', message: 'Client user does not belong to this organisation' }]);
+  }
+}
+
+async function validateDocumentsInOrg(db, organisationId, documentIds) {
+  const uniqueIds = [...new Set(documentIds)];
+  for (const docId of uniqueIds) {
+    if (!(await documentRepo.existsInOrg(db, organisationId, docId))) {
+      throw AppError.notFound();
+    }
+  }
+  return uniqueIds;
+}
+
+async function list(scope, query) {
+  const { rows, meta } = await repo.list(scope, query);
+  return { data: rows.map(toApi), meta };
+}
+
+async function get(scope, id) {
+  const db = getDb();
+  const row = await repo.findVisible(scope, id, db);
+  if (!row) throw AppError.notFound();
+  const docs = await repo.linkedDocuments(scope, id, db);
+  return { ...toApi(row), documents: docs.map(toDocApi) };
+}
+
+async function create(req, organisationId, body, { meetingId = null } = {}) {
+  assertOrgInScope(req.scope, organisationId);
+  const db = getDb();
+  const org = await db('ct_organisations').where({ id: organisationId }).first('id');
+  if (!org) throw AppError.notFound();
+
+  if (body.projectId) {
+    const project = await projectRepo.findVisible(req.scope, body.projectId, db);
+    if (!project || project.organisation_id !== organisationId) throw AppError.notFound();
+  }
+  await assertResponsibleUser(db, organisationId, body.responsibleUserId);
+
+  const id = newId();
+  const now = nowSql();
+  const status = body.status || 'open';
+
+  await db.transaction(async (trx) => {
+    const docIds = body.documentIds !== undefined ? await validateDocumentsInOrg(trx, organisationId, body.documentIds) : [];
+    await repo.insert(trx, {
+      id,
+      organisation_id: organisationId, // always from :orgId path, never body
+      project_id: body.projectId ?? null,
+      meeting_id: meetingId,
+      title: body.title,
+      description: body.description ?? null,
+      responsible_user_id: body.responsibleUserId ?? null,
+      due_date: body.dueDate ?? null,
+      status,
+      completion_notes: body.completionNotes ?? null,
+      created_by: req.principal.id,
+      completed_at: status === 'completed' ? now : null,
+      created_at: now,
+      updated_at: now,
+    });
+    if (docIds.length) await repo.replaceDocuments(trx, id, docIds);
+    await audit(req, {
+      action: 'action.created',
+      organisationId,
+      entityType: 'action',
+      entityId: id,
+      metadata: { projectId: body.projectId ?? null, meetingId, responsibleUserId: body.responsibleUserId ?? null, status },
+    }, trx);
+  });
+
+  return get(req.scope, id);
+}
+
+async function update(req, id, body) {
+  const db = getDb();
+  const visible = await repo.findVisible(req.scope, id, db);
+  if (!visible) throw AppError.notFound();
+
+  if (body.projectId) {
+    const project = await projectRepo.findVisible(req.scope, body.projectId, db);
+    if (!project || project.organisation_id !== visible.organisation_id) throw AppError.notFound();
+  }
+  if (body.responsibleUserId !== undefined) {
+    await assertResponsibleUser(db, visible.organisation_id, body.responsibleUserId);
+  }
+
+  await db.transaction(async (trx) => {
+    const existing = await lockAction(trx, id, visible.organisation_id);
+    const now = nowSql();
+    const patch = compact({
+      project_id: body.projectId,
+      title: body.title,
+      description: body.description,
+      responsible_user_id: body.responsibleUserId,
+      due_date: body.dueDate,
+      status: body.status,
+      completion_notes: body.completionNotes,
+      updated_at: now,
+    });
+    if (body.status === 'completed' && existing.status !== 'completed') {
+      patch.completed_at = now;
+    } else if (body.status && body.status !== 'completed' && existing.completed_at) {
+      patch.completed_at = null;
+    }
+
+    await repo.update(trx, id, patch);
+    if (body.documentIds !== undefined) {
+      const docIds = await validateDocumentsInOrg(trx, visible.organisation_id, body.documentIds);
+      await repo.replaceDocuments(trx, id, docIds);
+    }
+
+    const auditAction = body.status && body.status !== existing.status
+      ? (body.status === 'cancelled' ? 'action.cancelled' : 'action.status_changed')
+      : body.responsibleUserId !== undefined && body.responsibleUserId !== existing.responsible_user_id
+        ? 'action.assigned'
+        : 'action.updated';
+
+    await audit(req, {
+      action: auditAction,
+      organisationId: visible.organisation_id,
+      entityType: 'action',
+      entityId: id,
+      metadata: { fields: Object.keys(patch).filter((k) => k !== 'updated_at'), from: existing.status, to: body.status },
+    }, trx);
+  });
+
+  return get(req.scope, id);
+}
+
+async function cancel(req, id) {
+  const db = getDb();
+  const visible = await repo.findVisible(req.scope, id, db);
+  if (!visible) throw AppError.notFound();
+
+  await db.transaction(async (trx) => {
+    const existing = await lockAction(trx, id, visible.organisation_id);
+    if (existing.status === 'completed') {
+      throw AppError.conflict('Cannot cancel a completed action');
+    }
+    if (existing.status === 'cancelled') return;
+
+    await repo.update(trx, id, { status: 'cancelled', completed_at: null, updated_at: nowSql() });
+    await audit(req, {
+      action: 'action.cancelled',
+      organisationId: visible.organisation_id,
+      entityType: 'action',
+      entityId: id,
+      metadata: { from: existing.status, to: 'cancelled' },
+    }, trx);
+  });
+
+  return get(req.scope, id);
+}
+
+async function clientUpdate(req, id, body) {
+  const db = getDb();
+  const visible = await repo.findVisible(req.scope, id, db);
+  if (!visible) throw AppError.notFound();
+
+  await db.transaction(async (trx) => {
+    const existing = await lockAction(trx, id, visible.organisation_id);
+    if (existing.status === 'cancelled') {
+      throw AppError.conflict('Cancelled actions cannot be updated');
+    }
+    const now = nowSql();
+    const patch = compact({
+      status: body.status,
+      completion_notes: body.completionNotes,
+      updated_at: now,
+    });
+    if (body.status === 'completed' && existing.status !== 'completed') {
+      patch.completed_at = now;
+    } else if (body.status && body.status !== 'completed' && existing.completed_at) {
+      patch.completed_at = null;
+    }
+
+    await repo.update(trx, id, patch);
+    await audit(req, {
+      action: body.status && body.status !== existing.status ? 'action.client_status_changed' : 'action.client_updated',
+      organisationId: visible.organisation_id,
+      entityType: 'action',
+      entityId: id,
+      metadata: { fields: Object.keys(patch).filter((k) => k !== 'updated_at'), from: existing.status, to: body.status },
+    }, trx);
+  });
+
+  return get(req.scope, id);
+}
+
+module.exports = { list, get, create, update, cancel, clientUpdate };
