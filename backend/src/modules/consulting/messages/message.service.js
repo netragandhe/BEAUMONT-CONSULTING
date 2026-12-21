@@ -7,6 +7,7 @@ const { audit } = require('../../../core/middleware/auditLogger');
 const { newId, nowSql, toDto } = require('../../../core/utils');
 const projectRepo = require('../projects/project.repository');
 const documentRepo = require('../documents/document.repository');
+const notificationService = require('../notifications/notification.service');
 const repo = require('./message.repository');
 
 const THREAD_COLS = [
@@ -65,14 +66,17 @@ async function createThread(req, organisationId, body) {
     if (!project || project.organisation_id !== organisationId) throw AppError.notFound();
   }
 
+  let linkedDocVisibility = null;
   if (body.documentId) {
     const doc = await documentRepo.findVisible(req.scope, body.documentId, db);
     if (!doc || doc.organisation_id !== organisationId) throw AppError.notFound();
+    linkedDocVisibility = doc.visibility;
   }
 
   const threadId = newId();
   const messageId = newId();
   const now = nowSql();
+  let pendingEmails = [];
 
   await db.transaction(async (trx) => {
     await repo.insertThread(trx, {
@@ -106,7 +110,27 @@ async function createThread(req, organisationId, body) {
         bodyLength: body.body.length,
       },
     }, trx);
+
+    const recipients = linkedDocVisibility === 'internal'
+      ? await notificationService.staffRecipientsForOrg(trx, organisationId)
+      : req.principal.userType === 'staff'
+        ? await notificationService.clientRecipientsForOrg(trx, organisationId, {
+          projectId: body.projectId ?? null,
+          allowManagerOrgWide: false,
+        })
+        : await notificationService.staffRecipientsForOrg(trx, organisationId);
+    const res = await notificationService.notify(trx, {
+      userIds: recipients,
+      organisationId,
+      type: 'message.new',
+      sourceId: messageId,
+      title: 'You have received a new message',
+      linkPath: `/messages/${threadId}`,
+      excludeUserId: req.principal.id,
+    });
+    pendingEmails = res.pendingEmails;
   });
+  await notificationService.dispatchEmails(pendingEmails);
 
   const created = await repo.findVisibleThread(req.scope, req.principal.id, threadId, db);
   const firstMessage = await repo.findMessage(messageId, organisationId, db);
@@ -131,6 +155,7 @@ async function sendMessage(req, threadId, body) {
 
   const messageId = newId();
   const now = nowSql();
+  let pendingEmails = [];
 
   await db.transaction(async (trx) => {
     await repo.insertMessage(trx, {
@@ -150,7 +175,32 @@ async function sendMessage(req, threadId, body) {
       entityId: messageId,
       metadata: { threadId, bodyLength: body.body.length },
     }, trx);
+
+    let linkedDocVisibility = null;
+    if (thread.document_id) {
+      const doc = await trx('ct_documents').where({ id: thread.document_id, organisation_id: thread.organisation_id }).first('visibility');
+      linkedDocVisibility = doc?.visibility || null;
+    }
+    const recipients = linkedDocVisibility === 'internal'
+      ? await notificationService.staffRecipientsForOrg(trx, thread.organisation_id)
+      : req.principal.userType === 'staff'
+        ? await notificationService.clientRecipientsForOrg(trx, thread.organisation_id, {
+          projectId: thread.project_id ?? null,
+          allowManagerOrgWide: false,
+        })
+        : await notificationService.staffRecipientsForOrg(trx, thread.organisation_id);
+    const res = await notificationService.notify(trx, {
+      userIds: recipients,
+      organisationId: thread.organisation_id,
+      type: 'message.new',
+      sourceId: messageId,
+      title: 'You have received a new message',
+      linkPath: `/messages/${threadId}`,
+      excludeUserId: req.principal.id,
+    });
+    pendingEmails = res.pendingEmails;
   });
+  await notificationService.dispatchEmails(pendingEmails);
 
   return messageToApi(await repo.findMessage(messageId, thread.organisation_id, db));
 }

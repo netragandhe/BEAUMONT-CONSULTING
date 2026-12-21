@@ -67,6 +67,12 @@ module.exports = Object.freeze({
     user: process.env.MAIL_USER || '',
     pass: process.env.MAIL_PASS || '',
     from: process.env.MAIL_FROM || 'no-reply@beaumont-consulting.example',
+    notificationEmailTypes: Object.freeze(
+      String(process.env.NOTIFICATION_EMAIL_TYPES || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
   }),
   storageRoot: process.env.STORAGE_ROOT || './private-storage',
 });

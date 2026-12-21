@@ -14,6 +14,7 @@ const { hasPermission } = require('../../../core/middleware/authorize');
 const { audit } = require('../../../core/middleware/auditLogger');
 const { newId, nowSql, toDto } = require('../../../core/utils');
 const documentRepo = require('../documents/document.repository');
+const notificationService = require('../notifications/notification.service');
 
 const T = 'ct_document_reviews';
 const COLUMNS = [
@@ -41,7 +42,7 @@ async function lockDocument(trx, documentId, organisationId) {
     .where({ id: documentId, organisation_id: organisationId })
     .whereNull('archived_at');
   if (supportsRowLock(trx)) q.forUpdate();
-  const row = await q.first('id', 'organisation_id', 'visibility');
+  const row = await q.first('id', 'organisation_id', 'visibility', 'project_id');
   if (!row) throw AppError.notFound();
   return row;
 }
@@ -118,6 +119,7 @@ async function requestReview(req, documentId, versionId, body) {
   if (!visible) throw AppError.notFound();
 
   const reviewId = newId();
+  let pendingEmails = [];
   await db.transaction(async (trx) => {
     const doc = await lockDocument(trx, documentId, visible.organisation_id);
     if (doc.visibility === 'internal') {
@@ -150,7 +152,23 @@ async function requestReview(req, documentId, versionId, body) {
       entityId: documentId,
       metadata: { reviewId, documentVersionId: versionId, versionNumber: version.version_number },
     }, trx);
+
+    const recipients = await notificationService.clientRecipientsForOrg(trx, doc.organisation_id, {
+      projectId: doc.project_id || null,
+      allowManagerOrgWide: true,
+    });
+    const res = await notificationService.notify(trx, {
+      userIds: recipients,
+      organisationId: doc.organisation_id,
+      type: 'document.review_requested',
+      sourceId: versionId,
+      title: 'A document review has been requested',
+      linkPath: `/documents/${documentId}`,
+      excludeUserId: req.principal.id,
+    });
+    pendingEmails = res.pendingEmails;
   });
+  await notificationService.dispatchEmails(pendingEmails);
 
   return getOne(db, reviewId, visible.organisation_id);
 }
