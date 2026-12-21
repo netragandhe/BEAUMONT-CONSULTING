@@ -2,7 +2,7 @@
 
 ## Status and constraint
 
-The repository (`BEAUMONT-PLATFORM`) holds no code from the existing Beaumont platform. As of 21 Dec 2026, `main` has only a README. So this module is built **standalone, in the agreed layout, ready to be merged into the platform later**. Nothing here has been checked against the existing platform's code, auth or database.
+This repository (`BEAUMONT-CONSULTING`) holds the Consulting & Training module only. The existing Beaumont platform's code has not been provided (as of 21 Dec 2026). So this module is built **standalone, in the agreed layout, ready to be merged into the platform later**. Nothing here has been checked against the existing platform's code, auth or database.
 
 Assumed from the brief: Node.js, Express and MySQL. Developer 1 chose Knex (migrations and query builder), Zod (validation), bcrypt and JWT. If the platform turns out to use different tools (for example Sequelize or Prisma, or session cookies), the repository layer and `authenticate.js` are what change. Routes, services, permissions and tests stay the same.
 
