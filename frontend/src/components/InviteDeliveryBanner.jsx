@@ -3,8 +3,14 @@ import { buildAcceptInviteUrl } from "../api";
 
 function deliverySummary(invite, targetLabel, recipientEmail) {
   const target = recipientEmail ? ` to ${recipientEmail}` : "";
+  if (invite.delivery === "smtp") {
+    return `${targetLabel} created and invitation email sent via SMTP${target}.`;
+  }
   if (invite.delivery === "sent") {
     return `${targetLabel} created and invitation email sent${target}.`;
+  }
+  if (invite.delivery === "console" || invite.delivery === "email_console") {
+    return `${targetLabel} created (development mode: logged to server console, no email was sent${target}).`;
   }
   if (invite.delivery === "failed") {
     return `${targetLabel} created, but the invitation email could not be sent${target}.`;
