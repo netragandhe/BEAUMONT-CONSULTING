@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest, formatDate, initials, label, TOKEN_KEY } from "./api";
 import AcceptInvitePage from "./components/AcceptInvitePage";
 import OrganisationUsersSection from "./components/OrganisationUsersSection";
@@ -364,7 +364,9 @@ function Portal({ user, token, onLogout }) {
               <strong>{user.fullName}</strong>
               <span>{label(user.staffRole || user.clientRole || user.userType)}</span>
             </div>
-            <button className="logout-icon" onClick={onLogout} aria-label="Sign out" title="Sign out">↗</button>
+            <button type="button" className="button button-secondary button-small sidebar-logout-btn" onClick={onLogout}>
+              Sign out
+            </button>
           </div>
         </div>
       </aside>
@@ -381,7 +383,7 @@ function Portal({ user, token, onLogout }) {
           <div className="breadcrumbs"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{currentPage?.title || "Overview"}</strong></div>
           <div className="topbar-right">
             <div className="topbar-date">{new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" }).format(new Date())}</div>
-            <Avatar name={user.fullName} small />
+            <ProfileMenu user={user} onLogout={onLogout} />
           </div>
         </header>
 
@@ -1021,6 +1023,68 @@ function OrganisationForm({ token, mode, id, onCancel, onSaved }) {
         </div>
       </form>
     </>
+  );
+}
+
+function ProfileMenu({ user, onLogout }) {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    function handleOutsideClick(event) {
+      if (menuRef.current && !menuRef.current.contains(event.target)) {
+        setOpen(false);
+      }
+    }
+    function handleEscape(event) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [open]);
+
+  return (
+    <div className="profile-menu-wrap" ref={menuRef}>
+      <button
+        type="button"
+        className="profile-trigger"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label="Account menu"
+        title={user.fullName}
+      >
+        <Avatar name={user.fullName} small />
+      </button>
+      {open && (
+        <div className="profile-dropdown" role="menu">
+          <div className="profile-dropdown-header">
+            <strong>{user.fullName}</strong>
+            <span>{user.email}</span>
+            <span className="profile-role-tag">
+              {label(user.staffRole || user.clientRole || user.userType)}
+              {user.organisation?.name ? ` · ${user.organisation.name}` : ""}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="profile-logout-item"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onLogout();
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
