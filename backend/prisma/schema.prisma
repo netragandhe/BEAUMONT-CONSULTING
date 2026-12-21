@@ -1,0 +1,320 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserType {
+  staff
+  client
+}
+
+enum StaffRole {
+  super_admin
+  admin
+  consultant
+  trainer
+}
+
+enum UserStatus {
+  invited
+  active
+  deactivated
+}
+
+enum ClientRole {
+  client_admin
+  client_director
+  client_manager
+  client_training_coordinator
+}
+
+enum OrganisationStatus {
+  onboarding
+  active
+  on_hold
+  completed
+  archived
+}
+
+enum TokenPurpose {
+  invite
+  password_reset
+}
+
+enum ProjectStatus {
+  not_started
+  onboarding
+  in_progress
+  awaiting_client_information
+  awaiting_beaumont_review
+  awaiting_client_approval
+  completed
+  on_hold
+}
+
+enum DeliverableStatus {
+  not_started
+  in_progress
+  draft
+  submitted_for_review
+  awaiting_client_feedback
+  amendments_required
+  approved
+  completed
+}
+
+enum FeedbackDecision {
+  comment
+  amendments_requested
+  approved
+}
+
+model User {
+  id               String     @id @db.VarChar(36)
+  email            String     @unique @db.VarChar(254)
+  passwordHash     String?    @map("password_hash") @db.VarChar(100)
+  fullName         String     @map("full_name") @db.VarChar(150)
+  jobTitle         String?    @map("job_title") @db.VarChar(150)
+  phone            String?    @db.VarChar(50)
+  userType         UserType   @map("user_type")
+  staffRole        StaffRole? @map("staff_role")
+  status           UserStatus @default(invited)
+  platformUserId   String?    @map("platform_user_id") @db.VarChar(64)
+  tokenVersion     Int        @default(0) @map("token_version")
+  failedLoginCount Int        @default(0) @map("failed_login_count")
+  lockedUntil      DateTime?  @map("locked_until") @db.DateTime(3)
+  lastLoginAt      DateTime?  @map("last_login_at") @db.DateTime(3)
+  createdAt        DateTime   @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime   @map("updated_at") @db.DateTime(3)
+
+  membership              Membership?
+  createdMemberships      Membership[]          @relation("MembershipCreator")
+  staffAssignments        StaffAssignment[]     @relation("AssignedStaff")
+  createdStaffAssignments StaffAssignment[]     @relation("AssignmentCreator")
+  leadOrganisations       Organisation[]        @relation("LeadConsultant")
+  createdOrganisations    Organisation[]        @relation("OrganisationCreator")
+  tokens                  UserToken[]
+  consultedProjects       Project[]             @relation("ProjectConsultant")
+  createdProjects         Project[]             @relation("ProjectCreator")
+  projectMemberships      ProjectMember[]
+  consultedDeliverables   Deliverable[]         @relation("DeliverableConsultant")
+  createdDeliverables     Deliverable[]         @relation("DeliverableCreator")
+  feedback                DeliverableFeedback[]
+
+  @@index([platformUserId])
+  @@map("ct_users")
+}
+
+model Organisation {
+  id                   String             @id @db.VarChar(36)
+  name                 String             @db.VarChar(200)
+  registeredName       String?            @map("registered_name") @db.VarChar(200)
+  accountReference     String             @unique @map("account_reference") @db.VarChar(50)
+  addressLine1         String?            @map("address_line1") @db.VarChar(200)
+  addressLine2         String?            @map("address_line2") @db.VarChar(200)
+  town                 String?            @db.VarChar(100)
+  postcode             String?            @db.VarChar(20)
+  contactName          String?            @map("contact_name") @db.VarChar(150)
+  contactEmail         String?            @map("contact_email") @db.VarChar(254)
+  contactPhone         String?            @map("contact_phone") @db.VarChar(50)
+  logoDocumentId       String?            @map("logo_document_id") @db.VarChar(36)
+  contractInfo         String?            @map("contract_info") @db.Text
+  servicesPurchased    String?            @map("services_purchased") @db.Text
+  startDate            DateTime?          @map("start_date") @db.Date
+  endDate              DateTime?          @map("end_date") @db.Date
+  assignedConsultantId String?            @map("assigned_consultant_id") @db.VarChar(36)
+  status               OrganisationStatus @default(onboarding)
+  createdBy            String?            @map("created_by") @db.VarChar(36)
+  createdAt            DateTime           @map("created_at") @db.DateTime(3)
+  updatedAt            DateTime           @map("updated_at") @db.DateTime(3)
+
+  leadConsultant   User?                 @relation("LeadConsultant", fields: [assignedConsultantId], references: [id])
+  creator          User?                 @relation("OrganisationCreator", fields: [createdBy], references: [id])
+  memberships      Membership[]
+  staffAssignments StaffAssignment[]
+  projects         Project[]
+  projectMembers   ProjectMember[]
+  milestones       Milestone[]
+  deliverables     Deliverable[]
+  feedback         DeliverableFeedback[]
+
+  @@index([status])
+  @@map("ct_organisations")
+}
+
+model Membership {
+  id             String     @id @db.VarChar(36)
+  organisationId String     @map("organisation_id") @db.VarChar(36)
+  userId         String     @unique @map("user_id") @db.VarChar(36)
+  role           ClientRole
+  createdBy      String?    @map("created_by") @db.VarChar(36)
+  createdAt      DateTime   @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime   @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+  creator      User?        @relation("MembershipCreator", fields: [createdBy], references: [id])
+
+  @@index([organisationId])
+  @@map("ct_memberships")
+}
+
+model StaffAssignment {
+  id             String   @id @db.VarChar(36)
+  organisationId String   @map("organisation_id") @db.VarChar(36)
+  userId         String   @map("user_id") @db.VarChar(36)
+  createdBy      String?  @map("created_by") @db.VarChar(36)
+  createdAt      DateTime @map("created_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  user         User         @relation("AssignedStaff", fields: [userId], references: [id])
+  creator      User?        @relation("AssignmentCreator", fields: [createdBy], references: [id])
+
+  @@unique([organisationId, userId])
+  @@index([userId])
+  @@map("ct_staff_assignments")
+}
+
+model UserToken {
+  id        String       @id @db.VarChar(36)
+  userId    String       @map("user_id") @db.VarChar(36)
+  purpose   TokenPurpose
+  tokenHash String       @unique @map("token_hash") @db.VarChar(64)
+  expiresAt DateTime     @map("expires_at") @db.DateTime(3)
+  usedAt    DateTime?    @map("used_at") @db.DateTime(3)
+  createdAt DateTime     @map("created_at") @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@map("ct_user_tokens")
+}
+
+model Project {
+  id                     String        @id @db.VarChar(36)
+  organisationId         String        @map("organisation_id") @db.VarChar(36)
+  title                  String        @db.VarChar(200)
+  description            String?       @db.Text
+  scope                  String?       @db.Text
+  agreedServices         String?       @map("agreed_services") @db.Text
+  consultantId           String?       @map("consultant_id") @db.VarChar(36)
+  status                 ProjectStatus @default(not_started)
+  progressPercent        Int           @default(0) @map("progress_percent")
+  startDate              DateTime?     @map("start_date") @db.Date
+  expectedCompletionDate DateTime?     @map("expected_completion_date") @db.Date
+  completedDate          DateTime?     @map("completed_date") @db.Date
+  createdBy              String?       @map("created_by") @db.VarChar(36)
+  createdAt              DateTime      @map("created_at") @db.DateTime(3)
+  updatedAt              DateTime      @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation    @relation(fields: [organisationId], references: [id])
+  consultant   User?           @relation("ProjectConsultant", fields: [consultantId], references: [id])
+  creator      User?           @relation("ProjectCreator", fields: [createdBy], references: [id])
+  members      ProjectMember[]
+  milestones   Milestone[]
+  deliverables Deliverable[]
+
+  @@index([organisationId, status])
+  @@map("ct_projects")
+}
+
+model ProjectMember {
+  id             String   @id @db.VarChar(36)
+  organisationId String   @map("organisation_id") @db.VarChar(36)
+  projectId      String   @map("project_id") @db.VarChar(36)
+  userId         String   @map("user_id") @db.VarChar(36)
+  createdAt      DateTime @map("created_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  project      Project      @relation(fields: [projectId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@unique([projectId, userId])
+  @@index([organisationId])
+  @@index([userId])
+  @@map("ct_project_members")
+}
+
+model Milestone {
+  id             String    @id @db.VarChar(36)
+  organisationId String    @map("organisation_id") @db.VarChar(36)
+  projectId      String    @map("project_id") @db.VarChar(36)
+  title          String    @db.VarChar(200)
+  description    String?   @db.Text
+  dueDate        DateTime? @map("due_date") @db.Date
+  completedDate  DateTime? @map("completed_date") @db.Date
+  sortOrder      Int       @default(0) @map("sort_order")
+  createdAt      DateTime  @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime  @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  project      Project      @relation(fields: [projectId], references: [id])
+
+  @@index([organisationId])
+  @@index([projectId])
+  @@map("ct_milestones")
+}
+
+model Deliverable {
+  id             String            @id @db.VarChar(36)
+  organisationId String            @map("organisation_id") @db.VarChar(36)
+  projectId      String            @map("project_id") @db.VarChar(36)
+  title          String            @db.VarChar(200)
+  description    String?           @db.Text
+  consultantId   String?           @map("consultant_id") @db.VarChar(36)
+  status         DeliverableStatus @default(not_started)
+  dueDate        DateTime?         @map("due_date") @db.Date
+  completedDate  DateTime?         @map("completed_date") @db.Date
+  createdBy      String?           @map("created_by") @db.VarChar(36)
+  createdAt      DateTime          @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime          @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation          @relation(fields: [organisationId], references: [id])
+  project      Project               @relation(fields: [projectId], references: [id])
+  consultant   User?                 @relation("DeliverableConsultant", fields: [consultantId], references: [id])
+  creator      User?                 @relation("DeliverableCreator", fields: [createdBy], references: [id])
+  feedback     DeliverableFeedback[]
+
+  @@index([organisationId, status])
+  @@index([projectId])
+  @@map("ct_deliverables")
+}
+
+model DeliverableFeedback {
+  id                String           @id @db.VarChar(36)
+  organisationId    String           @map("organisation_id") @db.VarChar(36)
+  deliverableId     String           @map("deliverable_id") @db.VarChar(36)
+  userId            String           @map("user_id") @db.VarChar(36)
+  decision          FeedbackDecision
+  comment           String?          @db.Text
+  documentVersionId String?          @map("document_version_id") @db.VarChar(36)
+  createdAt         DateTime         @map("created_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id])
+  deliverable  Deliverable  @relation(fields: [deliverableId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@index([organisationId])
+  @@index([deliverableId])
+  @@map("ct_deliverable_feedback")
+}
+
+model AuditLog {
+  id             String   @id @db.VarChar(36)
+  actorUserId    String?  @map("actor_user_id") @db.VarChar(36)
+  organisationId String?  @map("organisation_id") @db.VarChar(36)
+  action         String   @db.VarChar(100)
+  entityType     String?  @map("entity_type") @db.VarChar(50)
+  entityId       String?  @map("entity_id") @db.VarChar(36)
+  ipAddress      String?  @map("ip_address") @db.VarChar(45)
+  metadata       String?  @db.Text
+  createdAt      DateTime @map("created_at") @db.DateTime(3)
+
+  @@index([organisationId, createdAt])
+  @@index([actorUserId])
+  @@map("ct_audit_log")
+}

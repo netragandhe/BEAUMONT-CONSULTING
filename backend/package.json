@@ -10,14 +10,21 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "migrate": "knex --knexfile src/database/knexfile.js migrate:latest",
-    "migrate:status": "knex --knexfile src/database/knexfile.js migrate:status",
+    "migrate": "prisma migrate dev",
+    "migrate:deploy": "prisma migrate deploy",
+    "migrate:status": "prisma migrate status",
+    "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate",
+    "prisma:studio": "prisma studio",
+    "knex:migrate": "knex --knexfile src/database/knexfile.js migrate:latest",
+    "knex:migrate:status": "knex --knexfile src/database/knexfile.js migrate:status",
     "seed:dev": "knex --knexfile src/database/knexfile.js seed:run",
     "test": "node --test --test-concurrency=1 \"tests/**/*.test.js\"",
     "create-super-admin": "node src/scripts/create-super-admin.js",
     "migration:sql": "node src/scripts/print-migration-sql.js"
   },
   "dependencies": {
+    "@prisma/client": "^6.19.3",
     "bcryptjs": "^3.0.3",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.6",
@@ -29,6 +36,7 @@
   },
   "devDependencies": {
     "better-sqlite3": "^13.2.0",
+    "prisma": "^6.19.3",
     "supertest": "^7.3.2"
   }
 }

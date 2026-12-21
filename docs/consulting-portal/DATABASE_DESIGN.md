@@ -1,10 +1,14 @@
 # Consulting Portal — Database design (Developer 1 scope)
 
-**Target:** the existing Beaumont MySQL database. The existing schema hasn't been provided, so this design has **not** been checked against it.
+**Target:** the existing Beaumont MySQL database (`beaumont_dev` in local development). The existing platform schema hasn't been provided, so this design has **not** been checked against it.
 
-**Change type:** additive only. The migration creates 11 new tables with a `ct_` prefix. It doesn't read, alter or drop any existing table, and it records its history in its own `ct_knex_migrations` table so it never mixes with the platform's migration history.
+**Change type:** additive only. The Prisma schema defines 11 new `ct_*` tables. It doesn't read, alter or drop any existing table, and Prisma records its history in `_prisma_migrations`.
 
-**Review artefact:** `sql/001_ct_core.mysql.sql` holds the exact DDL, generated without a database connection by `npm run migration:sql`. **No migration has been run against any MySQL database.**
+**Prisma schema:** `backend/prisma/schema.prisma`. Set `DATABASE_URL` in `backend/.env`; the local example targets `127.0.0.1:3307/beaumont_dev`. Run `npm run prisma:validate`, then `npm run migrate` to apply the initial migration, or `npm run migrate:deploy` to apply committed migrations.
+
+**Review artefact:** `sql/001_ct_core.mysql.sql` holds DDL generated from the legacy Knex migration without a database connection by `npm run migration:sql`. The Knex migration remains for the existing SQLite test harness only. Do not run Knex and Prisma migrations against the same database. **No Prisma migration has been run against any MySQL database yet.**
+
+**Runtime note:** the current API data-access code still uses Knex. Prisma currently defines and manages the schema; converting API queries to Prisma is a separate follow-up.
 
 ## Conventions
 
