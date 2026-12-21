@@ -13,6 +13,66 @@ const DEMO_ACCOUNTS = [
   { label: "Client Admin", role: "Client", email: "admin@abc-care.demo.test", password: "DemoPassword123" },
 ];
 
+function normalizePath(pathname = "/") {
+  if (!pathname || pathname === "/") return "/";
+  return pathname.replace(/\/+$/, "") || "/";
+}
+
+function resolvePortalRoute(pathname, isStaff, permissions) {
+  const path = normalizePath(pathname);
+
+  if (path === "/overview") {
+    return permissions.has(isStaff ? "dashboard.admin" : "client.dashboard")
+      ? { page: "dashboard", path: "/overview" }
+      : null;
+  }
+  if (path === "/organisations") {
+    return isStaff && permissions.has("org.read")
+      ? { page: "organisations", screen: { type: "list" }, path: "/organisations" }
+      : null;
+  }
+  if (path === "/organisations/new") {
+    return isStaff && permissions.has("org.create")
+      ? { page: "organisations", screen: { type: "form", mode: "create" }, path: "/organisations/new" }
+      : null;
+  }
+  const orgEditMatch = path.match(/^\/organisations\/([^/]+)\/edit$/);
+  if (orgEditMatch) {
+    const id = decodeURIComponent(orgEditMatch[1]);
+    return isStaff && permissions.has("org.update")
+      ? { page: "organisations", screen: { type: "form", mode: "edit", id }, path }
+      : null;
+  }
+  const orgDetailMatch = path.match(/^\/organisations\/([^/]+)$/);
+  if (orgDetailMatch) {
+    const id = decodeURIComponent(orgDetailMatch[1]);
+    return isStaff && permissions.has("org.read")
+      ? { page: "organisations", screen: { type: "detail", id }, path }
+      : null;
+  }
+  if (path === "/organisation") {
+    return !isStaff && permissions.has("client.org.read")
+      ? { page: "organisation", path: "/organisation" }
+      : null;
+  }
+  if (path === "/staff") {
+    return isStaff && permissions.has("staff.read")
+      ? { page: "staff", path: "/staff" }
+      : null;
+  }
+  if (path === "/projects") {
+    return permissions.has(isStaff ? "project.read" : "client.projects.read")
+      ? { page: "projects", path: "/projects" }
+      : null;
+  }
+  if (path === "/deliverables") {
+    return permissions.has(isStaff ? "deliverable.read" : "client.deliverables.read")
+      ? { page: "deliverables", path: "/deliverables" }
+      : null;
+  }
+  return null;
+}
+
 const ORGANISATION_FORM_FIELDS = [
   { name: "name", label: "Organisation name", maxLength: 200, required: true },
   { name: "registeredName", label: "Registered name", maxLength: 200 },
@@ -31,7 +91,7 @@ const ORGANISATION_FORM_FIELDS = [
 ];
 
 function App() {
-  const [pathname, setPathname] = useState(() => window.location.pathname);
+  const [pathname, setPathname] = useState(() => normalizePath(window.location.pathname));
   const [inviteToken] = useState(() => new URLSearchParams(window.location.search).get("token") || "");
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY));
   const [user, setUser] = useState(null);
@@ -42,9 +102,20 @@ function App() {
   const [loginNotice, setLoginNotice] = useState("");
   const [authAttempt, setAuthAttempt] = useState(0);
 
+  function navigateTo(nextPath, { replace = false } = {}) {
+    const normalized = normalizePath(nextPath);
+    if (normalizePath(window.location.pathname) === normalized) return;
+    if (replace) {
+      window.history.replaceState({}, "", normalized);
+    } else {
+      window.history.pushState({}, "", normalized);
+    }
+    setPathname(normalized);
+  }
+
   useEffect(() => {
     function handlePopState() {
-      setPathname(window.location.pathname);
+      setPathname(normalizePath(window.location.pathname));
     }
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
@@ -109,6 +180,9 @@ function App() {
     setAuthError("");
     setLoginNotice("");
     setAuthStatus("signed-in");
+    if (pathname === "/" || pathname === "/accept-invite") {
+      navigateTo("/overview", { replace: true });
+    }
   }
 
   async function handleLogout() {
@@ -123,6 +197,7 @@ function App() {
       setUser(null);
       setAuthStatus("signed-out");
       setLoginNotice(notice);
+      navigateTo("/", { replace: true });
     }
   }
 
@@ -159,7 +234,7 @@ function App() {
     );
   }
 
-  return <Portal user={user} token={token} onLogout={handleLogout} />;
+  return <Portal user={user} token={token} pathname={pathname} onNavigate={navigateTo} onLogout={handleLogout} />;
 }
 
 function LoadingScreen({ message, action }) {
@@ -305,29 +380,42 @@ function LoginPage({ onLogin, notice, onDismissNotice }) {
   );
 }
 
-function Portal({ user, token, onLogout }) {
-  const [activePage, setActivePage] = useState("dashboard");
+function Portal({ user, token, pathname, onNavigate, onLogout }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const permissions = useMemo(() => new Set(user.permissions || []), [user.permissions]);
   const isStaff = user.userType === "staff";
 
   const navigation = [
-    { id: "dashboard", title: "Overview", code: "OV", permission: isStaff ? "dashboard.admin" : "client.dashboard" },
+    { id: "dashboard", path: "/overview", title: "Overview", code: "OV", permission: isStaff ? "dashboard.admin" : "client.dashboard" },
     ...(isStaff
       ? [
-          { id: "organisations", title: "Organisations", code: "OR", permission: "org.read" },
-          { id: "staff", title: "Staff", code: "ST", permission: "staff.read" },
+          { id: "organisations", path: "/organisations", title: "Organisations", code: "OR", permission: "org.read" },
+          { id: "staff", path: "/staff", title: "Staff", code: "ST", permission: "staff.read" },
         ]
-      : [{ id: "organisation", title: "My organisation", code: "OR", permission: "client.org.read" }]),
-    { id: "projects", title: "Projects", code: "PR", permission: isStaff ? "project.read" : "client.projects.read" },
-    { id: "deliverables", title: "Deliverables", code: "DL", permission: isStaff ? "deliverable.read" : "client.deliverables.read" },
+      : [{ id: "organisation", path: "/organisation", title: "My organisation", code: "OR", permission: "client.org.read" }]),
+    { id: "projects", path: "/projects", title: "Projects", code: "PR", permission: isStaff ? "project.read" : "client.projects.read" },
+    { id: "deliverables", path: "/deliverables", title: "Deliverables", code: "DL", permission: isStaff ? "deliverable.read" : "client.deliverables.read" },
   ].filter((item) => permissions.has(item.permission));
 
+  const fallbackPath = navigation[0]?.path || "/overview";
+  const resolvedRoute = resolvePortalRoute(pathname, isStaff, permissions);
+
+  useEffect(() => {
+    if (!resolvedRoute) {
+      onNavigate(fallbackPath, { replace: true });
+    }
+  }, [fallbackPath, onNavigate, resolvedRoute]);
+
+  const activePage = resolvedRoute?.page || "";
   const currentPage = navigation.find((item) => item.id === activePage) || navigation[0];
 
-  function navigate(id) {
-    setActivePage(id);
+  function navigate(path) {
+    onNavigate(path);
     setMenuOpen(false);
+  }
+
+  if (!resolvedRoute) {
+    return <PageLoading />;
   }
 
   return (
@@ -344,7 +432,7 @@ function Portal({ user, token, onLogout }) {
             <button
               key={item.id}
               className={`nav-item ${activePage === item.id ? "nav-item-active" : ""}`}
-              onClick={() => navigate(item.id)}
+              onClick={() => navigate(item.path)}
             >
               <span className="nav-code">{item.code}</span>
               <span>{item.title}</span>
@@ -392,6 +480,8 @@ function Portal({ user, token, onLogout }) {
           {activePage === "organisations" && (
             <OrganisationManagement
               token={token}
+              screen={resolvedRoute.screen || { type: "list" }}
+              onNavigate={onNavigate}
               canCreate={permissions.has("org.create")}
               canUpdate={permissions.has("org.update")}
               canManageUsers={permissions.has("org.users.manage")}
@@ -533,8 +623,7 @@ function organisationPayload(form) {
   };
 }
 
-function OrganisationManagement({ token, canCreate, canUpdate, canManageUsers, canAssignStaff, canReadStaff }) {
-  const [screen, setScreen] = useState({ type: "list" });
+function OrganisationManagement({ token, screen, onNavigate, canCreate, canUpdate, canManageUsers, canAssignStaff, canReadStaff }) {
   const [searchText, setSearchText] = useState("");
   const [filters, setFilters] = useState({ search: "", status: "" });
   const [page, setPage] = useState(1);
@@ -585,7 +674,7 @@ function OrganisationManagement({ token, canCreate, canUpdate, canManageUsers, c
   }
 
   function handleSaved(action) {
-    setScreen({ type: "list" });
+    onNavigate("/organisations");
     setPage(1);
     setReloadCount((count) => count + 1);
     setNotice(`Organisation ${action} successfully.`);
@@ -601,8 +690,8 @@ function OrganisationManagement({ token, canCreate, canUpdate, canManageUsers, c
         canManageUsers={canManageUsers}
         canAssignStaff={canAssignStaff}
         canReadStaff={canReadStaff}
-        onBack={() => setScreen({ type: "list" })}
-        onEdit={() => setScreen({ type: "form", mode: "edit", id: screen.id })}
+        onBack={() => onNavigate("/organisations")}
+        onEdit={() => onNavigate(`/organisations/${encodeURIComponent(screen.id)}/edit`)}
       />
     );
   }
@@ -614,7 +703,7 @@ function OrganisationManagement({ token, canCreate, canUpdate, canManageUsers, c
         token={token}
         mode={screen.mode}
         id={screen.id}
-        onCancel={() => setScreen(screen.id ? { type: "detail", id: screen.id } : { type: "list" })}
+        onCancel={() => onNavigate(screen.id ? `/organisations/${encodeURIComponent(screen.id)}` : "/organisations")}
         onSaved={() => handleSaved(screen.mode === "create" ? "created" : "updated")}
       />
     );
@@ -677,7 +766,7 @@ function OrganisationManagement({ token, canCreate, canUpdate, canManageUsers, c
               type="button"
               onClick={() => {
                 setNotice("");
-                setScreen({ type: "form", mode: "create" });
+                onNavigate("/organisations/new");
               }}
             >
               Create organisation
@@ -722,7 +811,7 @@ function OrganisationManagement({ token, canCreate, canUpdate, canManageUsers, c
                           <button
                             className="button button-secondary button-small"
                             type="button"
-                            onClick={() => setScreen({ type: "detail", id: organisation.id })}
+                            onClick={() => onNavigate(`/organisations/${encodeURIComponent(organisation.id)}`)}
                           >
                             View
                           </button>
@@ -730,7 +819,7 @@ function OrganisationManagement({ token, canCreate, canUpdate, canManageUsers, c
                             <button
                               className="button button-secondary button-small"
                               type="button"
-                              onClick={() => setScreen({ type: "form", mode: "edit", id: organisation.id })}
+                              onClick={() => onNavigate(`/organisations/${encodeURIComponent(organisation.id)}/edit`)}
                             >
                               Edit
                             </button>
