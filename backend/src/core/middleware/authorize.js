@@ -1,0 +1,132 @@
+'use strict';
+
+/**
+ * Role-based permissions and tenant scope for the Consulting module.
+ * Mirrors docs/consulting-portal/ROLE_PERMISSIONS.md - change both together.
+ *
+ * Two independent checks happen on every request:
+ *  1. requirePermission(): may this ROLE do this kind of thing at all?
+ *  2. req.scope (built by attachScope): WHICH organisations' records may this USER touch?
+ *     Repositories apply the scope to every query, so a guessed or tampered ID from another
+ *     organisation returns 404, never data.
+ */
+
+const { getDb } = require('../../config/database');
+const AppError = require('../errors/AppError');
+
+const STAFF_PERMISSIONS = {
+  super_admin: [
+    'dashboard.admin', 'org.read', 'org.create', 'org.update', 'org.archive', 'org.users.manage',
+    'org.staff.assign', 'staff.read', 'staff.manage', 'project.read', 'project.write',
+    'deliverable.read', 'deliverable.write', 'audit.read',
+  ],
+  admin: [
+    'dashboard.admin', 'org.read', 'org.create', 'org.update', 'org.archive', 'org.users.manage',
+    'org.staff.assign', 'staff.read', 'project.read', 'project.write',
+    'deliverable.read', 'deliverable.write', 'audit.read',
+  ],
+  consultant: ['dashboard.admin', 'org.read', 'project.read', 'project.write', 'deliverable.read', 'deliverable.write'],
+  trainer: ['dashboard.admin', 'org.read'], // training permissions belong to the training module (later phase)
+};
+
+const CLIENT_PERMISSIONS = {
+  client_admin: [
+    'client.dashboard', 'client.org.read', 'client.users.read', 'client.users.manage',
+    'client.projects.read', 'client.deliverables.read', 'client.deliverables.feedback', 'client.deliverables.approve',
+  ],
+  client_director: [
+    'client.dashboard', 'client.org.read', 'client.users.read',
+    'client.projects.read', 'client.deliverables.read', 'client.deliverables.feedback', 'client.deliverables.approve',
+  ],
+  client_manager: [
+    'client.dashboard', 'client.org.read',
+    'client.projects.read', 'client.deliverables.read', 'client.deliverables.feedback',
+  ],
+  client_training_coordinator: ['client.dashboard', 'client.org.read'],
+};
+
+function permissionsFor(principal) {
+  if (!principal) return [];
+  if (principal.userType === 'staff') return STAFF_PERMISSIONS[principal.staffRole] || [];
+  if (principal.userType === 'client') return CLIENT_PERMISSIONS[principal.clientRole] || [];
+  return [];
+}
+
+function hasPermission(principal, permission) {
+  return permissionsFor(principal).includes(permission);
+}
+
+/** Route guard: the principal must hold ALL listed permissions. */
+function requirePermission(...permissions) {
+  return (req, res, next) => {
+    if (!req.principal) return next(AppError.unauthenticated());
+    const granted = permissionsFor(req.principal);
+    if (!permissions.every((p) => granted.includes(p))) return next(AppError.forbidden());
+    return next();
+  };
+}
+
+/** Route guard: only staff may use /api/consulting/admin; only clients may use /api/consulting/client. */
+function requireUserType(userType) {
+  return (req, res, next) => {
+    if (!req.principal) return next(AppError.unauthenticated());
+    if (req.principal.userType !== userType) return next(AppError.forbidden());
+    return next();
+  };
+}
+
+/**
+ * Scope shape:
+ *   { all: true }                                  - super_admin, admin: every organisation
+ *   { all: false, organisationIds: [...] }         - consultant/trainer: assigned organisations only
+ *   { all: false, organisationIds: [own],          - client users: their own organisation only
+ *     clientUserId, restrictToProjectMembership }    client_manager additionally limited to their projects
+ */
+async function buildScope(principal) {
+  if (principal.userType === 'staff') {
+    if (principal.staffRole === 'super_admin' || principal.staffRole === 'admin') return { all: true };
+    const rows = await getDb()('ct_staff_assignments').where({ user_id: principal.id }).select('organisation_id');
+    return { all: false, organisationIds: rows.map((r) => r.organisation_id) };
+  }
+  return {
+    all: false,
+    organisationIds: [principal.organisationId],
+    clientUserId: principal.id,
+    restrictToProjectMembership: principal.clientRole === 'client_manager',
+  };
+}
+
+async function attachScope(req, res, next) {
+  req.scope = await buildScope(req.principal);
+  next();
+}
+
+function scopeIncludes(scope, organisationId) {
+  return scope.all || scope.organisationIds.includes(organisationId);
+}
+
+/** Throws 404 (not 403) so another organisation's existence is never confirmed. */
+function assertOrgInScope(scope, organisationId) {
+  if (!organisationId || !scopeIncludes(scope, organisationId)) throw AppError.notFound();
+}
+
+/** Apply the organisation scope to a Knex query on a table with an organisation_id column. */
+function applyOrgScope(query, scope, column = 'organisation_id') {
+  if (scope.all) return query;
+  if (!scope.organisationIds.length) return query.whereRaw('1 = 0');
+  return query.whereIn(column, scope.organisationIds);
+}
+
+module.exports = {
+  STAFF_PERMISSIONS,
+  CLIENT_PERMISSIONS,
+  permissionsFor,
+  hasPermission,
+  requirePermission,
+  requireUserType,
+  buildScope,
+  attachScope,
+  scopeIncludes,
+  assertOrgInScope,
+  applyOrgScope,
+};

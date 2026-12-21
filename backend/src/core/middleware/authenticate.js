@@ -1,0 +1,92 @@
+'use strict';
+
+/**
+ * Authentication for the Consulting module.
+ *
+ * INTEGRATION POINT: the existing Beaumont platform's authentication code has not been provided.
+ * Until it is, this module verifies its own JWTs (issued by POST /api/consulting/auth/login).
+ * When the platform auth is available, replace verifyCredentialToken() with the platform's verifier and
+ * map the platform user to ct_users via ct_users.platform_user_id. Nothing else in the module needs to change:
+ * every route depends only on req.principal.
+ *
+ * Every request re-reads the user, so deactivation and token revocation take effect immediately.
+ */
+
+const jwt = require('jsonwebtoken');
+const env = require('../../config/environment');
+const { getDb } = require('../../config/database');
+const AppError = require('../errors/AppError');
+
+const JWT_ALGORITHM = 'HS256';
+const JWT_AUDIENCE = 'beaumont-consulting';
+
+function signAccessToken(user) {
+  return jwt.sign({ tv: user.token_version }, env.jwt.secret, {
+    algorithm: JWT_ALGORITHM,
+    audience: JWT_AUDIENCE,
+    subject: user.id,
+    expiresIn: env.jwt.expiresIn,
+  });
+}
+
+function verifyCredentialToken(token) {
+  return jwt.verify(token, env.jwt.secret, { algorithms: [JWT_ALGORITHM], audience: JWT_AUDIENCE });
+}
+
+/** Build the principal every route and repository relies on. Returns null when the user may not act. */
+async function loadPrincipal(userId) {
+  const db = getDb();
+  const user = await db('ct_users').where({ id: userId }).first();
+  if (!user || user.status !== 'active') return null;
+
+  const principal = {
+    id: user.id,
+    email: user.email,
+    fullName: user.full_name,
+    userType: user.user_type,
+    tokenVersion: user.token_version,
+    staffRole: null,
+    clientRole: null,
+    organisationId: null,
+  };
+
+  if (user.user_type === 'staff') {
+    if (!user.staff_role) return null;
+    principal.staffRole = user.staff_role;
+  } else if (user.user_type === 'client') {
+    const membership = await db('ct_memberships')
+      .join('ct_organisations', 'ct_organisations.id', 'ct_memberships.organisation_id')
+      .where('ct_memberships.user_id', user.id)
+      .select('ct_memberships.organisation_id', 'ct_memberships.role', 'ct_organisations.status as org_status')
+      .first();
+    // A client without an organisation, or whose organisation is archived, cannot use the portal.
+    if (!membership || membership.org_status === 'archived') return null;
+    principal.clientRole = membership.role;
+    principal.organisationId = membership.organisation_id;
+  } else {
+    return null;
+  }
+  return principal;
+}
+
+async function authenticate(req, res, next) {
+  const header = req.get('authorization') || '';
+  const [scheme, token] = header.split(' ');
+  if (scheme !== 'Bearer' || !token) return next(AppError.unauthenticated());
+
+  let claims;
+  try {
+    claims = verifyCredentialToken(token);
+  } catch {
+    return next(AppError.unauthenticated('Invalid or expired session'));
+  }
+
+  const principal = await loadPrincipal(claims.sub);
+  if (!principal || principal.tokenVersion !== claims.tv) {
+    return next(AppError.unauthenticated('Invalid or expired session'));
+  }
+  req.principal = principal;
+  return next();
+}
+
+module.exports = { authenticate, signAccessToken, loadPrincipal };

@@ -1,0 +1,86 @@
+'use strict';
+
+/**
+ * Consulting & Training module router, mounted at /api/consulting.
+ *
+ *   /auth/*     public login / invite acceptance, plus /me and /logout
+ *   /admin/*    Beaumont staff only   (authenticate -> staff check -> scope)
+ *   /client/*   client users only     (authenticate -> client check -> scope)
+ *
+ * The two areas never share a route, so a client token can never reach a staff handler and vice versa.
+ */
+
+const express = require('express');
+const { authenticate } = require('../../core/middleware/authenticate');
+const { requireUserType, requirePermission, attachScope } = require('../../core/middleware/authorize');
+const { validate } = require('../../core/middleware/validate');
+const { z, uuid, pagination } = require('./common.validation');
+const { getDb } = require('../../config/database');
+const { toDto, paginate } = require('../../core/utils');
+
+const authRoutes = require('./auth/auth.routes');
+const organisationRoutes = require('./organisations/organisation.routes');
+const organisationService = require('./organisations/organisation.service');
+const { staffRouter, assignmentRouter } = require('./staff/staff.routes');
+const memberships = require('./memberships/membership.routes');
+const projects = require('./projects/project.routes');
+const deliverables = require('./deliverables/deliverable.routes');
+const dashboard = require('./dashboard/dashboard.service');
+
+const router = express.Router();
+
+router.use('/auth', authRoutes);
+
+// ---- Staff area ---------------------------------------------------------------------------------
+const admin = express.Router();
+admin.use(authenticate, requireUserType('staff'), attachScope);
+
+admin.get('/dashboard', requirePermission('dashboard.admin'), async (req, res) => {
+  res.json({ data: await dashboard.adminDashboard(req.scope) });
+});
+
+admin.use('/organisations/:orgId/users', memberships.adminRouter);
+admin.use('/organisations/:orgId/staff-assignments', assignmentRouter);
+admin.use('/organisations', organisationRoutes);
+admin.use('/staff', staffRouter);
+admin.use(projects.adminRouter);
+admin.use(deliverables.adminRouter);
+
+const auditQuery = z.object({ ...pagination, organisationId: uuid.optional(), action: z.string().max(100).optional() }).strict();
+admin.get('/audit-logs', requirePermission('audit.read'), validate({ query: auditQuery }), async (req, res) => {
+  const { organisationId, action, ...page } = req.valid.query;
+  const q = getDb()('ct_audit_log as a').leftJoin('ct_users as u', 'u.id', 'a.actor_user_id')
+    .select('a.*', 'u.full_name as actor_name', 'u.email as actor_email');
+  if (organisationId) q.where('a.organisation_id', organisationId);
+  if (action) q.where('a.action', action);
+  const { rows, meta } = await paginate(q, page, [{ column: 'a.created_at', order: 'desc' }]);
+  res.json({
+    data: rows.map((r) => ({
+      ...toDto(r, ['id', 'actor_user_id', 'actor_name', 'actor_email', 'organisation_id', 'action', 'entity_type', 'entity_id', 'ip_address', 'created_at']),
+      metadata: r.metadata ? JSON.parse(r.metadata) : null,
+    })),
+    meta,
+  });
+});
+
+router.use('/admin', admin);
+
+// ---- Client area --------------------------------------------------------------------------------
+const client = express.Router();
+client.use(authenticate, requireUserType('client'), attachScope);
+
+client.get('/dashboard', requirePermission('client.dashboard'), async (req, res) => {
+  res.json({ data: await dashboard.clientDashboard(req.principal, req.scope) });
+});
+
+client.get('/organisation', requirePermission('client.org.read'), async (req, res) => {
+  res.json({ data: await organisationService.getForClient(req.scope, req.principal.organisationId) });
+});
+
+client.use('/users', memberships.clientRouter);
+client.use(projects.clientRouter);
+client.use(deliverables.clientRouter);
+
+router.use('/client', client);
+
+module.exports = router;
