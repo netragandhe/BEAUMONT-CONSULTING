@@ -24,6 +24,7 @@ const STAFF_PERMISSIONS = {
     'training.session.manage', 'training.attendance.manage', 'training.certificate.issue',
     'message.read', 'message.write',
     'notification.read',
+    'report.read', 'report.training.read', 'report.activity.read',
     'audit.read',
   ],
   admin: [
@@ -35,6 +36,7 @@ const STAFF_PERMISSIONS = {
     'training.session.manage', 'training.attendance.manage', 'training.certificate.issue',
     'message.read', 'message.write',
     'notification.read',
+    'report.read', 'report.training.read', 'report.activity.read',
     'audit.read',
   ],
   consultant: [
@@ -44,12 +46,14 @@ const STAFF_PERMISSIONS = {
     'training.course.read', 'training.session.read',
     'message.read', 'message.write',
     'notification.read',
+    'report.read', 'report.training.read', 'report.activity.read',
   ],
   trainer: [
     'dashboard.admin', 'org.read', 'document.read',
     'training.course.read', 'training.session.read', 'training.session.manage',
     'training.attendance.manage', 'training.certificate.issue',
     'notification.read',
+    'report.training.read',
   ],
 };
 
@@ -62,6 +66,7 @@ const CLIENT_PERMISSIONS = {
     'client.training.read', 'client.training.book',
     'client.messages.read', 'client.messages.write',
     'client.notifications.read',
+    'client.reports.read', 'client.reports.training.read',
   ],
   client_director: [
     'client.dashboard', 'client.org.read', 'client.users.read',
@@ -71,6 +76,7 @@ const CLIENT_PERMISSIONS = {
     'client.training.read', 'client.training.book',
     'client.messages.read', 'client.messages.write',
     'client.notifications.read',
+    'client.reports.read', 'client.reports.training.read',
   ],
   client_manager: [
     'client.dashboard', 'client.org.read',
@@ -80,11 +86,13 @@ const CLIENT_PERMISSIONS = {
     'client.training.read',
     'client.messages.read', 'client.messages.write',
     'client.notifications.read',
+    'client.reports.read',
   ],
   client_training_coordinator: [
     'client.dashboard', 'client.org.read', 'client.documents.read',
     'client.training.read', 'client.training.book',
     'client.notifications.read',
+    'client.reports.training.read',
   ],
 };
 

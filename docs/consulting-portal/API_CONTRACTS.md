@@ -73,10 +73,12 @@ Login failures always return the same 401 message. After 5 failures the account 
 
 ## Staff area — `/admin` (userType `staff` only)
 
-### Dashboard
-`GET /admin/dashboard` → `{ data: { clients: {total, active, onboarding, onHold, completed, archived}, projects: {active, nearingCompletion, nearingCompletionDays}, deliverables: {overdue, awaitingClientFeedback, amendmentsRequired}, actions: {outstanding, overdue}, meetings: {upcoming}, training: {bookings, attended, certificatesIssued}, recentActivity: [{action, entityType, entityId, organisationId, organisationName, actorName, createdAt}], pendingModules: [..] } }`
+### Dashboard & Client Search
+- `GET /admin/dashboard` → `{ data: { clients: {total, active, onboarding, onHold, completed, archived}, projects: {active, nearingCompletion, nearingCompletionDays}, deliverables: {overdue, awaitingClientFeedback, amendmentsRequired}, documents: {awaitingReview}, actions: {outstanding, overdue}, meetings: {upcoming}, training: {bookings, attended, certificatesIssued}, recentActivity: [{action, entityType, entityId, organisationId, organisationName, actorName, createdAt}] } }` (last 20 safe audit entries; `pendingModules` removed).
+- `GET /admin/clients/search?q=&status=&page=&pageSize=` (`org.read`) → paginated workspace summaries for matching organisations in caller scope.
+- `GET /admin/organisations/:orgId/workspace-summary` (`org.read`) → single organisation workspace summary (`404` if out of scope).
 
-Consultants and trainers get figures for their assigned organisations only. `pendingModules` lists sections not built yet (documents, notifications). Show them as "coming soon", not as zero.
+Consultants and trainers get figures for their assigned organisations only.
 
 ### Organisations
 | Method & path | Permission | Notes |
@@ -160,7 +162,7 @@ Deliverable: `{ id, organisationId, projectId, projectTitle, title, description,
 
 Feedback rules: `comment` needs non-empty `comment` and is allowed any time. `amendments_requested` (comment required) and `approved` are allowed only while status is `submitted_for_review` or `awaiting_client_feedback`, otherwise 409. `approved` also needs `client.deliverables.approve` (client_admin, client_director), otherwise 403. The resulting status is `amendments_required` or `approved`. Optional `documentVersionId` is stored on `ct_deliverable_feedback.document_version_id` and must belong to the same organisation and be visible to the caller (otherwise 404).
 
-Client dashboard: `{ welcomeName, organisation: {id, name, status, logoDocumentId}, activeProjects: [{id, title, status, progressPercent, expectedCompletionDate}], deliverablesAwaitingYourReview: [{id, title, projectId, projectTitle, status, dueDate}], upcomingDeadlines: [same], upcomingDeadlinesDays: 30, actions: {outstanding, overdue}, meetings: {upcoming}, training: {bookings, attended, certificatesIssued}, pendingModules: [..], generatedAt }`.
+Client dashboard: `{ welcomeName, organisation: {id, name, status, logoDocumentId}, activeProjects: [{id, title, status, progressPercent, expectedCompletionDate}], deliverablesAwaitingYourReview: [{id, title, projectId, projectTitle, status, dueDate}], upcomingDeadlines: [same], upcomingDeadlinesDays: 30, documents: {awaitingReview}, actions: {outstanding, overdue}, meetings: {upcoming}, training: {bookings, attended, certificatesIssued}, generatedAt }`.
 
 ## Example (for Developer 2)
 
@@ -263,3 +265,40 @@ Messages are strictly append-only (no edit or delete endpoints) and support `utf
 | Client | `GET /client/messages/threads/:threadId/messages?page=&pageSize=` | `client.messages.read` | Paginated oldest-first |
 | Client | `POST /client/messages/threads/:threadId/messages` | `client.messages.write` | Body `{ body }` (append-only) → `201` message |
 | Client | `POST /client/messages/threads/:threadId/read` | `client.messages.read` | Marks thread read up to server UTC timestamp |
+
+## Notifications (in-app + optional email)
+
+Users see and manage **only their own** notifications (`user_id = req.principal.id`; cross-user IDs return `404`). Titles and optional emails (`NOTIFICATION_EMAIL_TYPES`) contain only a generic message and portal link — never confidential document names, filenames, organisation names, or message bodies.
+
+| Area | Method & path | Permission | Notes |
+|---|---|---|---|
+| Staff | `GET /admin/notifications?unreadOnly=&page=&pageSize=` | `notification.read` | Caller's own notifications, newest first |
+| Staff | `GET /admin/notifications/unread-count` | `notification.read` | `{ data: { count } }` |
+| Staff | `POST /admin/notifications/:notificationId/read` | `notification.read` | Marks one read (`404` if not caller's) |
+| Staff | `POST /admin/notifications/read-all` | `notification.read` | Marks all caller's unread notifications read |
+| Client | `GET /client/notifications?unreadOnly=&page=&pageSize=` | `client.notifications.read` | Caller's own notifications, newest first |
+| Client | `GET /client/notifications/unread-count` | `client.notifications.read` | `{ data: { count } }` |
+| Client | `POST /client/notifications/:notificationId/read` | `client.notifications.read` | Marks one read (`404` if not caller's) |
+| Client | `POST /client/notifications/read-all` | `client.notifications.read` | Marks all caller's unread notifications read |
+
+Event types: `document.version_uploaded`, `deliverable.submitted_for_review`, `document.review_requested`, `message.new`, `action.assigned`, `meeting.scheduled`, `training.materials_added`, `deadline.deliverable_due`, `deadline.action_due`.
+
+Daily deadline job: `node src/scripts/notify-deadlines.js` (idempotent via unique `(user_id, type, source_id, dedupe_date)`).
+
+## Reports & Exports
+
+All reports support `?format=json|xlsx|pdf|csv&from=YYYY-MM-DD&to=YYYY-MM-DD` (staff also accept `&organisationId=`). File exports stream as attachments with `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, never write to disk/public folders, escape spreadsheet formula injection (`=`, `+`, `-`, `@`, tab, CR) with a leading `'`, and are audit-logged (`report.viewed` / `report.exported`).
+
+Report types:
+1. `project-progress` — Client project progress
+2. `consultancy-completion` — Consultancy completion (`ONLY_FULL_GROUP_BY` safe)
+3. `deliverables` — Deliverables
+4. `outstanding-actions` — Outstanding actions
+5. `training-attendance` — Training attendance (trainers: own sessions only)
+6. `training-certificates` — Training certificates (trainers: own sessions only)
+7. `client-activity` — Audit log activity (**staff only**; returns `403` on `/client/reports/client-activity`)
+
+| Area | Method & path | Permissions |
+|---|---|---|
+| Staff | `GET /admin/reports/:type?format=&organisationId=&from=&to=&page=&pageSize=` | `report.read` (1–4), `report.training.read` (5–6), `report.activity.read` (7) |
+| Client | `GET /client/reports/:type?format=&from=&to=&page=&pageSize=` | `client.reports.read` (1–4), `client.reports.training.read` (5–6); `7` always `403` |

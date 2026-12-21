@@ -198,14 +198,14 @@ test('meetings: client read-only access, internal agenda hidden, manager scoping
 
   // Dashboards remove 'meetings' from pendingModules and show real upcoming counts.
   const adminDash = await ctx.as('admin').get('/admin/dashboard');
-  assert.ok(!adminDash.body.data.pendingModules.includes('meetings'));
+  assert.equal(adminDash.body.data.pendingModules, undefined);
   assert.deepEqual(adminDash.body.data.meetings, { upcoming: 2 }); // meetingA1Upcoming + meetingB1
 
   const consultantDash = await ctx.as('consultantA').get('/admin/dashboard');
   assert.deepEqual(consultantDash.body.data.meetings, { upcoming: 1 }); // A1 only (AOrgWide cancelled)
 
   const clientDashA = await ctx.as('clientAdminA').get('/client/dashboard');
-  assert.ok(!clientDashA.body.data.pendingModules.includes('meetings'));
+  assert.equal(clientDashA.body.data.pendingModules, undefined);
   assert.deepEqual(clientDashA.body.data.meetings, { upcoming: 1 });
 
   const mgrDashA = await ctx.as('managerA').get('/client/dashboard');

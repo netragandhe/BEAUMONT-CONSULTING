@@ -7,6 +7,7 @@ const { audit } = require('../../../core/middleware/auditLogger');
 const { newId, nowSql, toDto, compact } = require('../../../core/utils');
 const documentRepo = require('../documents/document.repository');
 const documentService = require('../documents/document.service');
+const notificationService = require('../notifications/notification.service');
 const repo = require('./training.repository');
 
 const COURSE_COLS = ['id', 'title', 'description', 'learning_objectives', 'category', 'duration_minutes', 'status', 'created_by', 'created_at', 'updated_at'];
@@ -232,6 +233,7 @@ async function linkMaterial(req, sessionId, documentId) {
   if (!(await documentRepo.existsInOrg(db, session.organisation_id, documentId))) {
     throw AppError.notFound();
   }
+  let pendingEmails = [];
   await db.transaction(async (trx) => {
     const exists = await trx(repo.MATERIALS).where({ session_id: sessionId, document_id: documentId }).first();
     if (!exists) {
@@ -243,8 +245,23 @@ async function linkMaterial(req, sessionId, documentId) {
         entityId: sessionId,
         metadata: { documentId },
       }, trx);
+      const doc = await trx('ct_documents').where({ id: documentId, organisation_id: session.organisation_id }).first('visibility');
+      if (doc && doc.visibility === 'shared') {
+        const recipients = await notificationService.trainingSessionRecipients(trx, session);
+        const res = await notificationService.notify(trx, {
+          userIds: recipients,
+          organisationId: session.organisation_id,
+          type: 'training.materials_added',
+          sourceId: sessionId,
+          title: 'Training materials have been added to a session',
+          linkPath: `/training/sessions/${sessionId}`,
+          excludeUserId: req.principal.id,
+        });
+        pendingEmails = res.pendingEmails;
+      }
     }
   });
+  await notificationService.dispatchEmails(pendingEmails);
   return getSession(req.scope, req.principal, sessionId);
 }
 
@@ -261,6 +278,7 @@ async function uploadMaterial(req, sessionId, rawFile, body) {
     visibility: body.visibility || 'shared',
   });
 
+  let pendingEmails = [];
   await db.transaction(async (trx) => {
     await trx(repo.MATERIALS).insert({ session_id: sessionId, document_id: doc.id });
     await audit(req, {
@@ -270,7 +288,21 @@ async function uploadMaterial(req, sessionId, rawFile, body) {
       entityId: sessionId,
       metadata: { documentId: doc.id },
     }, trx);
+    if (doc.visibility === 'shared') {
+      const recipients = await notificationService.trainingSessionRecipients(trx, session);
+      const res = await notificationService.notify(trx, {
+        userIds: recipients,
+        organisationId: session.organisation_id,
+        type: 'training.materials_added',
+        sourceId: sessionId,
+        title: 'Training materials have been added to a session',
+        linkPath: `/training/sessions/${sessionId}`,
+        excludeUserId: req.principal.id,
+      });
+      pendingEmails = res.pendingEmails;
+    }
   });
+  await notificationService.dispatchEmails(pendingEmails);
   return doc;
 }
 

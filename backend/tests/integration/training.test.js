@@ -160,14 +160,14 @@ test('training: full lifecycle (courses, sessions, D3 material upload, bookings,
 
   // Dashboards omit 'training' from pendingModules and show accurate counts.
   const adminDash = await ctx.as('admin').get('/admin/dashboard');
-  assert.ok(!adminDash.body.data.pendingModules.includes('training'));
+  assert.equal(adminDash.body.data.pendingModules, undefined);
   assert.deepEqual(adminDash.body.data.training, { bookings: 2, attended: 2, certificatesIssued: 2 });
 
   const trainerDash = await ctx.as('trainer').get('/admin/dashboard');
   assert.deepEqual(trainerDash.body.data.training, { bookings: 2, attended: 2, certificatesIssued: 2 });
 
   const clientDashA = await ctx.as('trainingCoordA').get('/client/dashboard');
-  assert.ok(!clientDashA.body.data.pendingModules.includes('training'));
+  assert.equal(clientDashA.body.data.pendingModules, undefined);
   assert.deepEqual(clientDashA.body.data.training, { bookings: 2, attended: 2, certificatesIssued: 2 });
 
   const clientDashB = await ctx.as('clientAdminB').get('/client/dashboard');

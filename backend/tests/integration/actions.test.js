@@ -173,14 +173,14 @@ test('actions: client update rules, manager project scoping, and dashboard count
   // Dashboards expose real outstanding & overdue counts and omit 'actions' from pendingModules.
   const adminDash = await ctx.as('admin').get('/admin/dashboard');
   assert.equal(adminDash.status, 200);
-  assert.ok(!adminDash.body.data.pendingModules.includes('actions'));
+  assert.equal(adminDash.body.data.pendingModules, undefined);
   assert.deepEqual(adminDash.body.data.actions, { outstanding: 3, overdue: 1 }); // A1 overdue, A org-wide, B1
 
   const consultantDash = await ctx.as('consultantA').get('/admin/dashboard');
   assert.deepEqual(consultantDash.body.data.actions, { outstanding: 2, overdue: 1 }); // Org A only
 
   const clientDashA = await ctx.as('clientAdminA').get('/client/dashboard');
-  assert.ok(!clientDashA.body.data.pendingModules.includes('actions'));
+  assert.equal(clientDashA.body.data.pendingModules, undefined);
   assert.deepEqual(clientDashA.body.data.actions, { outstanding: 2, overdue: 1 });
 
   const mgrDashA = await ctx.as('managerA').get('/client/dashboard');

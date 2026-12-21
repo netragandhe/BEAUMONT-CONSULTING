@@ -8,6 +8,7 @@ const { newId, nowSql, toDto, compact } = require('../../../core/utils');
 const projectRepo = require('../projects/project.repository');
 const documentRepo = require('../documents/document.repository');
 const actionService = require('../actions/action.service');
+const notificationService = require('../notifications/notification.service');
 const repo = require('./meeting.repository');
 
 const COLUMNS = [
@@ -138,6 +139,7 @@ async function create(req, organisationId, body) {
   const id = newId();
   const now = nowSql();
   const status = body.status || 'scheduled';
+  let pendingEmails = [];
 
   await db.transaction(async (trx) => {
     await repo.insert(trx, {
@@ -165,7 +167,20 @@ async function create(req, organisationId, body) {
       entityId: id,
       metadata: { projectId: body.projectId ?? null, startsAt: startsAtSql, status },
     }, trx);
+    if (status === 'scheduled' && attendeeRows.length) {
+      const res = await notificationService.notify(trx, {
+        userIds: attendeeRows.map((a) => a.userId),
+        organisationId,
+        type: 'meeting.scheduled',
+        sourceId: id,
+        title: 'A meeting has been scheduled',
+        linkPath: `/meetings/${id}`,
+        excludeUserId: req.principal.id,
+      });
+      pendingEmails = res.pendingEmails;
+    }
   });
+  await notificationService.dispatchEmails(pendingEmails);
 
   return get(req.scope, id);
 }

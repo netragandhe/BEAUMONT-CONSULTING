@@ -7,6 +7,7 @@ const { audit } = require('../../../core/middleware/auditLogger');
 const { newId, nowSql, toDto, compact } = require('../../../core/utils');
 const projectRepo = require('../projects/project.repository');
 const documentRepo = require('../documents/document.repository');
+const notificationService = require('../notifications/notification.service');
 const repo = require('./action.repository');
 
 const COLUMNS = [
@@ -111,6 +112,7 @@ async function create(req, organisationId, body, { meetingId = null } = {}) {
   const id = newId();
   const now = nowSql();
   const status = body.status || 'open';
+  let pendingEmails = [];
 
   await db.transaction(async (trx) => {
     const docIds = body.documentIds !== undefined ? await validateDocumentsInOrg(trx, organisationId, body.documentIds) : [];
@@ -138,7 +140,20 @@ async function create(req, organisationId, body, { meetingId = null } = {}) {
       entityId: id,
       metadata: { projectId: body.projectId ?? null, meetingId, responsibleUserId: body.responsibleUserId ?? null, status },
     }, trx);
+    if (body.responsibleUserId) {
+      const res = await notificationService.notify(trx, {
+        userIds: [body.responsibleUserId],
+        organisationId,
+        type: 'action.assigned',
+        sourceId: id,
+        title: 'An action has been assigned to you',
+        linkPath: `/actions/${id}`,
+        excludeUserId: req.principal.id,
+      });
+      pendingEmails = res.pendingEmails;
+    }
   });
+  await notificationService.dispatchEmails(pendingEmails);
 
   return get(req.scope, id);
 }
@@ -156,6 +171,7 @@ async function update(req, id, body) {
     await assertResponsibleUser(db, visible.organisation_id, body.responsibleUserId);
   }
 
+  let pendingEmails = [];
   await db.transaction(async (trx) => {
     const existing = await lockAction(trx, id, visible.organisation_id);
     const now = nowSql();
@@ -194,7 +210,21 @@ async function update(req, id, body) {
       entityId: id,
       metadata: { fields: Object.keys(patch).filter((k) => k !== 'updated_at'), from: existing.status, to: body.status },
     }, trx);
+
+    if (body.responsibleUserId && body.responsibleUserId !== existing.responsible_user_id) {
+      const res = await notificationService.notify(trx, {
+        userIds: [body.responsibleUserId],
+        organisationId: visible.organisation_id,
+        type: 'action.assigned',
+        sourceId: id,
+        title: 'An action has been assigned to you',
+        linkPath: `/actions/${id}`,
+        excludeUserId: req.principal.id,
+      });
+      pendingEmails = res.pendingEmails;
+    }
   });
+  await notificationService.dispatchEmails(pendingEmails);
 
   return get(req.scope, id);
 }

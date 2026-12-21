@@ -2,7 +2,7 @@
 
 **Target:** the existing Beaumont MySQL database (`beaumont_dev` in local development). The existing platform schema hasn't been provided, so this design has **not** been checked against it.
 
-**Change type:** additive only. The Prisma schema defines 31 `ct_*` tables (11 core + 3 documents/folders + 1 document reviews + 2 actions + 2 meetings + 2 project updates/tasks + 1 MFA recovery codes + 6 training + 3 messaging). It doesn't read, alter or drop any existing table, and Prisma records its history in `_prisma_migrations`.
+**Change type:** additive only. The Prisma schema defines 32 `ct_*` tables (11 core + 3 documents/folders + 1 document reviews + 2 actions + 2 meetings + 2 project updates/tasks + 1 MFA recovery codes + 6 training + 3 messaging + 1 notifications). It doesn't read, alter or drop any existing table, and Prisma records its history in `_prisma_migrations`.
 
 **Prisma schema:** `backend/prisma/schema.prisma`. Set `DATABASE_URL` in `backend/.env`; the local example targets `127.0.0.1:3307/beaumont_dev`. Run `npm run prisma:validate`, then `npm run migrate` to apply the initial migration, or `npm run migrate:deploy` to apply committed migrations.
 
@@ -52,6 +52,7 @@
 | `ct_message_threads` | Threaded messaging headers | `organisation_id`, `project_id` (nullable), `document_id` (nullable), `subject` (`VARCHAR(200)`), `created_by`, `created_at`, `updated_at` |
 | `ct_messages` | Append-only messages (`utf8mb4`, max 10,000 chars) | `thread_id`, `organisation_id`, `sender_id`, `body` (`TEXT`), `created_at`; index `(thread_id, created_at)` |
 | `ct_message_reads` | Per-user thread read watermarks | composite PK `(user_id, thread_id)`, `last_read_at` |
+| `ct_notifications` | Per-user in-app notifications (generic text + link) | `user_id`, `organisation_id`, `type`, `source_id`, `title`, `link_path`, `dedupe_date` (nullable `DATE`), `read_at`, `created_at`; index `(user_id, read_at)`; unique `(user_id, type, source_id, dedupe_date)` |
 | `ct_audit_log` | Append-only audit trail | `actor_user_id`, `organisation_id`, `action`, `entity_type`, `entity_id`, `metadata` (JSON text with password, token and hash keys removed), `ip_address` |
 
 ## Relationships

@@ -141,8 +141,8 @@ test('messages: unauthenticated 401, append-only emoji thread, pagination, unrea
   // Dashboards no longer list 'messages' in pendingModules.
   const adminDash = await ctx.as('admin').get('/admin/dashboard');
   const clientDash = await ctx.as('clientAdminA').get('/client/dashboard');
-  assert.ok(!adminDash.body.data.pendingModules.includes('messages'));
-  assert.ok(!clientDash.body.data.pendingModules.includes('messages'));
+  assert.equal(adminDash.body.data.pendingModules, undefined);
+  assert.equal(clientDash.body.data.pendingModules, undefined);
 });
 
 test('messages: cross-tenant 404, consultant isolation, client_manager project scoping, internal doc hiding, and role boundaries', async () => {

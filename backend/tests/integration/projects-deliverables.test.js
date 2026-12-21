@@ -109,7 +109,7 @@ test('admin dashboard reflects real data and is scoped for consultants', async (
   assert.equal(d.deliverables.overdue, 1);
   assert.equal(d.deliverables.awaitingClientFeedback, 3); // A1review, A2review, B1review
   assert.ok(d.recentActivity.length > 0);
-  assert.ok(d.pendingModules.includes('documents'));
+  assert.equal(d.pendingModules, undefined);
 
   const consultant = await ctx.as('consultantA').get('/admin/dashboard');
   assert.equal(consultant.body.data.clients.total, 1);

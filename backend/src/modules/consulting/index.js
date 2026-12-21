@@ -34,6 +34,7 @@ const meetings = require('./meetings/meeting.routes');
 const training = require('./training/training.routes');
 const messages = require('./messages/message.routes');
 const notifications = require('./notifications/notification.routes');
+const reports = require('./reports/report.routes');
 const notificationService = require('./notifications/notification.service');
 const dashboard = require('./dashboard/dashboard.service');
 
@@ -95,6 +96,20 @@ admin.get('/dashboard', requirePermission('dashboard.admin'), async (req, res) =
   res.json({ data: await dashboard.adminDashboard(req.scope, req.principal) });
 });
 
+const clientSearchQuery = z.object({
+  ...pagination,
+  q: z.string().trim().max(150).optional(),
+  status: z.enum(['onboarding', 'active', 'on_hold', 'completed', 'archived']).optional(),
+}).strict();
+admin.get('/clients/search', requirePermission('org.read'), validate({ query: clientSearchQuery }), async (req, res) => {
+  res.json(await dashboard.searchClients(req.scope, req.principal, req.valid.query));
+});
+
+const orgIdParam = z.object({ orgId: uuid }).strict();
+admin.get('/organisations/:orgId/workspace-summary', requirePermission('org.read'), validate({ params: orgIdParam }), async (req, res) => {
+  res.json({ data: await dashboard.workspaceSummary(req.scope, req.principal, req.valid.params.orgId) });
+});
+
 admin.use('/organisations/:orgId/users', memberships.adminRouter);
 admin.use('/organisations/:orgId/staff-assignments', assignmentRouter);
 admin.use('/organisations', organisationRoutes);
@@ -110,6 +125,7 @@ admin.use(meetings.adminRouter);
 admin.use(training.adminRouter);
 admin.use(messages.adminRouter);
 admin.use(notifications.adminRouter);
+admin.use(reports.adminRouter);
 
 const auditQuery = z.object({ ...pagination, organisationId: uuid.optional(), action: z.string().max(100).optional() }).strict();
 admin.get('/audit-logs', requirePermission('audit.read'), validate({ query: auditQuery }), async (req, res) => {
@@ -154,6 +170,7 @@ client.use(meetings.clientRouter);
 client.use(training.clientRouter);
 client.use(messages.clientRouter);
 client.use(notifications.clientRouter);
+client.use(reports.clientRouter);
 
 router.use('/client', client);
 
