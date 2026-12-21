@@ -11,6 +11,12 @@ const consoleTransport = require('./console.transport');
 const smtpTransport = require('./smtp.transport');
 
 function selectTransport() {
+  if (env.isProduction) {
+    if (!env.mail.host) {
+      throw new Error('SMTP mail transport is required in production (MAIL_HOST is missing); refusing to fall back to console.');
+    }
+    return smtpTransport;
+  }
   if (!env.isTest && env.mail.host) return smtpTransport;
   return consoleTransport;
 }

@@ -23,6 +23,7 @@ const { validate } = require('../../../core/middleware/validate');
 const { requirePermission } = require('../../../core/middleware/authorize');
 const storage = require('../../../config/storage');
 const { parseSingleFileUpload } = require('./upload.middleware');
+const { uploadRateLimit } = require('./uploadRateLimit');
 const v = require('./document.validation');
 const service = require('./document.service');
 
@@ -80,6 +81,7 @@ adminRouter.post(
   '/organisations/:orgId/documents',
   requirePermission('document.write'),
   validate({ params: v.orgIdParam }),
+  uploadRateLimit,
   parseSingleFileUpload({ fieldName: 'file' }),
   validate({ body: v.adminUploadFields }),
   async (req, res) => {
@@ -136,6 +138,7 @@ adminRouter.post(
   '/documents/:documentId/versions',
   requirePermission('document.write'),
   validate({ params: v.documentIdParam }),
+  uploadRateLimit,
   parseSingleFileUpload({ fieldName: 'file' }),
   validate({ body: v.uploadVersionFields }),
   async (req, res) => {
@@ -166,6 +169,7 @@ clientRouter.get(
 clientRouter.post(
   '/documents',
   requirePermission('client.documents.upload'),
+  uploadRateLimit,
   parseSingleFileUpload({ fieldName: 'file' }),
   validate({ body: v.clientUploadFields }),
   async (req, res) => {
@@ -212,6 +216,7 @@ clientRouter.post(
   '/documents/:documentId/versions',
   requirePermission('client.documents.upload'),
   validate({ params: v.documentIdParam }),
+  uploadRateLimit,
   parseSingleFileUpload({ fieldName: 'file' }),
   validate({ body: v.uploadVersionFields }),
   async (req, res) => {

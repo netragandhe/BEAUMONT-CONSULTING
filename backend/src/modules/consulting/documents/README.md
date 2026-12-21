@@ -1,10 +1,19 @@
-# Documents module (Developer 3)
+# Documents Module (Developer 3)
 
-Not built yet: the secure document library, folders, uploads and downloads, and version history.
+Implemented secure document library, folders/subfolders, authenticated uploads/downloads, version history, pluggable private storage (`local` / `s3`), fail-closed antivirus scanning (`clamav` TCP `INSTREAM` / test-only `mock`), upload rate limiting/concurrency caps, and dry-run-by-default retention/purge service.
 
-Read the "For Developer 3" section at the end of [API_CONTRACTS.md](../../../../../docs/consulting-portal/API_CONTRACTS.md) before starting. In short:
+Key files:
+- `document.routes.js`, `document.service.js`, `document.repository.js`, `document.validation.js`
+- `upload.middleware.js`, `uploadRateLimit.js`, `retention.service.js`
+- `../../config/storage.js`, `../../config/storage/{index,localDriver,s3Driver}.js`
+- `../../config/antivirus/{index,clamavScanner,mockScanner}.js`
 
-- Files go in private storage and are only ever served through an authenticated, permission-checked endpoint. No public URLs.
-- Scope every query with `req.scope`. Another organisation's records must return 404.
-- Add a new migration file. Don't edit `20261221_001_ct_core.js`.
-- Ask Developer 1 to add permissions and to mount your routers.
+Documentation:
+- `docs/consulting-portal/STORAGE_ARCHITECTURE.md`
+- `docs/consulting-portal/ANTIVIRUS_SETUP.md`
+- `docs/consulting-portal/RETENTION_AND_PURGE.md`
+- `docs/consulting-portal/UPLOAD_SECURITY_CHECKLIST.md`
+- `docs/consulting-portal/DEVELOPER_3_MP5_STATUS.md`
+- `docs/consulting-portal/D3_MP5_SECURITY_STORAGE_FINAL_REPORT.md`
+
+Live ClamAV daemon, live S3 bucket, and live MySQL 8.x migration/integration verification remain pending infrastructure provisioning.

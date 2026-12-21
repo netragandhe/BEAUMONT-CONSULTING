@@ -10,6 +10,20 @@
 - MFA login issues a 5-minute `mfa_pending` token (`aud: 'beaumont-consulting-mfa'`, `typ: 'mfa_pending'`) rejected by every endpoint except `POST /api/consulting/auth/mfa/verify`.
 - Setting `MFA_REQUIRED_FOR_STAFF=1` blocks staff without MFA from `/api/consulting/admin/*` (`403 MFA_REQUIRED`) while leaving `/auth/mfa/setup`, `/auth/mfa/confirm`, `/auth/me`, and `/auth/logout` reachable. MFA is optional for client users.
 
+## 1b. Production Startup Checks
+
+When `NODE_ENV=production`, `backend/src/config/environment.js` validates and refuses startup (listing one line per problem) if any of the following fail:
+- `MAIL_HOST`, `MAIL_FROM`, or `APP_BASE_URL` is missing (console mail transport is never permitted in production).
+- `APP_BASE_URL` does not start with `https://`.
+- `JWT_SECRET` is missing, shorter than 32 chars, or contains `"replace-with"`.
+- `MFA_ENCRYPTION_KEY` is missing, contains `"replace-with"`, or is not exactly 32 bytes.
+- `MFA_REQUIRED_FOR_STAFF` is not `1`/`true` (unless explicitly overridden with `ALLOW_STAFF_WITHOUT_MFA=1`, which logs a warning).
+- `CORS_ORIGINS` contains `*` or any `http://` origin.
+- `MAIL_CONSOLE_SHOW_BODY` is enabled (`1`/`true`).
+- `RATE_LIMIT_STORE=memory` logs a warning (acceptable for a single instance only).
+
+Outside test mode, `console.transport.js` masks recipient local parts (`j***@domain`) and prints `(body hidden)` unless `MAIL_CONSOLE_SHOW_BODY=1` is explicitly set in development.
+
 ## 2. CORS
 
 - Enforced by `backend/src/core/middleware/cors.js` on `/api/*`.
@@ -42,3 +56,12 @@ No business records are hard-deleted automatically. All retention actions preser
 - **Local dev DB note:** `127.0.0.1:3307/beaumont_dev` is `10.4.32-MariaDB` without `STRICT_TRANS_TABLES` and with `time_zone = SYSTEM` (`Asia/Calcutta`); production must run MySQL 8 with strict SQL mode and UTC `time_zone`.
 - **In-memory multipart upload buffering** (bounded by `MAX_UPLOAD_BYTES`, default 20 MB).
 - **Manual deletion workflow** for archived organisations and physical files requires owner sign-off and backup verification.
+
+## 6. D3-MP5 Document Storage, Antivirus & Upload Hardening Additions
+
+Implemented by Developer 3 without altering existing auth, schema, or dependency files (see detailed docs linked below):
+
+- **Pluggable private storage:** `LocalStorageDriver` (default, atomic staging + `.quarantine/` isolation) and zero-dependency AWS SigV4 `S3StorageDriver` (offline-tested; live cloud integration pending infrastructure). See [STORAGE_ARCHITECTURE.md](./STORAGE_ARCHITECTURE.md).
+- **Pluggable malware scanning:** `ClamAVScanner` over TCP `zINSTREAM\0` (offline-tested against mock `clamd`; live daemon pending infrastructure) and test-only `MockMalwareScanner`. Fails closed (`503`) on scanner error/timeout, quarantines infected payloads (`422`), never marks unscanned files as `CLEAN` (`PENDING`), and enforces `REQUIRE_CLEAN_SCAN=true` on downloads via `ct_audit_log`. See [ANTIVIRUS_SETUP.md](./ANTIVIRUS_SETUP.md).
+- **Upload rate limiting & concurrency guard:** Per-user, per-organisation (2×), and per-user concurrent upload caps via `backend/src/modules/consulting/documents/uploadRateLimit.js` (single-instance in-memory default; pluggable store hook ready for multi-instance Redis/MySQL).
+- **Retention & safe purge:** Dry-run-by-default `retention.service.js` requiring exact `PURGE <N> DOCUMENTS` confirmation phrase, storage-before-metadata deletion, and FK referential safety checks. See [RETENTION_AND_PURGE.md](./RETENTION_AND_PURGE.md) and [UPLOAD_SECURITY_CHECKLIST.md](./UPLOAD_SECURITY_CHECKLIST.md).

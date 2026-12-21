@@ -391,50 +391,61 @@ async function resolveSafePath(storageKey, expectedOrganisationId, { mustExist =
   return { rootReal, tenantDir, fullPath };
 }
 
+const { createStorageDriver, LocalStorageDriver, S3StorageDriver } = require('./storage/index');
+
+let overrideDriver = null;
+
+function buildDefaultDriver() {
+  return createStorageDriver(process.env, {
+    resolveRoot: resolveStorageRoot,
+    validateKey: (k) => STORAGE_KEY_RE.test(String(k || '')),
+    resolveSafePath,
+    allowedExtensions: ALLOWED_FILE_TYPES,
+  });
+}
+
+function getStorageDriver() {
+  if (overrideDriver) return overrideDriver;
+  return buildDefaultDriver();
+}
+
+/** Dependency injection hook strictly for tests. Pass null to reset. */
+function setStorageDriver(driver) {
+  overrideDriver = driver || null;
+}
+
+async function stageTempFile(organisationId, buffer) {
+  return getStorageDriver().stageTemp(organisationId, buffer);
+}
+
+async function promoteTempFile(staged, storageKey, expectedOrganisationId, options = {}) {
+  return getStorageDriver().promoteTemp(staged, storageKey, expectedOrganisationId, options);
+}
+
+async function discardTempFile(staged) {
+  return getStorageDriver().discardTemp(staged);
+}
+
+async function quarantineTempFile(staged, organisationId, reasonCode) {
+  return getStorageDriver().quarantineTemp(staged, organisationId, reasonCode);
+}
+
+async function fileExists(storageKey, expectedOrganisationId) {
+  return getStorageDriver().exists(storageKey, expectedOrganisationId);
+}
+
 /**
- * Atomically persist a validated buffer inside private storage.
- * Uses a temp file + fsync + rename so readers never observe partial files.
+ * Atomically persist a validated buffer via the active StorageDriver.
+ * Preserves existing return shape: { storageDriver, storageKey, sizeBytes, sha256Checksum }.
  */
-async function writeFile(organisationId, extension, buffer) {
+async function writeFile(organisationId, extension, buffer, options = {}) {
   const storageKey = generateStorageKey(organisationId, extension);
-  const { tenantDir, fullPath } = await resolveSafePath(storageKey, organisationId, { mustExist: false });
-  await fsp.mkdir(tenantDir, { recursive: true, mode: 0o700 });
-
-  // Re-verify tenant dir isn't a symlink after mkdir.
-  const dirStat = await fsp.lstat(tenantDir);
-  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
-    throw new Error('Tenant storage path is invalid');
-  }
-
-  const sha256Checksum = crypto.createHash('sha256').update(buffer).digest('hex');
-  const tmpPath = path.join(tenantDir, `.tmp-${crypto.randomUUID()}`);
-
-  let fh;
-  try {
-    fh = await fsp.open(tmpPath, 'wx', 0o600);
-    await fh.writeFile(buffer);
-    await fh.sync();
-    await fh.close();
-    fh = null;
-    await fsp.rename(tmpPath, fullPath);
-  } catch (err) {
-    if (fh) await fh.close().catch(() => {});
-    await fsp.unlink(tmpPath).catch(() => {});
-    throw err;
-  }
-
-  return {
-    storageDriver: 'local_private',
-    storageKey,
-    sizeBytes: buffer.length,
-    sha256Checksum,
-  };
+  return getStorageDriver().write(storageKey, organisationId, buffer, options);
 }
 
 /** Open a safe, verified read stream for an authenticated download. */
 async function openReadStream(storageKey, expectedOrganisationId) {
-  const { fullPath } = await resolveSafePath(storageKey, expectedOrganisationId, { mustExist: true });
-  return fs.createReadStream(fullPath, { flags: 'r' });
+  return getStorageDriver().openReadStream(storageKey, expectedOrganisationId);
 }
 
 /**
@@ -442,21 +453,7 @@ async function openReadStream(storageKey, expectedOrganisationId) {
  * Never throws over the original transaction error and never leaks filesystem paths.
  */
 async function removeFile(storageKey, expectedOrganisationId) {
-  try {
-    const { fullPath } = await resolveSafePath(storageKey, expectedOrganisationId, { mustExist: false });
-    const stat = await fsp.lstat(fullPath).catch((err) => {
-      if (err && err.code === 'ENOENT') return null;
-      throw err;
-    });
-    if (!stat) return { removed: false, reason: 'not_found' };
-    if (!stat.isFile() || stat.isSymbolicLink()) return { removed: false, reason: 'invalid_target' };
-    await fsp.unlink(fullPath);
-    return { removed: true };
-  } catch (err) {
-    const errorCode = err?.code || err?.name || 'CLEANUP_ERROR';
-    console.error('[storage] cleanup_failed', { errorCode, organisationId: expectedOrganisationId || null });
-    return { removed: false, errorCode };
-  }
+  return getStorageDriver().remove(storageKey, expectedOrganisationId);
 }
 
 /** Build a safe RFC 5987 Content-Disposition header value (always attachment). */
@@ -480,6 +477,16 @@ module.exports = {
   validateUpload,
   generateStorageKey,
   resolveSafePath,
+  getStorageDriver,
+  setStorageDriver,
+  createStorageDriver,
+  LocalStorageDriver,
+  S3StorageDriver,
+  stageTempFile,
+  promoteTempFile,
+  discardTempFile,
+  quarantineTempFile,
+  fileExists,
   writeFile,
   openReadStream,
   removeFile,

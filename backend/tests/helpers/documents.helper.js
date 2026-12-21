@@ -3,10 +3,8 @@
 /**
  * Developer 3 test harness for documents & folders.
  *
- * Does NOT modify Developer 1's authorize.js, modules/consulting/index.js, or tests/helpers/setup.js.
- * Instead, it reuses setup() and mounts Developer 3's exported routers alongside Developer 1's
- * consulting router in the exact layout requested in docs/consulting-portal/API_CONTRACTS.md,
- * registering the proposed document permissions strictly inside the test process.
+ * Uses the real createApp(), real authorize.js permissions, and real consulting router
+ * mounted in backend/src/modules/consulting/index.js — no legacy permission or router shims.
  */
 
 process.env.NODE_ENV = 'test';
@@ -14,89 +12,19 @@ process.env.NODE_ENV = 'test';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const express = require('express');
-const helmet = require('helmet');
 const request = require('supertest');
 
 const { setup, closeDb, PASSWORD } = require('./setup');
-const { authenticate } = require('../../src/core/middleware/authenticate');
-const {
-  STAFF_PERMISSIONS,
-  CLIENT_PERMISSIONS,
-  requireUserType,
-  attachScope,
-} = require('../../src/core/middleware/authorize');
-const { errorHandler, notFoundHandler } = require('../../src/core/errors/errorHandler');
-const consultingRouter = require('../../src/modules/consulting');
-const folders = require('../../src/modules/consulting/folders/folder.routes');
-const documents = require('../../src/modules/consulting/documents/document.routes');
-
-const PROPOSED_STAFF_PERMS = {
-  super_admin: ['document.read', 'document.write'],
-  admin: ['document.read', 'document.write'],
-  consultant: ['document.read', 'document.write'],
-  trainer: ['document.read'],
-};
-
-const PROPOSED_CLIENT_PERMS = {
-  client_admin: ['client.documents.read', 'client.documents.upload'],
-  client_director: ['client.documents.read', 'client.documents.upload'],
-  client_manager: ['client.documents.read', 'client.documents.upload'],
-  client_training_coordinator: ['client.documents.read'],
-};
-
-function installProposedPermissions() {
-  for (const [role, perms] of Object.entries(PROPOSED_STAFF_PERMS)) {
-    for (const p of perms) {
-      if (!STAFF_PERMISSIONS[role].includes(p)) STAFF_PERMISSIONS[role].push(p);
-    }
-  }
-  for (const [role, perms] of Object.entries(PROPOSED_CLIENT_PERMS)) {
-    for (const p of perms) {
-      if (!CLIENT_PERMISSIONS[role].includes(p)) CLIENT_PERMISSIONS[role].push(p);
-    }
-  }
-}
-
-function createDocumentTestApp() {
-  const app = express();
-  app.disable('x-powered-by');
-  app.use(helmet());
-  app.use(express.json({ limit: '200kb' }));
-  app.use('/api', (req, res, next) => {
-    res.set('Cache-Control', 'no-store');
-    next();
-  });
-
-  // Mount Developer 3's routers in front of Developer 1's fallback /api/consulting router
-  // so document/folder paths mirror the final integrated mount order.
-  const docAdmin = express.Router();
-  docAdmin.use(authenticate, requireUserType('staff'), attachScope);
-  docAdmin.use(folders.adminRouter);
-  docAdmin.use(documents.adminRouter);
-
-  const docClient = express.Router();
-  docClient.use(authenticate, requireUserType('client'), attachScope);
-  docClient.use(folders.clientRouter);
-  docClient.use(documents.clientRouter);
-
-  app.use('/api/consulting/admin', docAdmin);
-  app.use('/api/consulting/client', docClient);
-  app.use('/api/consulting', consultingRouter);
-
-  app.use(notFoundHandler);
-  app.use(errorHandler);
-  return app;
-}
+const { resetUploadLimits } = require('../../src/modules/consulting/documents/uploadRateLimit');
 
 async function setupDocuments() {
   const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beaumont-doc-test-'));
   const prevStorageRoot = process.env.STORAGE_ROOT;
   process.env.STORAGE_ROOT = storageDir;
+  resetUploadLimits();
 
-  installProposedPermissions();
   const base = await setup();
-  const app = createDocumentTestApp();
+  const { app } = base;
 
   function as(key) {
     const reqFor = async (method, routePath) => request(app)[method](`/api/consulting${routePath}`)
@@ -149,6 +77,7 @@ async function setupDocuments() {
   }
 
   async function teardown() {
+    resetUploadLimits();
     await closeDb();
     if (prevStorageRoot === undefined) delete process.env.STORAGE_ROOT;
     else process.env.STORAGE_ROOT = prevStorageRoot;
@@ -186,8 +115,6 @@ const fixtures = {
 
 module.exports = {
   setupDocuments,
-  PROPOSED_STAFF_PERMS,
-  PROPOSED_CLIENT_PERMS,
   PASSWORD,
   fixtures,
 };

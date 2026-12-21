@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { apiRequest, formatDate, initials, label, TOKEN_KEY } from "./api";
+import { apiRequest, formatDate, initials, label, setUnauthorizedHandler, TOKEN_KEY } from "./api";
+import { buildNavigation, normalizePath, resolvePortalRoute } from "./routes";
 import AcceptInvitePage from "./components/AcceptInvitePage";
 import ForgotPasswordPage from "./components/ForgotPasswordPage";
 import MfaSecurityPage from "./components/MfaSecurityPage";
@@ -7,6 +8,17 @@ import OrganisationUsersSection from "./components/OrganisationUsersSection";
 import ResetPasswordPage from "./components/ResetPasswordPage";
 import StaffAssignmentsSection from "./components/StaffAssignmentsSection";
 import StaffManagement from "./components/StaffManagement";
+import DocumentsPage from "./components/DocumentsPage";
+import ProjectsPage from "./components/ProjectsPage";
+import DeliverablesPage from "./components/DeliverablesPage";
+import ActionsPage from "./components/ActionsPage";
+import MeetingsPage from "./components/MeetingsPage";
+import TrainingPage from "./components/TrainingPage";
+import MessagesPage from "./components/MessagesPage";
+import NotificationsPage, { NotificationBell } from "./components/NotificationsPanel";
+import ReportsPage from "./components/ReportsPage";
+import { AuditLogsPage, SettingsPage, SupportPage } from "./components/SettingsSupportPage";
+import { UnauthorizedPanel } from "./components/SharedUI";
 
 const ORGANISATION_STATUSES = ["onboarding", "active", "on_hold", "completed", "archived"];
 const ORGANISATION_PAGE_SIZE = 10;
@@ -15,11 +27,6 @@ const DEMO_ACCOUNTS = [
   { label: "Super Admin", role: "Staff", email: "superadmin@demo.beaumont.test", password: "DemoPassword123" },
   { label: "Client Admin", role: "Client", email: "admin@abc-care.demo.test", password: "DemoPassword123" },
 ];
-
-function normalizePath(pathname = "/") {
-  if (!pathname || pathname === "/") return "/";
-  return pathname.replace(/\/+$/, "") || "/";
-}
 
 function readPublicAuthRoute() {
   const hash = window.location.hash || "";
@@ -37,64 +44,6 @@ function readPublicAuthRoute() {
   const path = normalizePath(window.location.pathname);
   if (path === "/accept-invite" || path === "/forgot-password" || path === "/reset-password") {
     return { route: path, token: new URLSearchParams(window.location.search).get("token") || "" };
-  }
-  return null;
-}
-
-function resolvePortalRoute(pathname, isStaff, permissions) {
-  const path = normalizePath(pathname);
-
-  if (path === "/overview") {
-    return permissions.has(isStaff ? "dashboard.admin" : "client.dashboard")
-      ? { page: "dashboard", path: "/overview" }
-      : null;
-  }
-  if (path === "/organisations") {
-    return isStaff && permissions.has("org.read")
-      ? { page: "organisations", screen: { type: "list" }, path: "/organisations" }
-      : null;
-  }
-  if (path === "/organisations/new") {
-    return isStaff && permissions.has("org.create")
-      ? { page: "organisations", screen: { type: "form", mode: "create" }, path: "/organisations/new" }
-      : null;
-  }
-  const orgEditMatch = path.match(/^\/organisations\/([^/]+)\/edit$/);
-  if (orgEditMatch) {
-    const id = decodeURIComponent(orgEditMatch[1]);
-    return isStaff && permissions.has("org.update")
-      ? { page: "organisations", screen: { type: "form", mode: "edit", id }, path }
-      : null;
-  }
-  const orgDetailMatch = path.match(/^\/organisations\/([^/]+)$/);
-  if (orgDetailMatch) {
-    const id = decodeURIComponent(orgDetailMatch[1]);
-    return isStaff && permissions.has("org.read")
-      ? { page: "organisations", screen: { type: "detail", id }, path }
-      : null;
-  }
-  if (path === "/organisation") {
-    return !isStaff && permissions.has("client.org.read")
-      ? { page: "organisation", path: "/organisation" }
-      : null;
-  }
-  if (path === "/staff") {
-    return isStaff && permissions.has("staff.read")
-      ? { page: "staff", path: "/staff" }
-      : null;
-  }
-  if (path === "/projects") {
-    return permissions.has(isStaff ? "project.read" : "client.projects.read")
-      ? { page: "projects", path: "/projects" }
-      : null;
-  }
-  if (path === "/deliverables") {
-    return permissions.has(isStaff ? "deliverable.read" : "client.deliverables.read")
-      ? { page: "deliverables", path: "/deliverables" }
-      : null;
-  }
-  if (path === "/security") {
-    return { page: "security", path: "/security" };
   }
   return null;
 }
@@ -127,6 +76,7 @@ function App() {
   const [authError, setAuthError] = useState("");
   const [loginNotice, setLoginNotice] = useState("");
   const [authAttempt, setAuthAttempt] = useState(0);
+  const [mfaPendingToken, setMfaPendingToken] = useState("");
 
   function navigateTo(nextPath, { replace = false } = {}) {
     const normalized = normalizePath(nextPath);
@@ -140,6 +90,18 @@ function App() {
     setPathname(normalized);
     setPublicAuthRoute(readPublicAuthRoute());
   }
+
+  useEffect(() => {
+    setUnauthorizedHandler((msg) => {
+      localStorage.removeItem(TOKEN_KEY);
+      setToken(null);
+      setUser(null);
+      setAuthStatus("signed-out");
+      setLoginNotice(msg || "Your session expired. Please sign in again.");
+      navigateTo("/", { replace: true });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   useEffect(() => {
     function syncLocation() {
@@ -156,6 +118,7 @@ function App() {
 
   useEffect(() => {
     if (publicAuthRoute) return undefined;
+    if (pathname === "/accept-invite" || pathname === "/forgot-password" || pathname === "/reset-password") return undefined;
     if (!token) {
       setAuthStatus("signed-out");
       setUser(null);
@@ -249,6 +212,7 @@ function App() {
     const result = await apiRequest("/auth/mfa/verify", {
       method: "POST",
       body: { mfaToken, code },
+      skipUnauthorizedHook: true,
     });
     if (!result?.token || !result?.user) {
       throw new Error("The server returned an invalid verification response.");
@@ -335,227 +299,227 @@ function App() {
   );
 }
 
-function LoadingScreen({ message, action }) {
-  return (
-    <main className="loading-screen">
-      <div className="loading-brand"><span className="brand-mark">B</span> Beaumont</div>
-      <div className="loading-indicator" />
-      <p>{message}</p>
-      {action}
-    </main>
-  );
-}
+    function LoadingScreen({ message, action }) {
+      return (
+        <main className="loading-screen">
+          <div className="loading-brand"><span className="brand-mark">B</span> Beaumont</div>
+          <div className="loading-indicator" />
+          <p>{message}</p>
+          {action}
+        </main>
+      );
+    }
 
 function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNotice }) {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [mfaChallenge, setMfaChallenge] = useState(null);
-  const [mfaCode, setMfaCode] = useState("");
-  const [error, setError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+        const [email, setEmail] = useState("");
+        const [password, setPassword] = useState("");
+        const [mfaChallenge, setMfaChallenge] = useState(null);
+        const [mfaCode, setMfaCode] = useState("");
+        const [error, setError] = useState("");
+        const [submitting, setSubmitting] = useState(false);
 
-  async function submit(event) {
-    event.preventDefault();
-    if (submitting) return;
-    setSubmitting(true);
-    setError("");
-    try {
-      const outcome = await onLogin(email.trim(), password);
-      if (outcome?.mfaRequired) {
-        setMfaChallenge({ mfaToken: outcome.mfaToken, expiresIn: outcome.expiresIn });
-        setMfaCode("");
-        setPassword("");
+        async function submit(event) {
+          event.preventDefault();
+          if (submitting) return;
+          setSubmitting(true);
+          setError("");
+          try {
+            const outcome = await onLogin(email.trim(), password);
+            if (outcome?.mfaRequired) {
+              setMfaChallenge({ mfaToken: outcome.mfaToken, expiresIn: outcome.expiresIn });
+              setMfaCode("");
+              setPassword("");
+            }
+          } catch (requestError) {
+            setError(requestError.message);
+          } finally {
+            setSubmitting(false);
+          }
+        }
+
+        async function quickLogin(account) {
+          if (submitting) return;
+          setEmail(account.email);
+          setPassword(account.password);
+          setSubmitting(true);
+          setError("");
+          try {
+            const outcome = await onLogin(account.email, account.password);
+            if (outcome?.mfaRequired) {
+              setMfaChallenge({ mfaToken: outcome.mfaToken, expiresIn: outcome.expiresIn });
+              setMfaCode("");
+              setPassword("");
+            }
+          } catch (requestError) {
+            setError(requestError.message);
+          } finally {
+            setSubmitting(false);
+          }
+        }
+
+        async function submitMfa(event) {
+          event.preventDefault();
+          if (submitting || !mfaChallenge) return;
+          const trimmedCode = mfaCode.trim();
+          if (trimmedCode.length < 6 || trimmedCode.length > 32) {
+            setError("Enter a 6-digit authenticator code or a recovery code.");
+            return;
+          }
+          setSubmitting(true);
+          setError("");
+          try {
+            await onVerifyMfa(mfaChallenge.mfaToken, trimmedCode);
+          } catch (requestError) {
+            setError(requestError.message);
+          } finally {
+            setSubmitting(false);
+          }
+        }
+
+        function exitMfa() {
+          setMfaChallenge(null);
+          setMfaCode("");
+          setError("");
+        }
+
+        return (
+          <main className="login-page">
+            <section className="login-story">
+              <div className="brand-lockup brand-lockup-light">
+                <span className="brand-mark">B</span>
+                <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
+              </div>
+              <div className="story-copy">
+                <span className="eyebrow eyebrow-light">A clearer path forward</span>
+                <h1>Better work.<br />Together.</h1>
+                <p>Your projects, progress and partnership with Beaumont — all in one place.</p>
+              </div>
+              <div className="story-footer">Practical expertise. Lasting impact.</div>
+            </section>
+
+        <section className="login-panel">
+          <div className="login-form-wrap">
+                  <div className="mobile-brand brand-lockup">
+                    <span className="brand-mark">B</span>
+                    <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
+                  </div>
+                  <span className="eyebrow">{mfaChallenge ? "TWO-FACTOR AUTHENTICATION" : "WELCOME BACK"}</span>
+                  <h2>{mfaChallenge ? "Verify your identity" : "Sign in to your portal"}</h2>
+                  <p className="muted">
+                    {mfaChallenge
+                      ? "Enter the 6-digit code from your authenticator app or a recovery code."
+                      : "Use your Beaumont account to continue."}
+                  </p>
+
+                  {notice && (
+                    <div className="notice" role="status">
+                      <span>{notice}</span>
+                      <button aria-label="Dismiss message" onClick={onDismissNotice}>×</button>
+                    </div>
+                  )}
+                  {error && <div className="alert alert-error" role="alert">{error}</div>}
+
+                  {mfaChallenge ? (
+                    <form className="login-form" onSubmit={submitMfa} noValidate>
+                      <label htmlFor="mfa-code">Verification or recovery code</label>
+                      <input
+                        id="mfa-code"
+                        type="text"
+                        autoComplete="one-time-code"
+                        placeholder="123456 or recovery code"
+                        maxLength={32}
+                        value={mfaCode}
+                        onChange={(event) => {
+                          setMfaCode(event.target.value);
+                          setError("");
+                        }}
+                        required
+                      />
+
+                      <button className="button button-primary login-button" disabled={submitting}>
+                        {submitting ? "Verifying…" : "Verify & sign in"}
+                        {!submitting && <span aria-hidden="true">→</span>}
+                      </button>
+
+                      <button
+                        type="button"
+                        className="button button-secondary invite-back-button"
+                        onClick={exitMfa}
+                        disabled={submitting}
+                      >
+                        Back to sign in
+                      </button>
+                    </form>
+                  ) : (
+                    <form className="login-form" onSubmit={submit}>
+                      <label htmlFor="email">Email address</label>
+                      <input
+                        id="email"
+                        type="email"
+                        autoComplete="username"
+                        placeholder="you@organisation.com"
+                        value={email}
+                        onChange={(event) => setEmail(event.target.value)}
+                        required
+                      />
+
+                      <div className="field-heading">
+                        <label htmlFor="password">Password</label>
+                        <button type="button" className="text-link-button" onClick={onForgotPassword}>
+                          Forgot password?
+                        </button>
+                      </div>
+                      <input
+                        id="password"
+                        type="password"
+                        autoComplete="current-password"
+                        placeholder="Enter your password"
+                        value={password}
+                        onChange={(event) => setPassword(event.target.value)}
+                        required
+                      />
+
+                      <button className="button button-primary login-button" disabled={submitting}>
+                        {submitting ? "Signing in…" : "Sign in"}
+                        {!submitting && <span aria-hidden="true">→</span>}
+                      </button>
+                    </form>
+                  )}
+
+                  <div className="login-help">
+                    <span className="help-dot" />
+                    <span>Need access? Contact your Beaumont account administrator.</span>
+                  </div>
+
+                  {!mfaChallenge && import.meta.env.DEV && (
+                    <div className="demo-access">
+                      <div className="demo-access-header">
+                        <span className="eyebrow">DEMO ACCESS (DEV ONLY)</span>
+                        <span className="demo-access-pass">Password: <code>DemoPassword123</code></span>
+                      </div>
+                      <div className="demo-access-grid">
+                        {DEMO_ACCOUNTS.map((account) => (
+                          <button
+                            key={account.email}
+                            type="button"
+                            className="demo-access-btn"
+                            disabled={submitting}
+                            onClick={() => quickLogin(account)}
+                            title={account.email}
+                          >
+                            <strong>{account.label}</strong>
+                            <span>{account.role}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              <footer className="login-copyright">© {new Date().getFullYear()} Beaumont. All rights reserved.</footer>
+            </section>
+          </main>
+        );
       }
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function quickLogin(account) {
-    if (submitting) return;
-    setEmail(account.email);
-    setPassword(account.password);
-    setSubmitting(true);
-    setError("");
-    try {
-      const outcome = await onLogin(account.email, account.password);
-      if (outcome?.mfaRequired) {
-        setMfaChallenge({ mfaToken: outcome.mfaToken, expiresIn: outcome.expiresIn });
-        setMfaCode("");
-        setPassword("");
-      }
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function submitMfa(event) {
-    event.preventDefault();
-    if (submitting || !mfaChallenge) return;
-    const trimmedCode = mfaCode.trim();
-    if (trimmedCode.length < 6 || trimmedCode.length > 32) {
-      setError("Enter a 6-digit authenticator code or a recovery code.");
-      return;
-    }
-    setSubmitting(true);
-    setError("");
-    try {
-      await onVerifyMfa(mfaChallenge.mfaToken, trimmedCode);
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  function exitMfa() {
-    setMfaChallenge(null);
-    setMfaCode("");
-    setError("");
-  }
-
-  return (
-    <main className="login-page">
-      <section className="login-story">
-        <div className="brand-lockup brand-lockup-light">
-          <span className="brand-mark">B</span>
-          <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
-        </div>
-        <div className="story-copy">
-          <span className="eyebrow eyebrow-light">A clearer path forward</span>
-          <h1>Better work.<br />Together.</h1>
-          <p>Your projects, progress and partnership with Beaumont — all in one place.</p>
-        </div>
-        <div className="story-footer">Practical expertise. Lasting impact.</div>
-      </section>
-
-      <section className="login-panel">
-        <div className="login-form-wrap">
-          <div className="mobile-brand brand-lockup">
-            <span className="brand-mark">B</span>
-            <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
-          </div>
-          <span className="eyebrow">{mfaChallenge ? "TWO-FACTOR AUTHENTICATION" : "WELCOME BACK"}</span>
-          <h2>{mfaChallenge ? "Verify your identity" : "Sign in to your portal"}</h2>
-          <p className="muted">
-            {mfaChallenge
-              ? "Enter the 6-digit code from your authenticator app or a recovery code."
-              : "Use your Beaumont account to continue."}
-          </p>
-
-          {notice && (
-            <div className="notice" role="status">
-              <span>{notice}</span>
-              <button aria-label="Dismiss message" onClick={onDismissNotice}>×</button>
-            </div>
-          )}
-          {error && <div className="alert alert-error" role="alert">{error}</div>}
-
-          {mfaChallenge ? (
-            <form className="login-form" onSubmit={submitMfa} noValidate>
-              <label htmlFor="mfa-code">Verification or recovery code</label>
-              <input
-                id="mfa-code"
-                type="text"
-                autoComplete="one-time-code"
-                placeholder="123456 or recovery code"
-                maxLength={32}
-                value={mfaCode}
-                onChange={(event) => {
-                  setMfaCode(event.target.value);
-                  setError("");
-                }}
-                required
-              />
-
-              <button className="button button-primary login-button" disabled={submitting}>
-                {submitting ? "Verifying…" : "Verify & sign in"}
-                {!submitting && <span aria-hidden="true">→</span>}
-              </button>
-
-              <button
-                type="button"
-                className="button button-secondary invite-back-button"
-                onClick={exitMfa}
-                disabled={submitting}
-              >
-                Back to sign in
-              </button>
-            </form>
-          ) : (
-            <form className="login-form" onSubmit={submit}>
-              <label htmlFor="email">Email address</label>
-              <input
-                id="email"
-                type="email"
-                autoComplete="username"
-                placeholder="you@organisation.com"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                required
-              />
-
-              <div className="field-heading">
-                <label htmlFor="password">Password</label>
-                <button type="button" className="text-link-button" onClick={onForgotPassword}>
-                  Forgot password?
-                </button>
-              </div>
-              <input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                placeholder="Enter your password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-              />
-
-              <button className="button button-primary login-button" disabled={submitting}>
-                {submitting ? "Signing in…" : "Sign in"}
-                {!submitting && <span aria-hidden="true">→</span>}
-              </button>
-            </form>
-          )}
-
-          <div className="login-help">
-            <span className="help-dot" />
-            <span>Need access? Contact your Beaumont account administrator.</span>
-          </div>
-
-          {!mfaChallenge && import.meta.env.DEV && (
-            <div className="demo-access">
-              <div className="demo-access-header">
-                <span className="eyebrow">DEMO ACCESS (DEV ONLY)</span>
-                <span className="demo-access-pass">Password: <code>DemoPassword123</code></span>
-              </div>
-              <div className="demo-access-grid">
-                {DEMO_ACCOUNTS.map((account) => (
-                  <button
-                    key={account.email}
-                    type="button"
-                    className="demo-access-btn"
-                    disabled={submitting}
-                    onClick={() => quickLogin(account)}
-                    title={account.email}
-                  >
-                    <strong>{account.label}</strong>
-                    <span>{account.role}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-        <footer className="login-copyright">© {new Date().getFullYear()} Beaumont. All rights reserved.</footer>
-      </section>
-    </main>
-  );
-}
 
 function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisabled, onLogout }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -563,18 +527,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
   const isStaff = user.userType === "staff";
   const mfaLocked = Boolean(user.mfaEnrollmentRequired && !user.mfaEnabled);
 
-  const fullNavigation = [
-    { id: "dashboard", path: "/overview", title: "Overview", code: "OV", permission: isStaff ? "dashboard.admin" : "client.dashboard" },
-    ...(isStaff
-      ? [
-          { id: "organisations", path: "/organisations", title: "Organisations", code: "OR", permission: "org.read" },
-          { id: "staff", path: "/staff", title: "Staff", code: "ST", permission: "staff.read" },
-        ]
-      : [{ id: "organisation", path: "/organisation", title: "My organisation", code: "OR", permission: "client.org.read" }]),
-    { id: "projects", path: "/projects", title: "Projects", code: "PR", permission: isStaff ? "project.read" : "client.projects.read" },
-    { id: "deliverables", path: "/deliverables", title: "Deliverables", code: "DL", permission: isStaff ? "deliverable.read" : "client.deliverables.read" },
-  ].filter((item) => permissions.has(item.permission));
-
+  const fullNavigation = useMemo(() => buildNavigation(isStaff, permissions), [isStaff, permissions]);
   const navigation = mfaLocked
     ? [{ id: "security", path: "/security", title: "Security & MFA", code: "SC" }]
     : fullNavigation;
@@ -596,1121 +549,1119 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
     activePage === "security"
       ? { title: "Security & MFA" }
       : (navigation.find((item) => item.id === activePage) || navigation[0]);
+  const canNotifications = permissions.has(isStaff ? "notification.read" : "client.notifications.read");
 
-  function navigate(path) {
-    onNavigate(path);
-    setMenuOpen(false);
-  }
+          function navigate(path) {
+            onNavigate(path);
+            setMenuOpen(false);
+          }
 
-  if (!resolvedRoute) {
-    return <PageLoading />;
-  }
+          if (!resolvedRoute) {
+            return <PageLoading />;
+          }
 
-  return (
-    <div className="portal">
-      <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
-        <div className="sidebar-brand">
-          <span className="brand-mark">B</span>
-          <span>Beaumont<span className="brand-subtitle">CONSULTING PORTAL</span></span>
-        </div>
+          return (
+            <div className="portal">
+              <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
+                <div className="sidebar-brand">
+                  <span className="brand-mark">B</span>
+                  <span>Beaumont<span className="brand-subtitle">CONSULTING PORTAL</span></span>
+                </div>
 
-        <div className="workspace-label">WORKSPACE</div>
-        <nav className="main-nav" aria-label="Main navigation">
-          {navigation.map((item) => (
-            <button
-              key={item.id}
-              className={`nav-item ${activePage === item.id ? "nav-item-active" : ""}`}
-              onClick={() => navigate(item.path)}
-            >
-              <span className="nav-code">{item.code}</span>
-              <span>{item.title}</span>
-              {activePage === item.id && <span className="nav-current" />}
-            </button>
-          ))}
-        </nav>
-
-        <div className="sidebar-bottom">
-          <div className="sidebar-support">
-            <span className="support-icon">?</span>
-            <div><strong>Need a hand?</strong><span>Talk to your Beaumont contact.</span></div>
-          </div>
-          <div className="sidebar-user">
-            <Avatar name={user.fullName} />
-            <div className="sidebar-user-copy">
-              <strong>{user.fullName}</strong>
-              <span>{label(user.staffRole || user.clientRole || user.userType)}</span>
-            </div>
-            <button type="button" className="button button-secondary button-small sidebar-logout-btn" onClick={onLogout}>
-              Sign out
-            </button>
-          </div>
-        </div>
-      </aside>
-
-      <main className="portal-main">
-        <header className="topbar">
-          <button
-            className="mobile-menu-button"
-            onClick={() => setMenuOpen((open) => !open)}
-            aria-label="Toggle navigation"
-          >
-            ☰
-          </button>
-          <div className="breadcrumbs"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{currentPage?.title || "Overview"}</strong></div>
-          <div className="topbar-right">
-            <div className="topbar-date">{new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" }).format(new Date())}</div>
-            <ProfileMenu user={user} onOpenSecurity={() => navigate("/security")} onLogout={onLogout} />
-          </div>
-        </header>
-
-        <div className="page-content">
-          {activePage === "dashboard" && <Dashboard user={user} token={token} />}
-          {activePage === "organisations" && (
-            <OrganisationManagement
-              token={token}
-              screen={resolvedRoute.screen || { type: "list" }}
-              onNavigate={onNavigate}
-              canCreate={permissions.has("org.create")}
-              canUpdate={permissions.has("org.update")}
-              canArchive={permissions.has("org.archive")}
-              canManageUsers={permissions.has("org.users.manage")}
-              canAssignStaff={permissions.has("org.staff.assign")}
-              canReadStaff={permissions.has("staff.read")}
-            />
-          )}
-          {activePage === "staff" && (
-            <StaffManagement
-              token={token}
-              currentUser={user}
-              canManage={permissions.has("staff.manage")}
-            />
-          )}
-          {activePage === "organisation" && <ClientOrganisation token={token} />}
-          {activePage === "projects" && (
-            <ResourcePage
-              key="projects"
-              title="Projects"
-              subtitle="Track project progress, ownership and next milestones."
-              token={token}
-              path={`/${isStaff ? "admin" : "client"}/projects?page=1&pageSize=100`}
-              columns={[
-                { key: "title", title: "Project", strong: true },
-                ...(isStaff ? [{ key: "organisationName", title: "Organisation" }] : []),
-                { key: "status", title: "Status", badge: true },
-                { key: "progressPercent", title: "Progress", progress: true },
-                { key: "expectedCompletionDate", title: "Expected completion", date: true },
-              ]}
-            />
-          )}
-          {activePage === "deliverables" && (
-            <ResourcePage
-              key="deliverables"
-              title="Deliverables"
-              subtitle="Keep track of work in progress, reviews and due dates."
-              token={token}
-              path={`/${isStaff ? "admin" : "client"}/deliverables?page=1&pageSize=100`}
-              columns={[
-                { key: "title", title: "Deliverable", strong: true },
-                { key: "projectTitle", title: "Project" },
-                { key: "status", title: "Status", badge: true },
-                { key: "dueDate", title: "Due date", date: true },
-              ]}
-            />
-          )}
-          {activePage === "security" && (
-            <MfaSecurityPage
-              user={user}
-              token={token}
-              onMfaEnabled={onRefreshSession}
-              onMfaDisabled={onMfaDisabled}
-            />
-          )}
-        </div>
-      </main>
-    </div>
-  );
-}
-
-function emptyOrganisationForm() {
-  return {
-    name: "",
-    registeredName: "",
-    accountReference: "",
-    addressLine1: "",
-    addressLine2: "",
-    town: "",
-    postcode: "",
-    contactName: "",
-    contactEmail: "",
-    contactPhone: "",
-    startDate: "",
-    endDate: "",
-    servicesPurchased: "",
-    contractInfo: "",
-    status: "onboarding",
-  };
-}
-
-function organisationFormValues(organisation) {
-  const form = emptyOrganisationForm();
-  for (const field of ORGANISATION_FORM_FIELDS) {
-    const value = organisation[field.name];
-    form[field.name] = value == null
-      ? ""
-      : field.type === "date"
-        ? String(value).slice(0, 10)
-        : String(value);
-  }
-  form.status = organisation.status;
-  return form;
-}
-
-function validateOrganisationForm(form) {
-  const errors = {};
-  const name = form.name.trim();
-  const accountReference = form.accountReference.trim();
-
-  if (!name) errors.name = "Organisation name is required.";
-  else if (name.length > 200) errors.name = "Use 200 characters or fewer.";
-
-  if (!accountReference) errors.accountReference = "Account reference is required.";
-  else if (accountReference.length > 50 || !/^[A-Za-z0-9._-]+$/.test(accountReference)) {
-    errors.accountReference = "Use up to 50 letters, numbers, dots, dashes or underscores.";
-  }
-
-  if (form.contactEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.contactEmail.trim())) {
-    errors.contactEmail = "Enter a valid email address.";
-  }
-
-  if (form.startDate && form.endDate && form.endDate < form.startDate) {
-    errors.endDate = "End date must be on or after the start date.";
-  }
-
-  if (!ORGANISATION_STATUSES.includes(form.status)) {
-    errors.status = "Choose a valid organisation status.";
-  }
-
-  for (const field of ORGANISATION_FORM_FIELDS) {
-    if (field.maxLength && form[field.name].length > field.maxLength) {
-      errors[field.name] = `Use ${field.maxLength} characters or fewer.`;
-    }
-  }
-
-  return errors;
-}
-
-function organisationPayload(form) {
-  const nullableText = (value) => value.trim() || null;
-  return {
-    name: form.name.trim(),
-    accountReference: form.accountReference.trim(),
-    registeredName: nullableText(form.registeredName),
-    addressLine1: nullableText(form.addressLine1),
-    addressLine2: nullableText(form.addressLine2),
-    town: nullableText(form.town),
-    postcode: nullableText(form.postcode),
-    contactName: nullableText(form.contactName),
-    contactEmail: nullableText(form.contactEmail),
-    contactPhone: nullableText(form.contactPhone),
-    startDate: form.startDate || null,
-    endDate: form.endDate || null,
-    servicesPurchased: nullableText(form.servicesPurchased),
-    contractInfo: nullableText(form.contractInfo),
-    status: form.status,
-  };
-}
-
-function OrganisationManagement({ token, screen, onNavigate, canCreate, canUpdate, canArchive, canManageUsers, canAssignStaff, canReadStaff }) {
-  const [searchText, setSearchText] = useState("");
-  const [filters, setFilters] = useState({ search: "", status: "" });
-  const [page, setPage] = useState(1);
-  const [reloadCount, setReloadCount] = useState(0);
-  const [listState, setListState] = useState({ status: "loading", rows: [], meta: null, error: "" });
-  const [notice, setNotice] = useState("");
-  const [actionError, setActionError] = useState("");
-  const [archivingId, setArchivingId] = useState("");
-
-  useEffect(() => {
-    if (screen.type !== "list") return undefined;
-
-    const controller = new AbortController();
-    const query = new URLSearchParams({
-      page: String(page),
-      pageSize: String(ORGANISATION_PAGE_SIZE),
-    });
-    if (filters.search) query.set("search", filters.search);
-    if (filters.status) query.set("status", filters.status);
-
-    setListState((current) => ({ ...current, status: "loading", error: "" }));
-    apiRequest(`/admin/organisations?${query.toString()}`, { token, signal: controller.signal })
-      .then((result) => {
-        if (!Array.isArray(result?.data) || !result?.meta) {
-          throw new Error("The server returned an unexpected organisation list response.");
-        }
-        setListState({ status: "ready", rows: result.data, meta: result.meta, error: "" });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) {
-          setListState((current) => ({ ...current, status: "error", error: error.message }));
-        }
-      });
-
-    return () => controller.abort();
-  }, [filters.search, filters.status, page, reloadCount, screen.type, token]);
-
-  function applySearch(event) {
-    event.preventDefault();
-    setFilters((current) => ({ ...current, search: searchText.trim() }));
-    setPage(1);
-    setNotice("");
-  }
-
-  function clearSearch() {
-    setSearchText("");
-    setFilters((current) => ({ ...current, search: "" }));
-    setPage(1);
-    setNotice("");
-  }
-
-  function handleSaved(action) {
-    onNavigate("/organisations");
-    setPage(1);
-    setReloadCount((count) => count + 1);
-    setNotice(`Organisation ${action} successfully.`);
-    setActionError("");
-  }
-
-  async function handleArchive(organisation) {
-    if (!window.confirm(`Archive "${organisation.name}"? Its client users will no longer be able to sign in.`)) {
-      return;
-    }
-    setArchivingId(organisation.id);
-    setActionError("");
-    setNotice("");
-    try {
-      await apiRequest(`/admin/organisations/${encodeURIComponent(organisation.id)}/archive`, {
-        token,
-        method: "POST",
-      });
-      setNotice(`Organisation "${organisation.name}" archived.`);
-      setReloadCount((count) => count + 1);
-    } catch (error) {
-      setActionError(error.message);
-    } finally {
-      setArchivingId("");
-    }
-  }
-
-  if (screen.type === "detail") {
-    return (
-      <OrganisationDetail
-        key={screen.id}
-        id={screen.id}
-        token={token}
-        canUpdate={canUpdate}
-        canManageUsers={canManageUsers}
-        canAssignStaff={canAssignStaff}
-        canReadStaff={canReadStaff}
-        onBack={() => onNavigate("/organisations")}
-        onEdit={() => onNavigate(`/organisations/${encodeURIComponent(screen.id)}/edit`)}
-      />
-    );
-  }
-
-  if (screen.type === "form") {
-    return (
-      <OrganisationForm
-        key={`${screen.mode}-${screen.id || "new"}`}
-        token={token}
-        mode={screen.mode}
-        id={screen.id}
-        onCancel={() => onNavigate(screen.id ? `/organisations/${encodeURIComponent(screen.id)}` : "/organisations")}
-        onSaved={() => handleSaved(screen.mode === "create" ? "created" : "updated")}
-      />
-    );
-  }
-
-  const meta = listState.meta;
-  const total = Number(meta?.total || 0);
-  const pageSize = Number(meta?.pageSize || ORGANISATION_PAGE_SIZE);
-  const currentPage = Number(meta?.page || page);
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  const firstItem = total === 0 ? 0 : (currentPage - 1) * pageSize + 1;
-  const lastItem = Math.min(currentPage * pageSize, total);
-
-  return (
-    <>
-      <PageHeading
-        eyebrow="ADMINISTRATION"
-        title="Organisations"
-        subtitle="Search and manage organisations in your Beaumont workspace."
-      />
-
-      <div className="organisation-toolbar">
-        <form className="organisation-search" role="search" onSubmit={applySearch}>
-          <label className="visually-hidden" htmlFor="organisation-search">Search organisations</label>
-          <input
-            id="organisation-search"
-            className="organisation-control"
-            type="search"
-            value={searchText}
-            maxLength={100}
-            placeholder="Search name or account reference"
-            onChange={(event) => setSearchText(event.target.value)}
-          />
-          <button className="button button-secondary" type="submit">Search</button>
-          {(searchText || filters.search) && (
-            <button className="button button-secondary" type="button" onClick={clearSearch}>Clear</button>
-          )}
-        </form>
-
-        <div className="organisation-toolbar-actions">
-          <label className="visually-hidden" htmlFor="organisation-status-filter">Filter by status</label>
-          <select
-            id="organisation-status-filter"
-            className="organisation-control"
-            value={filters.status}
-            onChange={(event) => {
-              setFilters((current) => ({ ...current, status: event.target.value }));
-              setPage(1);
-              setNotice("");
-            }}
-          >
-            <option value="">All statuses</option>
-            {ORGANISATION_STATUSES.map((status) => (
-              <option key={status} value={status}>{label(status)}</option>
-            ))}
-          </select>
-          {canCreate && (
-            <button
-              className="button button-primary"
-              type="button"
-              onClick={() => {
-                setNotice("");
-                onNavigate("/organisations/new");
-              }}
-            >
-              Create organisation
-            </button>
-          )}
-        </div>
-      </div>
-
-      {actionError && <div className="alert alert-error organisation-notice" role="alert">{actionError}</div>}
-      {notice && <div className="notice organisation-notice" role="status">{notice}</div>}
-
-      <section className="panel table-panel">
-        {listState.status === "loading" && <PageLoading compact />}
-        {listState.status === "error" && (
-          <ErrorPanel message={listState.error} onRetry={() => setReloadCount((count) => count + 1)} />
-        )}
-        {listState.status === "ready" && (listState.rows.length ? (
-          <>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Organisation</th>
-                    <th scope="col">Account reference</th>
-                    <th scope="col">Main contact</th>
-                    <th scope="col">Status</th>
-                    <th scope="col" className="table-actions-head">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {listState.rows.map((organisation) => (
-                    <tr key={organisation.id}>
-                      <td className="cell-strong">{organisation.name}</td>
-                      <td>{organisation.accountReference}</td>
-                      <td>{organisation.contactName || "—"}</td>
-                      <td>
-                        <span className={`status-pill status-${organisation.status}`}>
-                          {label(organisation.status)}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="organisation-row-actions">
-                          <button
-                            className="icon-action-btn icon-action-view"
-                            type="button"
-                            aria-label={`View ${organisation.name}`}
-                            title="View"
-                            onClick={() => onNavigate(`/organisations/${encodeURIComponent(organisation.id)}`)}
-                          >
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
-                              <circle cx="12" cy="12" r="3" />
-                            </svg>
-                          </button>
-                          {canUpdate && (
-                            <button
-                              className="icon-action-btn icon-action-edit"
-                              type="button"
-                              aria-label={`Edit ${organisation.name}`}
-                              title="Edit"
-                              onClick={() => onNavigate(`/organisations/${encodeURIComponent(organisation.id)}/edit`)}
-                            >
-                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M12 20h9" />
-                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                              </svg>
-                            </button>
-                          )}
-                          {canArchive && (
-                            <button
-                              className="icon-action-btn icon-action-danger"
-                              type="button"
-                              disabled={organisation.status === "archived" || archivingId === organisation.id}
-                              aria-label={organisation.status === "archived" ? `${organisation.name} is archived` : `Archive ${organisation.name}`}
-                              title={organisation.status === "archived" ? "Already archived" : "Archive / Delete"}
-                              onClick={() => handleArchive(organisation)}
-                            >
-                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M3 6h18" />
-                                <path d="M8 6V4h8v2" />
-                                <path d="M19 6l-1 14H6L5 6" />
-                                <path d="M10 11v6" />
-                                <path d="M14 11v6" />
-                              </svg>
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
+                <div className="workspace-label">WORKSPACE</div>
+                <nav className="main-nav" aria-label="Main navigation">
+                  {navigation.map((item) => (
+                    <button
+                      key={item.id}
+                      className={`nav-item ${activePage === item.id ? "nav-item-active" : ""}`}
+                      onClick={() => navigate(item.path)}
+                    >
+                      <span className="nav-code">{item.code}</span>
+                      <span>{item.title}</span>
+                      {activePage === item.id && <span className="nav-current" />}
+                    </button>
                   ))}
-                </tbody>
-              </table>
+                </nav>
+
+                <div className="sidebar-bottom">
+                  <div className="sidebar-support">
+                    <span className="support-icon">?</span>
+                    <div><strong>Need a hand?</strong><span>Talk to your Beaumont contact.</span></div>
+                  </div>
+                  <div className="sidebar-user">
+                    <Avatar name={user.fullName} />
+                    <div className="sidebar-user-copy">
+                      <strong>{user.fullName}</strong>
+                      <span>{label(user.staffRole || user.clientRole || user.userType)}</span>
+                    </div>
+                    <button type="button" className="button button-secondary button-small sidebar-logout-btn" onClick={onLogout}>
+                      Sign out
+                    </button>
+                  </div>
+                </div>
+              </aside>
+
+              <main className="portal-main">
+                <header className="topbar">
+                  <button
+                    className="mobile-menu-button"
+                    onClick={() => setMenuOpen((open) => !open)}
+                    aria-label="Toggle navigation"
+                  >
+                    ☰
+                  </button>
+                  <div className="breadcrumbs"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{activePage === "unauthorized" ? "Access restricted" : (currentPage?.title || "Overview")}</strong></div>
+                  <div className="topbar-right">
+                    <div className="topbar-date">{new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" }).format(new Date())}</div>
+                    {canNotifications && <NotificationBell isStaff={isStaff} token={token} onOpen={() => navigate("/notifications")} />}
+                    <ProfileMenu user={user} onOpenSecurity={() => navigate("/security")} onLogout={onLogout} />
+                  </div>
+                </header>
+
+                <div className="page-content">
+                  {user.mfaEnrollmentRequired && activePage !== "security" && (
+                    <div className="alert alert-error module-notice" role="alert">
+                      <span>MFA enrollment is required for staff accounts. Please complete setup under Security &amp; MFA.</span>
+                      <button type="button" className="button button-secondary button-small" onClick={() => navigate("/security")}>Open Security &amp; MFA</button>
+                    </div>
+                  )}
+                  {activePage === "unauthorized" && <UnauthorizedPanel onGoHome={() => navigate(fallbackPath)} />}
+                  {activePage === "dashboard" && <Dashboard user={user} token={token} />}
+                  {activePage === "organisations" && (
+                    <OrganisationManagement
+                      token={token}
+                      screen={resolvedRoute.screen || { type: "list" }}
+                      onNavigate={onNavigate}
+                      canCreate={permissions.has("org.create")}
+                      canUpdate={permissions.has("org.update")}
+                      canArchive={permissions.has("org.archive")}
+                      canManageUsers={permissions.has("org.users.manage")}
+                      canAssignStaff={permissions.has("org.staff.assign")}
+                      canReadStaff={permissions.has("staff.read")}
+                    />
+                  )}
+                  {activePage === "staff" && (
+                    <StaffManagement
+                      token={token}
+                      currentUser={user}
+                      canManage={permissions.has("staff.manage")}
+                    />
+                  )}
+                  {activePage === "organisation" && <ClientOrganisation token={token} />}
+                  {activePage === "projects" && (
+                    <ProjectsPage user={user} token={token} permissions={permissions} projectId={resolvedRoute.projectId} onNavigate={onNavigate} />
+                  )}
+                  {activePage === "deliverables" && (
+                    <DeliverablesPage user={user} token={token} permissions={permissions} deliverableId={resolvedRoute.deliverableId} onNavigate={onNavigate} />
+                  )}
+                  {activePage === "security" && (
+                    <MfaSecurityPage
+                      user={user}
+                      token={token}
+                      onMfaEnabled={onRefreshSession}
+                      onMfaDisabled={onMfaDisabled}
+                    />
+                  )}
+                  {activePage === "documents" && (
+                    <DocumentsPage user={user} token={token} permissions={permissions} documentId={resolvedRoute.documentId} onNavigate={onNavigate} />
+                  )}
+                  {activePage === "actions" && <ActionsPage user={user} token={token} permissions={permissions} />}
+                  {activePage === "meetings" && <MeetingsPage user={user} token={token} permissions={permissions} />}
+                  {activePage === "training" && <TrainingPage user={user} token={token} permissions={permissions} />}
+                  {activePage === "messages" && (
+                    <MessagesPage user={user} token={token} permissions={permissions} threadId={resolvedRoute.threadId} onNavigate={onNavigate} />
+                  )}
+                  {activePage === "notifications" && <NotificationsPage user={user} token={token} onNavigate={onNavigate} />}
+                  {activePage === "reports" && <ReportsPage user={user} token={token} permissions={permissions} />}
+                  {activePage === "support" && <SupportPage user={user} token={token} permissions={permissions} />}
+                  {activePage === "settings" && <SettingsPage user={user} token={token} permissions={permissions} />}
+                  {activePage === "audit" && <AuditLogsPage token={token} />}
+                </div>
+              </main>
             </div>
-
-            <div className="organisation-pagination">
-              <span>Showing {firstItem}–{lastItem} of {total}</span>
-              <div className="organisation-pagination-actions">
-                <button
-                  className="button button-secondary button-small"
-                  type="button"
-                  disabled={currentPage <= 1 || listState.status === "loading"}
-                  onClick={() => setPage((value) => Math.max(1, value - 1))}
-                >
-                  Previous
-                </button>
-                <span>Page {currentPage} of {pageCount}</span>
-                <button
-                  className="button button-secondary button-small"
-                  type="button"
-                  disabled={currentPage >= pageCount || listState.status === "loading"}
-                  onClick={() => setPage((value) => Math.min(pageCount, value + 1))}
-                >
-                  Next
-                </button>
-              </div>
-            </div>
-          </>
-        ) : <EmptyState
-          title={filters.search || filters.status ? "No matching organisations" : "No organisations yet"}
-          detail={filters.search || filters.status ? "Try a different search or status filter." : "Organisations will appear here when they are created."}
-        />)}
-      </section>
-    </>
-  );
-}
-
-function OrganisationDetail({ id, token, canUpdate, canManageUsers, canAssignStaff, canReadStaff, onBack, onEdit }) {
-  const [state, setState] = useState({ status: "loading", data: null, error: "" });
-  const [retryCount, setRetryCount] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setState({ status: "loading", data: null, error: "" });
-    apiRequest(`/admin/organisations/${encodeURIComponent(id)}`, { token, signal: controller.signal })
-      .then((result) => {
-        if (!result?.data || result.data.id !== id) {
-          throw new Error("The server returned an unexpected organisation detail response.");
+          );
         }
-        setState({ status: "ready", data: result.data, error: "" });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) {
-          setState({ status: "error", data: null, error: error.message });
+
+        function emptyOrganisationForm() {
+          return {
+            name: "",
+            registeredName: "",
+            accountReference: "",
+            addressLine1: "",
+            addressLine2: "",
+            town: "",
+            postcode: "",
+            contactName: "",
+            contactEmail: "",
+            contactPhone: "",
+            startDate: "",
+            endDate: "",
+            servicesPurchased: "",
+            contractInfo: "",
+            status: "onboarding",
+          };
         }
-      });
 
-    return () => controller.abort();
-  }, [id, retryCount, token]);
-
-  if (state.status === "loading") return <PageLoading />;
-  if (state.status === "error") {
-    return (
-      <>
-        <PageHeading eyebrow="ORGANISATION DETAILS" title="Organisation details" subtitle="Could not load this organisation." />
-        <ErrorPanel message={state.error} onRetry={() => setRetryCount((count) => count + 1)} />
-        <button className="button button-secondary" type="button" onClick={onBack}>Back to organisations</button>
-      </>
-    );
-  }
-
-  const organisation = state.data;
-  const fields = [
-    ["Registered name", organisation.registeredName],
-    ["Account reference", organisation.accountReference],
-    ["Status", label(organisation.status)],
-    ["Address line 1", organisation.addressLine1],
-    ["Address line 2", organisation.addressLine2],
-    ["Town / city", organisation.town],
-    ["Postcode", organisation.postcode],
-    ["Main contact", organisation.contactName],
-    ["Contact email", organisation.contactEmail],
-    ["Contact phone", organisation.contactPhone],
-    ["Start date", formatDate(organisation.startDate)],
-    ["End date", formatDate(organisation.endDate)],
-    ["Services purchased", organisation.servicesPurchased],
-    ["Contract information", organisation.contractInfo],
-  ];
-
-  return (
-    <>
-      <PageHeading eyebrow="ORGANISATION DETAILS" title={organisation.name} subtitle="Organisation profile and contact information." />
-      <section className="panel organisation-detail-panel">
-        <div className="organisation-detail-actions">
-          <button className="button button-secondary" type="button" onClick={onBack}>Back to organisations</button>
-          {canUpdate && <button className="button button-primary" type="button" onClick={onEdit}>Edit organisation</button>}
-        </div>
-        <dl className="organisation-detail-grid">
-          {fields.map(([title, value]) => (
-            <div className="organisation-detail-field" key={title}>
-              <dt>{title}</dt>
-              <dd>{value || "—"}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-
-      <OrganisationUsersSection
-        orgId={organisation.id}
-        token={token}
-        canManageUsers={canManageUsers}
-      />
-
-      <StaffAssignmentsSection
-        orgId={organisation.id}
-        leadConsultantId={organisation.assignedConsultantId}
-        token={token}
-        canAssignStaff={canAssignStaff}
-        canReadStaff={canReadStaff}
-      />
-    </>
-  );
-}
-
-function OrganisationForm({ token, mode, id, onCancel, onSaved }) {
-  const [form, setForm] = useState(emptyOrganisationForm);
-  const [originalStatus, setOriginalStatus] = useState("");
-  const [loadState, setLoadState] = useState({ status: mode === "edit" ? "loading" : "ready", error: "" });
-  const [loadRetryCount, setLoadRetryCount] = useState(0);
-  const [submitError, setSubmitError] = useState("");
-  const [fieldErrors, setFieldErrors] = useState({});
-  const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (mode !== "edit") {
-      setForm(emptyOrganisationForm());
-      setOriginalStatus("");
-      setLoadState({ status: "ready", error: "" });
-      return undefined;
-    }
-
-    const controller = new AbortController();
-    setLoadState({ status: "loading", error: "" });
-    apiRequest(`/admin/organisations/${encodeURIComponent(id)}`, { token, signal: controller.signal })
-      .then((result) => {
-        if (!result?.data || result.data.id !== id) {
-          throw new Error("The server returned an unexpected organisation detail response.");
+        function organisationFormValues(organisation) {
+          const form = emptyOrganisationForm();
+          for (const field of ORGANISATION_FORM_FIELDS) {
+            const value = organisation[field.name];
+            form[field.name] = value == null
+              ? ""
+              : field.type === "date"
+                ? String(value).slice(0, 10)
+                : String(value);
+          }
+          form.status = organisation.status;
+          return form;
         }
-        setForm(organisationFormValues(result.data));
-        setOriginalStatus(result.data.status);
-        setLoadState({ status: "ready", error: "" });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) setLoadState({ status: "error", error: error.message });
-      });
 
-    return () => controller.abort();
-  }, [id, loadRetryCount, mode, token]);
+        function validateOrganisationForm(form) {
+          const errors = {};
+          const name = form.name.trim();
+          const accountReference = form.accountReference.trim();
 
-  function changeField(name, value) {
-    setForm((current) => ({ ...current, [name]: value }));
-    setFieldErrors((current) => ({ ...current, [name]: "" }));
-    setSubmitError("");
-  }
+          if (!name) errors.name = "Organisation name is required.";
+          else if (name.length > 200) errors.name = "Use 200 characters or fewer.";
 
-  async function submit(event) {
-    event.preventDefault();
-    const errors = validateOrganisationForm(form);
-    setFieldErrors(errors);
-    setSubmitError("");
-    if (Object.keys(errors).length) return;
-    if (form.status === "archived" && originalStatus !== "archived"
-      && !window.confirm("Archiving this organisation will prevent its client users from signing in. Continue?")) {
-      return;
-    }
+          if (!accountReference) errors.accountReference = "Account reference is required.";
+          else if (accountReference.length > 50 || !/^[A-Za-z0-9._-]+$/.test(accountReference)) {
+            errors.accountReference = "Use up to 50 letters, numbers, dots, dashes or underscores.";
+          }
 
-    setSubmitting(true);
-    try {
-      const result = await apiRequest(
-        mode === "create" ? "/admin/organisations" : `/admin/organisations/${encodeURIComponent(id)}`,
-        {
-          token,
-          method: mode === "create" ? "POST" : "PATCH",
-          body: organisationPayload(form),
-        },
-      );
-      if (!result?.data?.id) {
-        throw new Error("The server returned an unexpected save response.");
-      }
-      onSaved();
-    } catch (error) {
-      const serverErrors = {};
-      for (const detail of Array.isArray(error.details) ? error.details : []) {
-        const fieldName = detail.field?.replace(/^body\./, "");
-        if (ORGANISATION_FORM_FIELDS.some((field) => field.name === fieldName) || fieldName === "status") {
-          serverErrors[fieldName] = detail.message;
+          if (form.contactEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.contactEmail.trim())) {
+            errors.contactEmail = "Enter a valid email address.";
+          }
+
+          if (form.startDate && form.endDate && form.endDate < form.startDate) {
+            errors.endDate = "End date must be on or after the start date.";
+          }
+
+          if (!ORGANISATION_STATUSES.includes(form.status)) {
+            errors.status = "Choose a valid organisation status.";
+          }
+
+          for (const field of ORGANISATION_FORM_FIELDS) {
+            if (field.maxLength && form[field.name].length > field.maxLength) {
+              errors[field.name] = `Use ${field.maxLength} characters or fewer.`;
+            }
+          }
+
+          return errors;
         }
-      }
-      setFieldErrors((current) => ({ ...current, ...serverErrors }));
-      setSubmitError(error.message);
-    } finally {
-      setSubmitting(false);
-    }
-  }
 
-  if (loadState.status === "loading") return <PageLoading />;
-  if (loadState.status === "error") {
-    return (
-      <>
-        <PageHeading eyebrow="ORGANISATION" title="Edit organisation" subtitle="Could not load this organisation." />
-        <ErrorPanel message={loadState.error} onRetry={() => setLoadRetryCount((count) => count + 1)} />
-        <button className="button button-secondary" type="button" onClick={onCancel}>Cancel</button>
-      </>
-    );
-  }
+        function organisationPayload(form) {
+          const nullableText = (value) => value.trim() || null;
+          return {
+            name: form.name.trim(),
+            accountReference: form.accountReference.trim(),
+            registeredName: nullableText(form.registeredName),
+            addressLine1: nullableText(form.addressLine1),
+            addressLine2: nullableText(form.addressLine2),
+            town: nullableText(form.town),
+            postcode: nullableText(form.postcode),
+            contactName: nullableText(form.contactName),
+            contactEmail: nullableText(form.contactEmail),
+            contactPhone: nullableText(form.contactPhone),
+            startDate: form.startDate || null,
+            endDate: form.endDate || null,
+            servicesPurchased: nullableText(form.servicesPurchased),
+            contractInfo: nullableText(form.contractInfo),
+            status: form.status,
+          };
+        }
 
-  return (
-    <>
-      <PageHeading
-        eyebrow="ORGANISATION MANAGEMENT"
-        title={mode === "create" ? "Create organisation" : "Edit organisation"}
-        subtitle={mode === "create" ? "Add an organisation to your Beaumont workspace." : "Update organisation details."}
-      />
-      {submitError && <div className="alert alert-error organisation-form-error" role="alert">{submitError}</div>}
-      <form className="panel organisation-form" onSubmit={submit} noValidate>
-        <div className="organisation-form-grid">
-          {ORGANISATION_FORM_FIELDS.map((field) => {
-            const fieldId = `organisation-${field.name}`;
-            const errorId = `${fieldId}-error`;
-            const commonProps = {
-              id: fieldId,
-              name: field.name,
-              value: form[field.name],
-              maxLength: field.maxLength,
-              required: Boolean(field.required),
-              "aria-invalid": Boolean(fieldErrors[field.name]),
-              "aria-describedby": fieldErrors[field.name] ? errorId : undefined,
-              onChange: (event) => changeField(field.name, event.target.value),
-            };
+        function OrganisationManagement({ token, screen, onNavigate, canCreate, canUpdate, canArchive, canManageUsers, canAssignStaff, canReadStaff }) {
+          const [searchText, setSearchText] = useState("");
+          const [filters, setFilters] = useState({ search: "", status: "" });
+          const [page, setPage] = useState(1);
+          const [reloadCount, setReloadCount] = useState(0);
+          const [listState, setListState] = useState({ status: "loading", rows: [], meta: null, error: "" });
+          const [notice, setNotice] = useState("");
+          const [actionError, setActionError] = useState("");
+          const [archivingId, setArchivingId] = useState("");
 
+          useEffect(() => {
+            if (screen.type !== "list") return undefined;
+
+            const controller = new AbortController();
+            const query = new URLSearchParams({
+              page: String(page),
+              pageSize: String(ORGANISATION_PAGE_SIZE),
+            });
+            if (filters.search) query.set("search", filters.search);
+            if (filters.status) query.set("status", filters.status);
+
+            setListState((current) => ({ ...current, status: "loading", error: "" }));
+            apiRequest(`/admin/organisations?${query.toString()}`, { token, signal: controller.signal })
+              .then((result) => {
+                if (!Array.isArray(result?.data) || !result?.meta) {
+                  throw new Error("The server returned an unexpected organisation list response.");
+                }
+                setListState({ status: "ready", rows: result.data, meta: result.meta, error: "" });
+              })
+              .catch((error) => {
+                if (!controller.signal.aborted) {
+                  setListState((current) => ({ ...current, status: "error", error: error.message }));
+                }
+              });
+
+            return () => controller.abort();
+          }, [filters.search, filters.status, page, reloadCount, screen.type, token]);
+
+          function applySearch(event) {
+            event.preventDefault();
+            setFilters((current) => ({ ...current, search: searchText.trim() }));
+            setPage(1);
+            setNotice("");
+          }
+
+          function clearSearch() {
+            setSearchText("");
+            setFilters((current) => ({ ...current, search: "" }));
+            setPage(1);
+            setNotice("");
+          }
+
+          function handleSaved(action) {
+            onNavigate("/organisations");
+            setPage(1);
+            setReloadCount((count) => count + 1);
+            setNotice(`Organisation ${action} successfully.`);
+            setActionError("");
+          }
+
+          async function handleArchive(organisation) {
+            if (!window.confirm(`Archive "${organisation.name}"? Its client users will no longer be able to sign in.`)) {
+              return;
+            }
+            setArchivingId(organisation.id);
+            setActionError("");
+            setNotice("");
+            try {
+              await apiRequest(`/admin/organisations/${encodeURIComponent(organisation.id)}/archive`, {
+                token,
+                method: "POST",
+              });
+              setNotice(`Organisation "${organisation.name}" archived.`);
+              setReloadCount((count) => count + 1);
+            } catch (error) {
+              setActionError(error.message);
+            } finally {
+              setArchivingId("");
+            }
+          }
+
+          if (screen.type === "detail") {
             return (
-              <div className={`organisation-form-field ${field.type === "textarea" ? "organisation-form-field-wide" : ""}`} key={field.name}>
-                <label htmlFor={fieldId}>{field.label}{field.required && <span aria-hidden="true"> *</span>}</label>
-                {field.type === "textarea" ? (
-                  <textarea className="organisation-control organisation-textarea" {...commonProps} rows={3} />
-                ) : (
-                  <input
-                    className="organisation-control"
-                    type={field.type || "text"}
-                    pattern={field.pattern}
-                    title={field.pattern ? "Use letters, numbers, dots, dashes or underscores only." : undefined}
-                    {...commonProps}
-                  />
-                )}
-                {fieldErrors[field.name] && <span className="organisation-field-error" id={errorId}>{fieldErrors[field.name]}</span>}
-              </div>
+              <OrganisationDetail
+                key={screen.id}
+                id={screen.id}
+                token={token}
+                canUpdate={canUpdate}
+                canManageUsers={canManageUsers}
+                canAssignStaff={canAssignStaff}
+                canReadStaff={canReadStaff}
+                onBack={() => onNavigate("/organisations")}
+                onEdit={() => onNavigate(`/organisations/${encodeURIComponent(screen.id)}/edit`)}
+              />
             );
-          })}
+          }
 
-          <div className="organisation-form-field">
-            <label htmlFor="organisation-status">Status</label>
-            <select
-              id="organisation-status"
-              className="organisation-control"
-              value={form.status}
-              aria-invalid={Boolean(fieldErrors.status)}
-              aria-describedby={fieldErrors.status ? "organisation-status-error" : undefined}
-              onChange={(event) => changeField("status", event.target.value)}
-            >
-              {ORGANISATION_STATUSES.map((status) => (
-                <option key={status} value={status}>{label(status)}</option>
-              ))}
-            </select>
-            {fieldErrors.status && <span className="organisation-field-error" id="organisation-status-error">{fieldErrors.status}</span>}
-          </div>
-        </div>
+          if (screen.type === "form") {
+            return (
+              <OrganisationForm
+                key={`${screen.mode}-${screen.id || "new"}`}
+                token={token}
+                mode={screen.mode}
+                id={screen.id}
+                onCancel={() => onNavigate(screen.id ? `/organisations/${encodeURIComponent(screen.id)}` : "/organisations")}
+                onSaved={() => handleSaved(screen.mode === "create" ? "created" : "updated")}
+              />
+            );
+          }
 
-        <div className="organisation-form-actions">
-          <button className="button button-secondary" type="button" onClick={onCancel} disabled={submitting}>Cancel</button>
-          <button className="button button-primary" type="submit" disabled={submitting}>
-            {submitting ? "Saving…" : mode === "create" ? "Create organisation" : "Save changes"}
-          </button>
-        </div>
-      </form>
-    </>
-  );
-}
+          const meta = listState.meta;
+          const total = Number(meta?.total || 0);
+          const pageSize = Number(meta?.pageSize || ORGANISATION_PAGE_SIZE);
+          const currentPage = Number(meta?.page || page);
+          const pageCount = Math.max(1, Math.ceil(total / pageSize));
+          const firstItem = total === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+          const lastItem = Math.min(currentPage * pageSize, total);
+
+          return (
+            <>
+              <PageHeading
+                eyebrow="ADMINISTRATION"
+                title="Organisations"
+                subtitle="Search and manage organisations in your Beaumont workspace."
+              />
+
+              <div className="organisation-toolbar">
+                <form className="organisation-search" role="search" onSubmit={applySearch}>
+                  <label className="visually-hidden" htmlFor="organisation-search">Search organisations</label>
+                  <input
+                    id="organisation-search"
+                    className="organisation-control"
+                    type="search"
+                    value={searchText}
+                    maxLength={100}
+                    placeholder="Search name or account reference"
+                    onChange={(event) => setSearchText(event.target.value)}
+                  />
+                  <button className="button button-secondary" type="submit">Search</button>
+                  {(searchText || filters.search) && (
+                    <button className="button button-secondary" type="button" onClick={clearSearch}>Clear</button>
+                  )}
+                </form>
+
+                <div className="organisation-toolbar-actions">
+                  <label className="visually-hidden" htmlFor="organisation-status-filter">Filter by status</label>
+                  <select
+                    id="organisation-status-filter"
+                    className="organisation-control"
+                    value={filters.status}
+                    onChange={(event) => {
+                      setFilters((current) => ({ ...current, status: event.target.value }));
+                      setPage(1);
+                      setNotice("");
+                    }}
+                  >
+                    <option value="">All statuses</option>
+                    {ORGANISATION_STATUSES.map((status) => (
+                      <option key={status} value={status}>{label(status)}</option>
+                    ))}
+                  </select>
+                  {canCreate && (
+                    <button
+                      className="button button-primary"
+                      type="button"
+                      onClick={() => {
+                        setNotice("");
+                        onNavigate("/organisations/new");
+                      }}
+                    >
+                      Create organisation
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {actionError && <div className="alert alert-error organisation-notice" role="alert">{actionError}</div>}
+              {notice && <div className="notice organisation-notice" role="status">{notice}</div>}
+
+              <section className="panel table-panel">
+                {listState.status === "loading" && <PageLoading compact />}
+                {listState.status === "error" && (
+                  <ErrorPanel message={listState.error} onRetry={() => setReloadCount((count) => count + 1)} />
+                )}
+                {listState.status === "ready" && (listState.rows.length ? (
+                  <>
+                    <div className="table-scroll">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th scope="col">Organisation</th>
+                            <th scope="col">Account reference</th>
+                            <th scope="col">Main contact</th>
+                            <th scope="col">Status</th>
+                            <th scope="col" className="table-actions-head">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {listState.rows.map((organisation) => (
+                            <tr key={organisation.id}>
+                              <td className="cell-strong">{organisation.name}</td>
+                              <td>{organisation.accountReference}</td>
+                              <td>{organisation.contactName || "—"}</td>
+                              <td>
+                                <span className={`status-pill status-${organisation.status}`}>
+                                  {label(organisation.status)}
+                                </span>
+                              </td>
+                              <td>
+                                <div className="organisation-row-actions">
+                                  <button
+                                    className="icon-action-btn icon-action-view"
+                                    type="button"
+                                    aria-label={`View ${organisation.name}`}
+                                    title="View"
+                                    onClick={() => onNavigate(`/organisations/${encodeURIComponent(organisation.id)}`)}
+                                  >
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                                      <circle cx="12" cy="12" r="3" />
+                                    </svg>
+                                  </button>
+                                  {canUpdate && (
+                                    <button
+                                      className="icon-action-btn icon-action-edit"
+                                      type="button"
+                                      aria-label={`Edit ${organisation.name}`}
+                                      title="Edit"
+                                      onClick={() => onNavigate(`/organisations/${encodeURIComponent(organisation.id)}/edit`)}
+                                    >
+                                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                        <path d="M12 20h9" />
+                                        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                      </svg>
+                                    </button>
+                                  )}
+                                  {canArchive && (
+                                    <button
+                                      className="icon-action-btn icon-action-danger"
+                                      type="button"
+                                      disabled={organisation.status === "archived" || archivingId === organisation.id}
+                                      aria-label={organisation.status === "archived" ? `${organisation.name} is archived` : `Archive ${organisation.name}`}
+                                      title={organisation.status === "archived" ? "Already archived" : "Archive / Delete"}
+                                      onClick={() => handleArchive(organisation)}
+                                    >
+                                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                        <path d="M3 6h18" />
+                                        <path d="M8 6V4h8v2" />
+                                        <path d="M19 6l-1 14H6L5 6" />
+                                        <path d="M10 11v6" />
+                                        <path d="M14 11v6" />
+                                      </svg>
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="organisation-pagination">
+                      <span>Showing {firstItem}–{lastItem} of {total}</span>
+                      <div className="organisation-pagination-actions">
+                        <button
+                          className="button button-secondary button-small"
+                          type="button"
+                          disabled={currentPage <= 1 || listState.status === "loading"}
+                          onClick={() => setPage((value) => Math.max(1, value - 1))}
+                        >
+                          Previous
+                        </button>
+                        <span>Page {currentPage} of {pageCount}</span>
+                        <button
+                          className="button button-secondary button-small"
+                          type="button"
+                          disabled={currentPage >= pageCount || listState.status === "loading"}
+                          onClick={() => setPage((value) => Math.min(pageCount, value + 1))}
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : <EmptyState
+                  title={filters.search || filters.status ? "No matching organisations" : "No organisations yet"}
+                  detail={filters.search || filters.status ? "Try a different search or status filter." : "Organisations will appear here when they are created."}
+                />)}
+              </section>
+            </>
+          );
+        }
+
+        function OrganisationDetail({ id, token, canUpdate, canManageUsers, canAssignStaff, canReadStaff, onBack, onEdit }) {
+          const [state, setState] = useState({ status: "loading", data: null, error: "" });
+          const [retryCount, setRetryCount] = useState(0);
+
+          useEffect(() => {
+            const controller = new AbortController();
+            setState({ status: "loading", data: null, error: "" });
+            apiRequest(`/admin/organisations/${encodeURIComponent(id)}`, { token, signal: controller.signal })
+              .then((result) => {
+                if (!result?.data || result.data.id !== id) {
+                  throw new Error("The server returned an unexpected organisation detail response.");
+                }
+                setState({ status: "ready", data: result.data, error: "" });
+              })
+              .catch((error) => {
+                if (!controller.signal.aborted) {
+                  setState({ status: "error", data: null, error: error.message });
+                }
+              });
+
+            return () => controller.abort();
+          }, [id, retryCount, token]);
+
+          if (state.status === "loading") return <PageLoading />;
+          if (state.status === "error") {
+            return (
+              <>
+                <PageHeading eyebrow="ORGANISATION DETAILS" title="Organisation details" subtitle="Could not load this organisation." />
+                <ErrorPanel message={state.error} onRetry={() => setRetryCount((count) => count + 1)} />
+                <button className="button button-secondary" type="button" onClick={onBack}>Back to organisations</button>
+              </>
+            );
+          }
+
+          const organisation = state.data;
+          const fields = [
+            ["Registered name", organisation.registeredName],
+            ["Account reference", organisation.accountReference],
+            ["Status", label(organisation.status)],
+            ["Address line 1", organisation.addressLine1],
+            ["Address line 2", organisation.addressLine2],
+            ["Town / city", organisation.town],
+            ["Postcode", organisation.postcode],
+            ["Main contact", organisation.contactName],
+            ["Contact email", organisation.contactEmail],
+            ["Contact phone", organisation.contactPhone],
+            ["Start date", formatDate(organisation.startDate)],
+            ["End date", formatDate(organisation.endDate)],
+            ["Services purchased", organisation.servicesPurchased],
+            ["Contract information", organisation.contractInfo],
+          ];
+
+          return (
+            <>
+              <PageHeading eyebrow="ORGANISATION DETAILS" title={organisation.name} subtitle="Organisation profile and contact information." />
+              <section className="panel organisation-detail-panel">
+                <div className="organisation-detail-actions">
+                  <button className="button button-secondary" type="button" onClick={onBack}>Back to organisations</button>
+                  {canUpdate && <button className="button button-primary" type="button" onClick={onEdit}>Edit organisation</button>}
+                </div>
+                <dl className="organisation-detail-grid">
+                  {fields.map(([title, value]) => (
+                    <div className="organisation-detail-field" key={title}>
+                      <dt>{title}</dt>
+                      <dd>{value || "—"}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+
+              <OrganisationUsersSection
+                orgId={organisation.id}
+                token={token}
+                canManageUsers={canManageUsers}
+              />
+
+              <StaffAssignmentsSection
+                orgId={organisation.id}
+                leadConsultantId={organisation.assignedConsultantId}
+                token={token}
+                canAssignStaff={canAssignStaff}
+                canReadStaff={canReadStaff}
+              />
+            </>
+          );
+        }
+
+        function OrganisationForm({ token, mode, id, onCancel, onSaved }) {
+          const [form, setForm] = useState(emptyOrganisationForm);
+          const [originalStatus, setOriginalStatus] = useState("");
+          const [loadState, setLoadState] = useState({ status: mode === "edit" ? "loading" : "ready", error: "" });
+          const [loadRetryCount, setLoadRetryCount] = useState(0);
+          const [submitError, setSubmitError] = useState("");
+          const [fieldErrors, setFieldErrors] = useState({});
+          const [submitting, setSubmitting] = useState(false);
+
+          useEffect(() => {
+            if (mode !== "edit") {
+              setForm(emptyOrganisationForm());
+              setOriginalStatus("");
+              setLoadState({ status: "ready", error: "" });
+              return undefined;
+            }
+
+            const controller = new AbortController();
+            setLoadState({ status: "loading", error: "" });
+            apiRequest(`/admin/organisations/${encodeURIComponent(id)}`, { token, signal: controller.signal })
+              .then((result) => {
+                if (!result?.data || result.data.id !== id) {
+                  throw new Error("The server returned an unexpected organisation detail response.");
+                }
+                setForm(organisationFormValues(result.data));
+                setOriginalStatus(result.data.status);
+                setLoadState({ status: "ready", error: "" });
+              })
+              .catch((error) => {
+                if (!controller.signal.aborted) setLoadState({ status: "error", error: error.message });
+              });
+
+            return () => controller.abort();
+          }, [id, loadRetryCount, mode, token]);
+
+          function changeField(name, value) {
+            setForm((current) => ({ ...current, [name]: value }));
+            setFieldErrors((current) => ({ ...current, [name]: "" }));
+            setSubmitError("");
+          }
+
+          async function submit(event) {
+            event.preventDefault();
+            const errors = validateOrganisationForm(form);
+            setFieldErrors(errors);
+            setSubmitError("");
+            if (Object.keys(errors).length) return;
+            if (form.status === "archived" && originalStatus !== "archived"
+              && !window.confirm("Archiving this organisation will prevent its client users from signing in. Continue?")) {
+              return;
+            }
+
+            setSubmitting(true);
+            try {
+              const result = await apiRequest(
+                mode === "create" ? "/admin/organisations" : `/admin/organisations/${encodeURIComponent(id)}`,
+                {
+                  token,
+                  method: mode === "create" ? "POST" : "PATCH",
+                  body: organisationPayload(form),
+                },
+              );
+              if (!result?.data?.id) {
+                throw new Error("The server returned an unexpected save response.");
+              }
+              onSaved();
+            } catch (error) {
+              const serverErrors = {};
+              for (const detail of Array.isArray(error.details) ? error.details : []) {
+                const fieldName = detail.field?.replace(/^body\./, "");
+                if (ORGANISATION_FORM_FIELDS.some((field) => field.name === fieldName) || fieldName === "status") {
+                  serverErrors[fieldName] = detail.message;
+                }
+              }
+              setFieldErrors((current) => ({ ...current, ...serverErrors }));
+              setSubmitError(error.message);
+            } finally {
+              setSubmitting(false);
+            }
+          }
+
+          if (loadState.status === "loading") return <PageLoading />;
+          if (loadState.status === "error") {
+            return (
+              <>
+                <PageHeading eyebrow="ORGANISATION" title="Edit organisation" subtitle="Could not load this organisation." />
+                <ErrorPanel message={loadState.error} onRetry={() => setLoadRetryCount((count) => count + 1)} />
+                <button className="button button-secondary" type="button" onClick={onCancel}>Cancel</button>
+              </>
+            );
+          }
+
+          return (
+            <>
+              <PageHeading
+                eyebrow="ORGANISATION MANAGEMENT"
+                title={mode === "create" ? "Create organisation" : "Edit organisation"}
+                subtitle={mode === "create" ? "Add an organisation to your Beaumont workspace." : "Update organisation details."}
+              />
+              {submitError && <div className="alert alert-error organisation-form-error" role="alert">{submitError}</div>}
+              <form className="panel organisation-form" onSubmit={submit} noValidate>
+                <div className="organisation-form-grid">
+                  {ORGANISATION_FORM_FIELDS.map((field) => {
+                    const fieldId = `organisation-${field.name}`;
+                    const errorId = `${fieldId}-error`;
+                    const commonProps = {
+                      id: fieldId,
+                      name: field.name,
+                      value: form[field.name],
+                      maxLength: field.maxLength,
+                      required: Boolean(field.required),
+                      "aria-invalid": Boolean(fieldErrors[field.name]),
+                      "aria-describedby": fieldErrors[field.name] ? errorId : undefined,
+                      onChange: (event) => changeField(field.name, event.target.value),
+                    };
+
+                    return (
+                      <div className={`organisation-form-field ${field.type === "textarea" ? "organisation-form-field-wide" : ""}`} key={field.name}>
+                        <label htmlFor={fieldId}>{field.label}{field.required && <span aria-hidden="true"> *</span>}</label>
+                        {field.type === "textarea" ? (
+                          <textarea className="organisation-control organisation-textarea" {...commonProps} rows={3} />
+                        ) : (
+                          <input
+                            className="organisation-control"
+                            type={field.type || "text"}
+                            pattern={field.pattern}
+                            title={field.pattern ? "Use letters, numbers, dots, dashes or underscores only." : undefined}
+                            {...commonProps}
+                          />
+                        )}
+                        {fieldErrors[field.name] && <span className="organisation-field-error" id={errorId}>{fieldErrors[field.name]}</span>}
+                      </div>
+                    );
+                  })}
+
+                  <div className="organisation-form-field">
+                    <label htmlFor="organisation-status">Status</label>
+                    <select
+                      id="organisation-status"
+                      className="organisation-control"
+                      value={form.status}
+                      aria-invalid={Boolean(fieldErrors.status)}
+                      aria-describedby={fieldErrors.status ? "organisation-status-error" : undefined}
+                      onChange={(event) => changeField("status", event.target.value)}
+                    >
+                      {ORGANISATION_STATUSES.map((status) => (
+                        <option key={status} value={status}>{label(status)}</option>
+                      ))}
+                    </select>
+                    {fieldErrors.status && <span className="organisation-field-error" id="organisation-status-error">{fieldErrors.status}</span>}
+                  </div>
+                </div>
+
+                <div className="organisation-form-actions">
+                  <button className="button button-secondary" type="button" onClick={onCancel} disabled={submitting}>Cancel</button>
+                  <button className="button button-primary" type="submit" disabled={submitting}>
+                    {submitting ? "Saving…" : mode === "create" ? "Create organisation" : "Save changes"}
+                  </button>
+                </div>
+              </form>
+            </>
+          );
+        }
 
 function ProfileMenu({ user, onOpenSecurity, onLogout }) {
-  const [open, setOpen] = useState(false);
-  const menuRef = useRef(null);
+            const [open, setOpen] = useState(false);
+            const menuRef = useRef(null);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    function handleOutsideClick(event) {
-      if (menuRef.current && !menuRef.current.contains(event.target)) {
-        setOpen(false);
-      }
-    }
-    function handleEscape(event) {
-      if (event.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("mousedown", handleOutsideClick);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handleOutsideClick);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [open]);
+            useEffect(() => {
+              if (!open) return undefined;
+              function handleOutsideClick(event) {
+                if (menuRef.current && !menuRef.current.contains(event.target)) {
+                  setOpen(false);
+                }
+              }
+              function handleEscape(event) {
+                if (event.key === "Escape") setOpen(false);
+              }
+              document.addEventListener("mousedown", handleOutsideClick);
+              document.addEventListener("keydown", handleEscape);
+              return () => {
+                document.removeEventListener("mousedown", handleOutsideClick);
+                document.removeEventListener("keydown", handleEscape);
+              };
+            }, [open]);
 
-  return (
-    <div className="profile-menu-wrap" ref={menuRef}>
-      <button
-        type="button"
-        className="profile-trigger"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        aria-label="Account menu"
-        title={user.fullName}
-      >
-        <Avatar name={user.fullName} small />
-      </button>
-      {open && (
-        <div className="profile-dropdown" role="menu">
-          <div className="profile-dropdown-header">
-            <strong>{user.fullName}</strong>
-            <span>{user.email}</span>
-            <span className="profile-role-tag">
-              {label(user.staffRole || user.clientRole || user.userType)}
-              {user.organisation?.name ? ` · ${user.organisation.name}` : ""}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="profile-menu-item"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onOpenSecurity();
-            }}
-          >
-            Security &amp; MFA
-          </button>
-          <button
-            type="button"
-            className="profile-logout-item"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onLogout();
-            }}
-          >
-            Sign out
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Avatar({ name, small = false }) {
-  return <span className={`avatar ${small ? "avatar-small" : ""}`} aria-hidden="true">{initials(name)}</span>;
-}
-
-function Dashboard({ user, token }) {
-  const isStaff = user.userType === "staff";
-  const [state, setState] = useState({ status: "loading", data: null, error: "" });
-  const [retryCount, setRetryCount] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const endpoint = isStaff ? "/admin/dashboard" : "/client/dashboard";
-    apiRequest(endpoint, { token, signal: controller.signal })
-      .then((result) => setState({ status: "ready", data: result.data, error: "" }))
-      .catch((error) => {
-        if (!controller.signal.aborted) {
-          setState({ status: "error", data: null, error: error.message });
-        }
-      });
-    return () => controller.abort();
-  }, [isStaff, retryCount, token]);
-
-  if (state.status === "loading") return <PageLoading />;
-  if (state.status === "error") return <ErrorPanel message={state.error} onRetry={() => setRetryCount((count) => count + 1)} />;
-
-  return isStaff
-    ? <StaffDashboard user={user} data={state.data} />
-    : <ClientDashboard user={user} data={state.data} />;
-}
-
-function StaffDashboard({ user, data }) {
-  const stats = [
-    { label: "Organisations", value: data.clients?.total ?? 0, note: `${data.clients?.active ?? 0} active`, tone: "blue" },
-    { label: "Active projects", value: data.projects?.active ?? 0, note: `${data.projects?.nearingCompletion ?? 0} nearing completion`, tone: "violet" },
-    { label: "Overdue deliverables", value: data.deliverables?.overdue ?? 0, note: "Needs attention", tone: "amber" },
-    { label: "Awaiting client review", value: data.deliverables?.awaitingClientFeedback ?? 0, note: `${data.deliverables?.amendmentsRequired ?? 0} need amendments`, tone: "green" },
-  ];
-
-  return (
-    <>
-      <PageHeading eyebrow="STAFF WORKSPACE" title={`Good to see you, ${user.fullName.split(" ")[0]}.`} subtitle="Here’s an overview of your consulting work." />
-      <StatGrid stats={stats} />
-      <div className="dashboard-grid">
-        <section className="panel activity-panel">
-          <PanelHeading title="Recent activity" subtitle="The latest updates across your organisations." />
-          {data.recentActivity?.length ? (
-            <div className="activity-list">
-              {data.recentActivity.slice(0, 8).map((activity, index) => (
-                <div className="activity-row" key={`${activity.entityId}-${activity.createdAt}-${index}`}>
-                  <span className="activity-mark">{initials(activity.actorName || "B")}</span>
-                  <div className="activity-copy">
-                    <strong>{label(activity.action)}</strong>
-                    <span>{activity.actorName || "Team member"} · {activity.organisationName || label(activity.entityType)}</span>
+            return (
+              <div className="profile-menu-wrap" ref={menuRef}>
+                <button
+                  type="button"
+                  className="profile-trigger"
+                  onClick={() => setOpen((prev) => !prev)}
+                  aria-expanded={open}
+                  aria-haspopup="menu"
+                  aria-label="Account menu"
+                  title={user.fullName}
+                >
+                  <Avatar name={user.fullName} small />
+                </button>
+                {open && (
+                  <div className="profile-dropdown" role="menu">
+                    <div className="profile-dropdown-header">
+                      <strong>{user.fullName}</strong>
+                      <span>{user.email}</span>
+                      <span className="profile-role-tag">
+                        {label(user.staffRole || user.clientRole || user.userType)}
+                        {user.organisation?.name ? ` · ${user.organisation.name}` : ""}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="profile-menu-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpen(false);
+                        onOpenSecurity();
+                      }}
+                    >
+                      Security &amp; MFA
+                    </button>
+                    <button
+                      type="button"
+                      className="profile-logout-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setOpen(false);
+                        onLogout();
+                      }}
+                    >
+                      Sign out
+                    </button>
                   </div>
-                  <time>{formatDate(activity.createdAt)}</time>
+                )}
+              </div>
+            );
+          }
+
+          function Avatar({ name, small = false }) {
+            return <span className={`avatar ${small ? "avatar-small" : ""}`} aria-hidden="true">{initials(name)}</span>;
+          }
+
+          function Dashboard({ user, token }) {
+            const isStaff = user.userType === "staff";
+            const [state, setState] = useState({ status: "loading", data: null, error: "" });
+            const [retryCount, setRetryCount] = useState(0);
+
+            useEffect(() => {
+              const controller = new AbortController();
+              const endpoint = isStaff ? "/admin/dashboard" : "/client/dashboard";
+              apiRequest(endpoint, { token, signal: controller.signal })
+                .then((result) => setState({ status: "ready", data: result.data, error: "" }))
+                .catch((error) => {
+                  if (!controller.signal.aborted) {
+                    setState({ status: "error", data: null, error: error.message });
+                  }
+                });
+              return () => controller.abort();
+            }, [isStaff, retryCount, token]);
+
+            if (state.status === "loading") return <PageLoading />;
+            if (state.status === "error") return <ErrorPanel message={state.error} onRetry={() => setRetryCount((count) => count + 1)} />;
+
+            return isStaff
+              ? <StaffDashboard user={user} data={state.data} />
+              : <ClientDashboard user={user} data={state.data} />;
+          }
+
+          function StaffDashboard({ user, data }) {
+            const stats = [
+              { label: "Organisations", value: data.clients?.total ?? 0, note: `${data.clients?.active ?? 0} active`, tone: "blue" },
+              { label: "Active projects", value: data.projects?.active ?? 0, note: `${data.projects?.nearingCompletion ?? 0} nearing completion`, tone: "violet" },
+              { label: "Overdue deliverables", value: data.deliverables?.overdue ?? 0, note: "Needs attention", tone: "amber" },
+              { label: "Awaiting client review", value: data.deliverables?.awaitingClientFeedback ?? 0, note: `${data.deliverables?.amendmentsRequired ?? 0} need amendments`, tone: "green" },
+            ];
+
+            return (
+              <>
+                <PageHeading eyebrow="STAFF WORKSPACE" title={`Good to see you, ${user.fullName.split(" ")[0]}.`} subtitle="Here’s an overview of your consulting work." />
+                <StatGrid stats={stats} />
+                <div className="dashboard-grid">
+                  <section className="panel activity-panel">
+                    <PanelHeading title="Recent activity" subtitle="The latest updates across your organisations." />
+                    {data.recentActivity?.length ? (
+                      <div className="activity-list">
+                        {data.recentActivity.slice(0, 8).map((activity, index) => (
+                          <div className="activity-row" key={`${activity.entityId}-${activity.createdAt}-${index}`}>
+                            <span className="activity-mark">{initials(activity.actorName || "B")}</span>
+                            <div className="activity-copy">
+                              <strong>{label(activity.action)}</strong>
+                              <span>{activity.actorName || "Team member"} · {activity.organisationName || label(activity.entityType)}</span>
+                            </div>
+                            <time>{formatDate(activity.createdAt)}</time>
+                          </div>
+                        ))}
+                      </div>
+                    ) : <EmptyState title="No activity yet" detail="New activity will appear here as work progresses." />}
+                  </section>
+                  <PendingModules modules={data.pendingModules} />
                 </div>
-              ))}
-            </div>
-          ) : <EmptyState title="No activity yet" detail="New activity will appear here as work progresses." />}
-        </section>
-        <PendingModules modules={data.pendingModules} />
-      </div>
-    </>
-  );
-}
+              </>
+            );
+          }
 
-function ClientDashboard({ user, data }) {
-  const stats = [
-    { label: "Active projects", value: data.activeProjects?.length ?? 0, note: data.organisation?.name || "Your organisation", tone: "blue" },
-    { label: "Ready for your review", value: data.deliverablesAwaitingYourReview?.length ?? 0, note: "Deliverables awaiting feedback", tone: "violet" },
-    { label: "Upcoming deadlines", value: data.upcomingDeadlines?.length ?? 0, note: `Next ${data.upcomingDeadlinesDays ?? 30} days`, tone: "amber" },
-  ];
+          function ClientDashboard({ user, data }) {
+            const stats = [
+              { label: "Active projects", value: data.activeProjects?.length ?? 0, note: data.organisation?.name || "Your organisation", tone: "blue" },
+              { label: "Ready for your review", value: data.deliverablesAwaitingYourReview?.length ?? 0, note: "Deliverables awaiting feedback", tone: "violet" },
+              { label: "Upcoming deadlines", value: data.upcomingDeadlines?.length ?? 0, note: `Next ${data.upcomingDeadlinesDays ?? 30} days`, tone: "amber" },
+            ];
 
-  return (
-    <>
-      <PageHeading
-        eyebrow={data.organisation?.name || "CLIENT WORKSPACE"}
-        title={`Welcome, ${data.welcomeName || user.fullName.split(" ")[0]}.`}
-        subtitle="Your projects, deliverables and next steps at a glance."
-      />
-      <StatGrid stats={stats} />
-      <div className="dashboard-grid">
-        <section className="panel project-panel">
-          <PanelHeading title="Your active projects" subtitle="A snapshot of work currently underway." />
-          {data.activeProjects?.length ? (
-            <div className="client-project-list">
-              {data.activeProjects.map((project) => (
-                <div className="client-project" key={project.id}>
-                  <div className="project-title-line">
-                    <div><strong>{project.title}</strong><span>{label(project.status)}</span></div>
-                    <span className="project-percent">{project.progressPercent ?? 0}%</span>
+            return (
+              <>
+                <PageHeading
+                  eyebrow={data.organisation?.name || "CLIENT WORKSPACE"}
+                  title={`Welcome, ${data.welcomeName || user.fullName.split(" ")[0]}.`}
+                  subtitle="Your projects, deliverables and next steps at a glance."
+                />
+                <StatGrid stats={stats} />
+                <div className="dashboard-grid">
+                  <section className="panel project-panel">
+                    <PanelHeading title="Your active projects" subtitle="A snapshot of work currently underway." />
+                    {data.activeProjects?.length ? (
+                      <div className="client-project-list">
+                        {data.activeProjects.map((project) => (
+                          <div className="client-project" key={project.id}>
+                            <div className="project-title-line">
+                              <div><strong>{project.title}</strong><span>{label(project.status)}</span></div>
+                              <span className="project-percent">{project.progressPercent ?? 0}%</span>
+                            </div>
+                            <ProgressBar value={project.progressPercent} />
+                            <div className="project-foot"><span>Expected completion</span><strong>{formatDate(project.expectedCompletionDate)}</strong></div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : <EmptyState title="No active projects" detail="Your project updates will show here." />}
+                  </section>
+                  <section className="panel review-panel">
+                    <PanelHeading title="Ready for your review" subtitle="Deliverables waiting for your feedback." />
+                    {data.deliverablesAwaitingYourReview?.length ? (
+                      <div className="compact-list">
+                        {data.deliverablesAwaitingYourReview.slice(0, 5).map((item) => (
+                          <div className="compact-row" key={item.id}>
+                            <span className="file-mark">D</span>
+                            <div><strong>{item.title}</strong><span>{item.projectTitle || "Project"}</span></div>
+                            <span className="status-pill status-review">{label(item.status)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : <EmptyState title="Nothing to review" detail="We’ll let you know when a deliverable is ready." />}
+                  </section>
+                  <PendingModules modules={data.pendingModules} />
+                </div>
+              </>
+            );
+          }
+
+          function ClientOrganisation({ token }) {
+            const [state, setState] = useState({ status: "loading", data: null, error: "" });
+            const [retryCount, setRetryCount] = useState(0);
+            useEffect(() => {
+              const controller = new AbortController();
+              apiRequest("/client/organisation", { token, signal: controller.signal })
+                .then((result) => setState({ status: "ready", data: result.data, error: "" }))
+                .catch((error) => {
+                  if (!controller.signal.aborted) setState({ status: "error", data: null, error: error.message });
+                });
+              return () => controller.abort();
+            }, [retryCount, token]);
+
+            if (state.status === "loading") return <PageLoading />;
+            if (state.status === "error") return <ErrorPanel message={state.error} onRetry={() => setRetryCount((count) => count + 1)} />;
+
+            const organisation = state.data;
+            return (
+              <>
+                <PageHeading eyebrow="YOUR ACCOUNT" title="My organisation" subtitle="The organisation connected to your Beaumont account." />
+                <section className="panel organisation-card">
+                  <div className="organisation-monogram">{initials(organisation.name)}</div>
+                  <div className="organisation-details">
+                    <div className="organisation-title"><h2>{organisation.name}</h2><span className={`status-pill status-${organisation.status}`}>{label(organisation.status)}</span></div>
+                    <p>Your organisation profile is managed by your Beaumont contact.</p>
                   </div>
-                  <ProgressBar value={project.progressPercent} />
-                  <div className="project-foot"><span>Expected completion</span><strong>{formatDate(project.expectedCompletionDate)}</strong></div>
-                </div>
-              ))}
-            </div>
-          ) : <EmptyState title="No active projects" detail="Your project updates will show here." />}
-        </section>
-        <section className="panel review-panel">
-          <PanelHeading title="Ready for your review" subtitle="Deliverables waiting for your feedback." />
-          {data.deliverablesAwaitingYourReview?.length ? (
-            <div className="compact-list">
-              {data.deliverablesAwaitingYourReview.slice(0, 5).map((item) => (
-                <div className="compact-row" key={item.id}>
-                  <span className="file-mark">D</span>
-                  <div><strong>{item.title}</strong><span>{item.projectTitle || "Project"}</span></div>
-                  <span className="status-pill status-review">{label(item.status)}</span>
-                </div>
-              ))}
-            </div>
-          ) : <EmptyState title="Nothing to review" detail="We’ll let you know when a deliverable is ready." />}
-        </section>
-        <PendingModules modules={data.pendingModules} />
-      </div>
-    </>
-  );
-}
+                </section>
+              </>
+            );
+          }
 
-function ClientOrganisation({ token }) {
-  const [state, setState] = useState({ status: "loading", data: null, error: "" });
-  const [retryCount, setRetryCount] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    apiRequest("/client/organisation", { token, signal: controller.signal })
-      .then((result) => setState({ status: "ready", data: result.data, error: "" }))
-      .catch((error) => {
-        if (!controller.signal.aborted) setState({ status: "error", data: null, error: error.message });
-      });
-    return () => controller.abort();
-  }, [retryCount, token]);
+          function ResourcePage({ title, subtitle, token, path, columns }) {
+            const [state, setState] = useState({ status: "loading", rows: [], error: "" });
+            const [retryCount, setRetryCount] = useState(0);
 
-  if (state.status === "loading") return <PageLoading />;
-  if (state.status === "error") return <ErrorPanel message={state.error} onRetry={() => setRetryCount((count) => count + 1)} />;
+            useEffect(() => {
+              const controller = new AbortController();
+              apiRequest(path, { token, signal: controller.signal })
+                .then((result) => {
+                  if (!Array.isArray(result?.data)) {
+                    throw new Error("The server returned an unexpected list response.");
+                  }
+                  setState({ status: "ready", rows: result.data, error: "" });
+                })
+                .catch((error) => {
+                  if (!controller.signal.aborted) setState({ status: "error", rows: [], error: error.message });
+                });
+              return () => controller.abort();
+            }, [path, retryCount, token]);
 
-  const organisation = state.data;
-  return (
-    <>
-      <PageHeading eyebrow="YOUR ACCOUNT" title="My organisation" subtitle="The organisation connected to your Beaumont account." />
-      <section className="panel organisation-card">
-        <div className="organisation-monogram">{initials(organisation.name)}</div>
-        <div className="organisation-details">
-          <div className="organisation-title"><h2>{organisation.name}</h2><span className={`status-pill status-${organisation.status}`}>{label(organisation.status)}</span></div>
-          <p>Your organisation profile is managed by your Beaumont contact.</p>
-        </div>
-      </section>
-    </>
-  );
-}
+            return (
+              <>
+                <PageHeading eyebrow="WORKSPACE" title={title} subtitle={subtitle} />
+                <section className="panel table-panel">
+                  {state.status === "loading" && <PageLoading compact />}
+                  {state.status === "error" && <ErrorPanel message={state.error} onRetry={() => setRetryCount((count) => count + 1)} />}
+                  {state.status === "ready" && (state.rows.length ? (
+                    <div className="table-scroll">
+                      <table>
+                        <thead><tr>{columns.map((column) => <th key={column.key}>{column.title}</th>)}</tr></thead>
+                        <tbody>
+                          {state.rows.map((row) => (
+                            <tr key={row.id}>
+                              {columns.map((column) => (
+                                <td key={column.key} className={column.strong ? "cell-strong" : ""}>
+                                  {column.badge ? (
+                                    <span className={`status-pill status-${row[column.key]}`}>{label(row[column.key] || "Unknown")}</span>
+                                  ) : column.progress ? (
+                                    <div className="table-progress"><ProgressBar value={row[column.key]} /><span>{row[column.key] ?? 0}%</span></div>
+                                  ) : column.date ? (
+                                    formatDate(row[column.key])
+                                  ) : (
+                                    row[column.key] || "—"
+                                  )}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : <EmptyState title={`No ${title.toLowerCase()} to show`} detail="When records are available, they’ll appear here." />)}
+                </section>
+              </>
+            );
+          }
 
-function ResourcePage({ title, subtitle, token, path, columns }) {
-  const [state, setState] = useState({ status: "loading", rows: [], error: "" });
-  const [retryCount, setRetryCount] = useState(0);
+          function PageHeading({ eyebrow, title, subtitle }) {
+            return (
+              <div className="page-heading">
+                <span className="eyebrow">{eyebrow}</span>
+                <h1>{title}</h1>
+                <p>{subtitle}</p>
+              </div>
+            );
+          }
 
-  useEffect(() => {
-    const controller = new AbortController();
-    apiRequest(path, { token, signal: controller.signal })
-      .then((result) => {
-        if (!Array.isArray(result?.data)) {
-          throw new Error("The server returned an unexpected list response.");
-        }
-        setState({ status: "ready", rows: result.data, error: "" });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) setState({ status: "error", rows: [], error: error.message });
-      });
-    return () => controller.abort();
-  }, [path, retryCount, token]);
-
-  return (
-    <>
-      <PageHeading eyebrow="WORKSPACE" title={title} subtitle={subtitle} />
-      <section className="panel table-panel">
-        {state.status === "loading" && <PageLoading compact />}
-        {state.status === "error" && <ErrorPanel message={state.error} onRetry={() => setRetryCount((count) => count + 1)} />}
-        {state.status === "ready" && (state.rows.length ? (
-          <div className="table-scroll">
-            <table>
-              <thead><tr>{columns.map((column) => <th key={column.key}>{column.title}</th>)}</tr></thead>
-              <tbody>
-                {state.rows.map((row) => (
-                  <tr key={row.id}>
-                    {columns.map((column) => (
-                      <td key={column.key} className={column.strong ? "cell-strong" : ""}>
-                        {column.badge ? (
-                          <span className={`status-pill status-${row[column.key]}`}>{label(row[column.key] || "Unknown")}</span>
-                        ) : column.progress ? (
-                          <div className="table-progress"><ProgressBar value={row[column.key]} /><span>{row[column.key] ?? 0}%</span></div>
-                        ) : column.date ? (
-                          formatDate(row[column.key])
-                        ) : (
-                          row[column.key] || "—"
-                        )}
-                      </td>
-                    ))}
-                  </tr>
+          function StatGrid({ stats }) {
+            return (
+              <div className={`stat-grid stat-grid-${stats.length}`}>
+                {stats.map((stat) => (
+                  <article className="stat-card" key={stat.label}>
+                    <div className={`stat-icon stat-icon-${stat.tone}`}><span /></div>
+                    <span className="stat-label">{stat.label}</span>
+                    <strong className="stat-value">{stat.value}</strong>
+                    <span className="stat-note">{stat.note}</span>
+                  </article>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        ) : <EmptyState title={`No ${title.toLowerCase()} to show`} detail="When records are available, they’ll appear here." />)}
-      </section>
-    </>
-  );
-}
+              </div>
+            );
+          }
 
-function PageHeading({ eyebrow, title, subtitle }) {
-  return (
-    <div className="page-heading">
-      <span className="eyebrow">{eyebrow}</span>
-      <h1>{title}</h1>
-      <p>{subtitle}</p>
-    </div>
-  );
-}
+          function PanelHeading({ title, subtitle }) {
+            return <div className="panel-heading"><div><h2>{title}</h2><p>{subtitle}</p></div><span className="panel-dots">···</span></div>;
+          }
 
-function StatGrid({ stats }) {
-  return (
-    <div className={`stat-grid stat-grid-${stats.length}`}>
-      {stats.map((stat) => (
-        <article className="stat-card" key={stat.label}>
-          <div className={`stat-icon stat-icon-${stat.tone}`}><span /></div>
-          <span className="stat-label">{stat.label}</span>
-          <strong className="stat-value">{stat.value}</strong>
-          <span className="stat-note">{stat.note}</span>
-        </article>
-      ))}
-    </div>
-  );
-}
+          function PendingModules({ modules = [] }) {
+            if (!modules.length) return null;
+            return (
+              <section className="panel pending-panel">
+                <PanelHeading title="Coming soon" subtitle="More tools are being prepared for your workspace." />
+                <div className="pending-list">
+                  {modules.map((module) => (
+                    <div className="pending-item" key={module}>
+                      <span className="pending-check">✦</span>
+                      <span>{label(module)}</span>
+                      <span className="coming-soon">COMING SOON</span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            );
+          }
 
-function PanelHeading({ title, subtitle }) {
-  return <div className="panel-heading"><div><h2>{title}</h2><p>{subtitle}</p></div><span className="panel-dots">···</span></div>;
-}
+          function ProgressBar({ value = 0 }) {
+            const safeValue = Math.min(100, Math.max(0, Number(value) || 0));
+            return <span className="progress-track"><span className="progress-fill" style={{ width: `${safeValue}%` }} /></span>;
+          }
 
-function PendingModules({ modules = [] }) {
-  if (!modules.length) return null;
-  return (
-    <section className="panel pending-panel">
-      <PanelHeading title="Coming soon" subtitle="More tools are being prepared for your workspace." />
-      <div className="pending-list">
-        {modules.map((module) => (
-          <div className="pending-item" key={module}>
-            <span className="pending-check">✦</span>
-            <span>{label(module)}</span>
-            <span className="coming-soon">COMING SOON</span>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
+          function EmptyState({ title, detail }) {
+            return <div className="empty-state"><span className="empty-mark">—</span><strong>{title}</strong><p>{detail}</p></div>;
+          }
 
-function ProgressBar({ value = 0 }) {
-  const safeValue = Math.min(100, Math.max(0, Number(value) || 0));
-  return <span className="progress-track"><span className="progress-fill" style={{ width: `${safeValue}%` }} /></span>;
-}
+          function PageLoading({ compact = false }) {
+            return <div className={`page-loading ${compact ? "page-loading-compact" : ""}`}><span className="loading-indicator" /><span>Loading your workspace…</span></div>;
+          }
 
-function EmptyState({ title, detail }) {
-  return <div className="empty-state"><span className="empty-mark">—</span><strong>{title}</strong><p>{detail}</p></div>;
-}
+          function ErrorPanel({ message, onRetry }) {
+            return (
+              <div className="alert alert-error resource-error" role="alert">
+                <span>{message}</span>
+                <button className="button button-secondary button-small" onClick={onRetry}>Retry</button>
+              </div>
+            );
+          }
 
-function PageLoading({ compact = false }) {
-  return <div className={`page-loading ${compact ? "page-loading-compact" : ""}`}><span className="loading-indicator" /><span>Loading your workspace…</span></div>;
-}
-
-function ErrorPanel({ message, onRetry }) {
-  return (
-    <div className="alert alert-error resource-error" role="alert">
-      <span>{message}</span>
-      <button className="button button-secondary button-small" onClick={onRetry}>Retry</button>
-    </div>
-  );
-}
-
-export default App;
+          export default App;
