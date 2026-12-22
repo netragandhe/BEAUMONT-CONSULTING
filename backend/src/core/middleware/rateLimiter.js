@@ -24,10 +24,12 @@ function createLimiter({ windowMs, limit, name }) {
   return rateLimit(options);
 }
 
+const authLimit = env.isTest ? 1000 : (env.nodeEnv === 'development' ? 200 : 20);
+
 let authLimiterInstance = createLimiter({
   name: 'auth',
   windowMs: 15 * 60 * 1000,
-  limit: env.isTest ? 1000 : 20,
+  limit: authLimit,
 });
 
 let apiLimiterInstance = createLimiter({
@@ -45,7 +47,7 @@ function configureRateLimitStore(factory) {
   authLimiterInstance = createLimiter({
     name: 'auth',
     windowMs: 15 * 60 * 1000,
-    limit: env.isTest ? 1000 : 20,
+    limit: authLimit,
   });
   apiLimiterInstance = createLimiter({
     name: 'api',

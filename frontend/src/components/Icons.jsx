@@ -49,6 +49,14 @@ export function CloseIcon({ size = 18 }) {
   );
 }
 
+export function CheckIcon({ size = 15 }) {
+  return (
+    <Svg size={size} strokeWidth={2.2}>
+      <polyline points="20 6 9 17 4 12" />
+    </Svg>
+  );
+}
+
 export function PanelLeftCloseIcon({ size = 17 }) {
   return (
     <Svg size={size}>

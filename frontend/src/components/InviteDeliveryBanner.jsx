@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { buildAcceptInviteUrl } from "../api";
+import { CloseIcon } from "./Icons";
 
 function deliverySummary(invite, targetLabel, recipientEmail) {
   const target = recipientEmail ? ` to ${recipientEmail}` : "";
@@ -62,7 +63,7 @@ export default function InviteDeliveryBanner({
         )}
       </div>
       {onDismiss && (
-        <button type="button" aria-label="Dismiss message" onClick={onDismiss}>×</button>
+        <button type="button" aria-label="Dismiss message" onClick={onDismiss}><CloseIcon size={15} /></button>
       )}
     </div>
   );

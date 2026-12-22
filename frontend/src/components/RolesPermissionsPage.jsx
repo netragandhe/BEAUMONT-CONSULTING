@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { apiRequest } from "../api.js";
+import { CheckIcon, CloseIcon } from "./Icons.jsx";
+import { EmptyState, PageHeading, PageLoading } from "./SharedUI.jsx";
 
 function humanizePermission(perm) {
   const parts = String(perm || "").split(".");
@@ -122,18 +124,16 @@ export default function RolesPermissionsPage({ token }) {
   }
 
   return (
-    <div className="page-section">
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">ADMINISTRATION</span>
-          <h1>Roles &amp; permissions</h1>
-          <p className="muted">
-            {canEdit
-              ? "Click any toggle to enable or disable a permission live across the API."
-              : "Live access matrix enforced by the backend API across staff and client roles (Super Admin required to edit)."}
-          </p>
-        </div>
-        {canEdit && (
+    <>
+      <PageHeading
+        eyebrow="ADMINISTRATION"
+        title="Roles & permissions"
+        subtitle={
+          canEdit
+            ? "Click any toggle to enable or disable a permission live across the API."
+            : "Live access matrix enforced by the backend API across staff and client roles (Super Admin required to edit)."
+        }
+        actions={canEdit && (
           <button
             type="button"
             className="button button-secondary"
@@ -143,24 +143,24 @@ export default function RolesPermissionsPage({ token }) {
             {resetting ? "Resetting…" : "Reset to defaults"}
           </button>
         )}
-      </div>
+      />
 
       {notice && (
-        <div className="notice" role="status">
+        <div className="notice module-notice" role="status">
           <span>{notice}</span>
-          <button type="button" aria-label="Dismiss message" onClick={() => setNotice("")}>×</button>
+          <button type="button" aria-label="Dismiss message" onClick={() => setNotice("")}><CloseIcon size={15} /></button>
         </div>
       )}
-      {error && <div className="alert alert-error" role="alert">{error}</div>}
+      {error && <div className="alert alert-error module-notice" role="alert">{error}</div>}
 
-      <div className="panel" style={{ padding: "20px" }}>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", justifyContent: "space-between", alignItems: "center", marginBottom: "18px" }}>
-          <div style={{ display: "flex", gap: "8px" }} role="tablist" aria-label="Role type">
+      <section className="panel module-panel">
+        <div className="roles-toolbar">
+          <div className="tabs-row" role="tablist" aria-label="Role type">
             <button
               type="button"
               role="tab"
               aria-selected={tab === "staff"}
-              className={`button ${tab === "staff" ? "button-primary" : "button-secondary"}`}
+              className={`tab-btn ${tab === "staff" ? "tab-btn-active" : ""}`}
               onClick={() => setTab("staff")}
             >
               Staff roles ({data?.staffRoles?.length || 0})
@@ -169,7 +169,7 @@ export default function RolesPermissionsPage({ token }) {
               type="button"
               role="tab"
               aria-selected={tab === "client"}
-              className={`button ${tab === "client" ? "button-primary" : "button-secondary"}`}
+              className={`tab-btn ${tab === "client" ? "tab-btn-active" : ""}`}
               onClick={() => setTab("client")}
             >
               Client roles ({data?.clientRoles?.length || 0})
@@ -177,123 +177,106 @@ export default function RolesPermissionsPage({ token }) {
           </div>
           <input
             type="search"
+            className="organisation-control roles-search"
             placeholder="Search permission (e.g. org, document, training)..."
+            aria-label="Search permissions"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            style={{ minWidth: "260px", maxWidth: "360px", flex: "1 1 260px", height: "40px", padding: "0 12px", border: "1px solid #dfe4ed", borderRadius: "8px" }}
           />
         </div>
 
         {loading ? (
-          <p className="muted">Loading roles and permissions…</p>
+          <PageLoading compact message="Loading roles and permissions…" />
         ) : (
           <>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "12px", marginBottom: "20px" }}>
+            <div className="roles-card-grid">
               {roles.map((role) => (
-                <div
-                  key={role.key}
-                  style={{ border: "1px solid #e6eaf2", borderRadius: "10px", padding: "14px", background: "#fafbfe" }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-                    <strong style={{ color: "#17233b", fontSize: "14px" }}>{role.label}</strong>
-                    <span className="status-badge" style={{ fontSize: "11px" }}>
+                <div className="roles-summary-card" key={role.key}>
+                  <div className="roles-summary-head">
+                    <strong>{role.label}</strong>
+                    <span className="status-pill">
                       {role.permissions?.length || 0} perms
                     </span>
                   </div>
-                  <div className="muted" style={{ fontSize: "12px", marginTop: "6px" }}>{role.scope}</div>
-                  <code style={{ display: "inline-block", fontSize: "11px", color: "#5d6a82", marginTop: "6px" }}>{role.key}</code>
+                  <div className="roles-summary-scope">{role.scope}</div>
+                  <code className="roles-summary-code">{role.key}</code>
                 </div>
               ))}
             </div>
 
             {groupedPermissions.length === 0 ? (
-              <p className="muted">No permissions match "{search}".</p>
+              <EmptyState title="No matching permissions" detail={`No permissions match "${search}".`} />
             ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table className="data-table" style={{ width: "100%", borderCollapse: "collapse" }}>
-                  <thead>
-                    <tr>
-                      <th style={{ textAlign: "left", padding: "10px 12px", borderBottom: "1px solid #e6eaf2" }}>Permission</th>
-                      {roles.map((role) => (
-                        <th key={role.key} style={{ textAlign: "center", padding: "10px 12px", borderBottom: "1px solid #e6eaf2", whiteSpace: "nowrap" }}>
-                          {role.label}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {groupedPermissions.map(([group, perms]) => (
-                      <React.Fragment key={group}>
-                        <tr>
-                          <td
-                            colSpan={roles.length + 1}
-                            style={{ background: "#f4f6fb", color: "#495670", fontWeight: 700, fontSize: "11px", letterSpacing: "0.06em", textTransform: "uppercase", padding: "8px 12px" }}
-                          >
-                            {group}
-                          </td>
-                        </tr>
-                        {perms.map((perm) => (
-                          <tr key={perm}>
-                            <td style={{ padding: "10px 12px", borderBottom: "1px solid #f0f2f7" }}>
-                              <div style={{ fontWeight: 600, fontSize: "13px", color: "#17233b" }}>{humanizePermission(perm)}</div>
-                              <code style={{ fontSize: "11px", color: "#768198" }}>{perm}</code>
-                            </td>
-                            {roles.map((role) => {
-                              const allowed = (role.permissions || []).includes(perm);
-                              const isLocked = tab === "staff" && role.key === "super_admin" && lockedSet.has(perm);
-                              const cellKey = `${role.key}:${perm}`;
-                              const isBusy = savingKey === cellKey;
-                              const disabled = !canEdit || isLocked || Boolean(savingKey) || resetting;
-
-                              return (
-                                <td key={role.key} style={{ textAlign: "center", padding: "10px 12px", borderBottom: "1px solid #f0f2f7" }}>
-                                  <button
-                                    type="button"
-                                    disabled={disabled}
-                                    onClick={() => togglePermission(role, perm)}
-                                    aria-label={`${role.label} ${perm} ${allowed ? "enabled" : "disabled"}`}
-                                    aria-pressed={allowed}
-                                    title={
-                                      isLocked
-                                        ? "Required core Super Admin permission (locked)"
-                                        : canEdit
-                                          ? `Click to ${allowed ? "disable" : "enable"} for ${role.label}`
-                                          : (allowed ? "Allowed" : "Not allowed")
-                                    }
-                                    style={{
-                                      display: "inline-flex",
-                                      alignItems: "center",
-                                      justifyContent: "center",
-                                      width: "28px",
-                                      height: "28px",
-                                      padding: 0,
-                                      borderRadius: "999px",
-                                      border: allowed ? "1px solid #bbf7d0" : "1px solid #e2e8f0",
-                                      background: allowed ? "#e8f7ee" : "#f8fafc",
-                                      color: allowed ? "#15803d" : "#94a3b8",
-                                      fontWeight: 700,
-                                      fontSize: "13px",
-                                      cursor: disabled ? (isLocked ? "not-allowed" : "default") : "pointer",
-                                      opacity: isBusy ? 0.55 : (isLocked ? 0.85 : 1),
-                                      transition: "transform .12s, background .12s, border-color .12s",
-                                    }}
-                                  >
-                                    {isBusy ? "…" : (allowed ? "✓" : "—")}
-                                  </button>
-                                </td>
-                              );
-                            })}
-                          </tr>
+              <div className="panel table-panel">
+                <div className="table-scroll">
+                  <table className="roles-table">
+                    <thead>
+                      <tr>
+                        <th>Permission</th>
+                        {roles.map((role) => (
+                          <th key={role.key}>{role.label}</th>
                         ))}
-                      </React.Fragment>
-                    ))}
-                  </tbody>
-                </table>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {groupedPermissions.map(([group, perms]) => (
+                        <React.Fragment key={group}>
+                          <tr className="roles-group-row">
+                            <td colSpan={roles.length + 1}>{group}</td>
+                          </tr>
+                          {perms.map((perm) => (
+                            <tr key={perm}>
+                              <td>
+                                <div className="roles-perm-title">{humanizePermission(perm)}</div>
+                                <code className="roles-perm-code">{perm}</code>
+                              </td>
+                              {roles.map((role) => {
+                                const allowed = (role.permissions || []).includes(perm);
+                                const isLocked = tab === "staff" && role.key === "super_admin" && lockedSet.has(perm);
+                                const cellKey = `${role.key}:${perm}`;
+                                const isBusy = savingKey === cellKey;
+                                const disabled = !canEdit || isLocked || Boolean(savingKey) || resetting;
+                                const classes = [
+                                  "roles-toggle",
+                                  allowed ? "roles-toggle-on" : "",
+                                  isLocked ? "roles-toggle-locked" : "",
+                                  isBusy ? "roles-toggle-busy" : "",
+                                ].filter(Boolean).join(" ");
+
+                                return (
+                                  <td key={role.key} className="roles-cell-center">
+                                    <button
+                                      type="button"
+                                      className={classes}
+                                      disabled={disabled}
+                                      onClick={() => togglePermission(role, perm)}
+                                      aria-label={`${role.label} ${perm} ${allowed ? "enabled" : "disabled"}`}
+                                      aria-pressed={allowed}
+                                      title={
+                                        isLocked
+                                          ? "Required core Super Admin permission (locked)"
+                                          : canEdit
+                                            ? `Click to ${allowed ? "disable" : "enable"} for ${role.label}`
+                                            : (allowed ? "Allowed" : "Not allowed")
+                                      }
+                                    >
+                                      {isBusy ? "…" : (allowed ? <CheckIcon size={14} /> : "—")}
+                                    </button>
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </React.Fragment>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </>
         )}
-      </div>
-    </div>
+      </section>
+    </>
   );
 }

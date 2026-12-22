@@ -414,8 +414,9 @@ code {
    -------------------------------------------------------------------------- */
 .login-page {
   display: grid;
-  grid-template-columns: minmax(400px, 1.04fr) minmax(440px, 0.96fr);
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--bg-app);
 }
 
@@ -426,6 +427,7 @@ code {
   justify-content: space-between;
   overflow: hidden;
   min-height: 100vh;
+  min-height: 100dvh;
   padding: var(--space-12) 9%;
   color: var(--text-on-dark);
   background: linear-gradient(155deg, var(--brand-charcoal-deep) 0%, var(--brand-charcoal) 62%, var(--brand-charcoal-mid) 100%);
@@ -824,8 +826,8 @@ code {
 }
 
 .sidebar-brand .brand-subtitle {
-  font-size: 10px;
-  letter-spacing: 0.1em;
+  font-size: var(--text-xs);
+  letter-spacing: 0.08em;
   white-space: nowrap;
 }
 
@@ -1116,6 +1118,7 @@ code {
 /* Main Workspace & Sticky Top Header */
 .portal-main {
   height: 100vh;
+  height: 100dvh;
   overflow-y: auto;
   margin-left: var(--sidebar-width);
   transition: margin-left 260ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -1959,6 +1962,7 @@ code {
   align-items: center;
   justify-content: center;
   min-height: 100vh;
+  min-height: 100dvh;
   gap: var(--space-4);
   background: var(--bg-app);
   color: var(--text-secondary);
@@ -1984,6 +1988,7 @@ code {
 
 .table-scroll {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 table {
@@ -2210,6 +2215,150 @@ tbody tr:hover {
 .docs-main,
 .messages-view {
   min-width: 0;
+}
+
+/* Roles & Permissions Matrix */
+.roles-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--space-5);
+}
+
+.roles-search {
+  min-width: 240px;
+  max-width: 360px;
+  flex: 1 1 240px;
+}
+
+.roles-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+.roles-summary-card {
+  padding: var(--space-4);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.roles-summary-card:hover {
+  border-color: var(--border-secondary);
+  background: var(--bg-card);
+}
+
+.roles-summary-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.roles-summary-head strong {
+  color: var(--text-primary);
+  font-family: var(--font-heading);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.roles-summary-scope {
+  margin-top: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.roles-summary-code {
+  display: inline-block;
+  margin-top: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.roles-table th:not(:first-child),
+.roles-table td.roles-cell-center {
+  text-align: center;
+}
+
+.roles-group-row td {
+  padding: var(--space-2) var(--space-4);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.roles-perm-title {
+  color: var(--text-primary);
+  font-size: var(--text-base-sm);
+  font-weight: 600;
+}
+
+.roles-perm-code {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.roles-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-secondary);
+  background: var(--bg-inset);
+  color: var(--text-muted);
+  font-size: var(--text-base-sm);
+  font-weight: 700;
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.roles-toggle:hover:not(:disabled) {
+  border-color: var(--brand-coral);
+  color: var(--text-primary);
+}
+
+.roles-toggle:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.roles-toggle-on {
+  border-color: var(--status-success-border);
+  background: var(--status-success-bg);
+  color: var(--status-success-fg);
+}
+
+.roles-toggle-on:hover:not(:disabled) {
+  border-color: var(--status-success-fg);
+  color: var(--status-success-fg);
+}
+
+.roles-toggle-locked {
+  opacity: 0.85;
+  cursor: not-allowed;
+}
+
+.roles-toggle-busy {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.roles-toggle:disabled:not(.roles-toggle-locked):not(.roles-toggle-busy) {
+  cursor: default;
 }
 
 .organisation-details {
@@ -2554,7 +2703,7 @@ tbody tr:hover {
 .mfa-recovery-grid,
 .recovery-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
   gap: var(--space-2);
   margin-top: var(--space-4);
 }
@@ -2882,7 +3031,7 @@ tbody tr:hover {
 
 .prefs-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
   gap: var(--space-3);
 }
 
@@ -2934,7 +3083,8 @@ tbody tr:hover {
   }
 }
 
-@media (max-width: 767px) {
+/* Collapse login split-screen before 400+440px crowds iPad portrait (768–860px) */
+@media (max-width: 860px) {
   .login-page {
     display: block;
     background: var(--bg-app);
@@ -2944,6 +3094,7 @@ tbody tr:hover {
   }
   .login-panel {
     min-height: 100vh;
+    min-height: 100dvh;
     padding: var(--space-6) var(--space-4);
   }
   .login-form-wrap {
@@ -2953,6 +3104,15 @@ tbody tr:hover {
     display: flex;
     margin: 0 0 var(--space-6);
   }
+}
+
+@media (max-width: 900px) {
+  .stat-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
   .mobile-nav-backdrop {
     position: fixed;
     inset: var(--header-height) 0 0 0;
@@ -2974,6 +3134,7 @@ tbody tr:hover {
     display: none;
     width: min(288px, 84vw);
     max-height: calc(100vh - var(--header-height));
+    max-height: calc(100dvh - var(--header-height));
     padding: var(--space-4) var(--space-3);
     box-shadow: var(--shadow-lg);
   }
@@ -3012,6 +3173,7 @@ tbody tr:hover {
   .portal-main {
     height: auto;
     min-height: 100vh;
+    min-height: 100dvh;
     overflow-y: visible;
     margin-left: 0;
   }
@@ -3026,8 +3188,37 @@ tbody tr:hover {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    width: 44px;
+    height: 44px;
+  }
+  .bell-button {
     width: 40px;
     height: 40px;
+  }
+  .nav-item {
+    min-height: 42px;
+  }
+  .icon-action-btn,
+  .sidebar-logout-icon-btn,
+  .roles-toggle {
+    width: 38px;
+    height: 38px;
+  }
+  .notice button {
+    width: 36px;
+    height: 36px;
+  }
+  .button {
+    max-width: 100%;
+  }
+  .roles-toolbar .tabs-row {
+    margin-bottom: 0;
+    width: 100%;
+  }
+  .roles-search {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
   }
   .breadcrumbs {
     margin-right: auto;
@@ -3136,5 +3327,36 @@ tbody tr:hover {
   }
   .organisation-row-actions {
     flex-wrap: wrap;
+  }
+  .compact-row,
+  .activity-row {
+    flex-wrap: wrap;
+  }
+  .compact-row .status-pill {
+    margin-left: 0;
+  }
+  .activity-row time {
+    margin-left: 0;
+    width: 100%;
+    padding-left: 46px;
+  }
+  .message-bubble {
+    max-width: 92%;
+  }
+  .mfa-copy-label {
+    min-width: 0;
+    width: 100%;
+  }
+  .page-heading-actions {
+    width: 100%;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  .login-story {
+    padding: var(--space-6) 7%;
+  }
+  .story-copy {
+    padding: var(--space-6) 0;
   }
 }

@@ -495,12 +495,12 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
               </button>
             </form>
           ) : (
-            <form className="login-form" onSubmit={submit}>
+            <form className="login-form" onSubmit={submit} autoComplete="off">
               <label htmlFor="email">Email address</label>
               <input
                 id="email"
                 type="email"
-                autoComplete="username"
+                autoComplete="off"
                 placeholder="you@organisation.com"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
@@ -517,7 +517,7 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
                 <input
                   id="password"
                   type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
+                  autoComplete="new-password"
                   placeholder="Enter your password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
