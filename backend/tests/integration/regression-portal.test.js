@@ -8,7 +8,7 @@
 // - Verifies MySQL migration SQL generation includes all ct_* document tables cleanly.
 // - Documents the honest pending integration state for authorize.js / modules/consulting/index.js.
 
-const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -71,10 +71,10 @@ test('regression: existing core modules work end-to-end with documents migration
   const versionId = docRes.body.data.currentVersionId;
 
   // Helper confirms org ownership for reserved links (logo_document_id / document_version_id).
-  assert.equal(await docRepo.existsInOrg(ctx.db, orgId, docId), true);
-  assert.equal(await docRepo.existsInOrg(ctx.db, ctx.orgs.B.id, docId), false);
-  assert.equal(await docRepo.versionExistsInOrg(ctx.db, orgId, versionId), true);
-  assert.equal(await docRepo.versionExistsInOrg(ctx.db, ctx.orgs.B.id, versionId), false);
+  assert.equal(await docRepo.existsInOrg(null, orgId, docId), true);
+  assert.equal(await docRepo.existsInOrg(null, ctx.orgs.B.id, docId), false);
+  assert.equal(await docRepo.versionExistsInOrg(null, orgId, versionId), true);
+  assert.equal(await docRepo.versionExistsInOrg(null, ctx.orgs.B.id, versionId), false);
 
   // Dashboards and audit logs remain functional.
   const adminDash = await admin.get('/admin/dashboard');
@@ -102,10 +102,9 @@ test('regression: project & deliverable link validation prevents mismatched proj
   assert.equal(res.status, 422);
 });
 
-test('migration: print-migration-sql outputs valid DDL for ct_folders, ct_documents and ct_document_versions', () => {
-  const scriptPath = path.resolve(__dirname, '../../src/scripts/print-migration-sql.js');
-  const sql = execFileSync(process.execPath, [scriptPath], { encoding: 'utf8' });
-  assert.match(sql, /20261221_002_ct_documents\.js/);
+test('migration: the Prisma documents migration has valid DDL for ct_folders, ct_documents and ct_document_versions', () => {
+  const migrationPath = path.resolve(__dirname, '../../prisma/migrations/20261221152500_ct_documents/migration.sql');
+  const sql = fs.readFileSync(migrationPath, 'utf8');
   assert.match(sql, /create table `ct_folders`/i);
   assert.match(sql, /create table `ct_documents`/i);
   assert.match(sql, /create table `ct_document_versions`/i);

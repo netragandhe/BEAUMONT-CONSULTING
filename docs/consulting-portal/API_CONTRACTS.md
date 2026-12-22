@@ -172,7 +172,7 @@ curl -s -X POST localhost:4000/api/consulting/auth/login -H 'Content-Type: appli
 curl -s localhost:4000/api/consulting/client/dashboard -H "Authorization: Bearer $TOKEN"
 ```
 
-Demo accounts come from the development seed (`npm run seed:dev`, refuses to run in production or staging). They all use the password `DemoPassword123`: `superadmin@demo.beaumont.test`, `consultant@demo.beaumont.test`, `admin@abc-care.demo.test` (client admin, ABC), `manager@abc-care.demo.test` (client manager, ABC, one project only), `admin@xyz-health.demo.test` (client admin, XYZ).
+Demo accounts come from the development seed (`npm run db:seed`, refuses to run in production or staging). They all use the password `DemoPassword123`: `superadmin@demo.beaumont.test`, `consultant@demo.beaumont.test`, `admin@abc-care.demo.test` (client admin, ABC), `manager@abc-care.demo.test` (client manager, ABC, one project only), `admin@xyz-health.demo.test` (client admin, XYZ).
 
 ## For Developer 3 (documents)
 
@@ -180,7 +180,7 @@ Don't add document routes to other modules' files. Build `src/modules/consulting
 
 - `authenticate`, `requireUserType`, `attachScope`: applied by the parent `/admin` and `/client` routers, so `req.principal` and `req.scope` are already set.
 - `requirePermission(...)` from `core/middleware/authorize.js`. Ask Developer 1 to add `document.read`, `document.write` and `client.documents.read`/`client.documents.upload` to the permission map. Don't edit it yourself.
-- `applyOrgScope(query, req.scope)` on every query, and `assertOrgInScope(req.scope, orgId)` for any `:orgId` route. Out-of-scope means 404.
+- `orgScope(req.scope, column)` (a parameterised SQL fragment) in every query, and `assertOrgInScope(req.scope, orgId)` for any `:orgId` route. Out-of-scope means 404.
 - For project-linked documents, check the project with `projectRepo.findVisible(req.scope, projectId)`, so client-manager project limits apply.
 - `audit(req, {...}, trx)` for uploads, downloads, deletes and new versions.
 - Use `ct_` table names and add a new migration file. Don't edit `20261221_001_ct_core.js`.

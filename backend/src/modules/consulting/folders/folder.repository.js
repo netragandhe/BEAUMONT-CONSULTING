@@ -1,97 +1,82 @@
 'use strict';
 
-const { getDb } = require('../../../config/database');
-const { applyOrgScope } = require('../../../core/middleware/authorize');
-const { paginate } = require('../../../core/utils');
+const db = require('../../../database/db');
+const { orgScope } = require('../../../core/middleware/authorize');
 const projectRepo = require('../projects/project.repository');
 
+const { sql, empty } = db;
 const T = 'ct_folders';
 
-// '!' as the LIKE escape character: portable across MySQL/MariaDB and SQLite, unlike backslash
-// (which MySQL/MariaDB also interprets as a string escape unless NO_BACKSLASH_ESCAPES is set).
-function escapeLike(input) {
-  return input.replace(/[!%_]/g, (c) => `!${c}`);
-}
-
 /**
- * Folders visible to the caller:
+ * WHERE fragment for folders visible to the caller (alias `f` by default):
  *  - strictly within req.scope organisation IDs
  *  - active (not archived)
  *  - for client_manager: folders without project_id OR linked to a member project
  */
-function visibleFolders(scope, db = getDb()) {
-  const q = applyOrgScope(db(T), scope, `${T}.organisation_id`).whereNull(`${T}.archived_at`);
-  if (scope.restrictToProjectMembership) {
-    const allowedProjects = projectRepo.visibleProjects(scope, db).select('ct_projects.id');
-    q.where((w) => w.whereNull(`${T}.project_id`).orWhereIn(`${T}.project_id`, allowedProjects));
-  }
-  return q;
+function visibleFolderFilter(scope, alias = 'f') {
+  const col = (name) => db.id(`${alias}.${name}`);
+  return db.and(
+    orgScope(scope, `${alias}.organisation_id`),
+    sql`${col('archived_at')} IS NULL`,
+    scope.restrictToProjectMembership
+      ? sql`(${col('project_id')} IS NULL OR ${col('project_id')} IN (${projectRepo.visibleProjectIds(scope)}))`
+      : empty,
+  );
 }
+
+const FOLDER_FROM = sql`ct_folders f
+  LEFT JOIN ct_users u ON u.id = f.created_by
+  LEFT JOIN ct_projects fp ON fp.id = f.project_id`;
+const FOLDER_SELECT = sql`f.*, u.full_name AS created_by_name, fp.title AS project_title`;
 
 async function list(scope, { organisationId, parentId, projectId, search, page, pageSize }) {
-  const q = visibleFolders(scope)
-    .leftJoin('ct_users as u', 'u.id', `${T}.created_by`)
-    .leftJoin('ct_projects as p', 'p.id', `${T}.project_id`)
-    .select(`${T}.*`, 'u.full_name as created_by_name', 'p.title as project_title');
-
-  if (organisationId) q.where(`${T}.organisation_id`, organisationId);
-  if (parentId === 'root') q.whereNull(`${T}.parent_id`);
-  else if (parentId) q.where(`${T}.parent_id`, parentId);
-  if (projectId) q.where(`${T}.project_id`, projectId);
-  if (search) q.whereRaw(`LOWER(${T}.name) LIKE ? ESCAPE '!'`, [`%${escapeLike(search.toLowerCase())}%`]);
-
-  return paginate(q, { page, pageSize }, [{ column: `${T}.name`, order: 'asc' }]);
+  const filter = db.and(
+    visibleFolderFilter(scope),
+    organisationId ? sql`f.organisation_id = ${organisationId}` : empty,
+    parentId === 'root' ? sql`f.parent_id IS NULL` : (parentId ? sql`f.parent_id = ${parentId}` : empty),
+    projectId ? sql`f.project_id = ${projectId}` : empty,
+    search ? sql`LOWER(f.name) LIKE ${db.likeContains(search.toLowerCase())} ESCAPE '!'` : empty,
+  );
+  return db.paginate({ select: FOLDER_SELECT, from: FOLDER_FROM, filter, orderBy: sql`f.name ASC` }, { page, pageSize });
 }
 
-function listAllForOrg(scope, organisationId, db = getDb()) {
-  return visibleFolders(scope, db)
-    .where(`${T}.organisation_id`, organisationId)
-    .leftJoin('ct_users as u', 'u.id', `${T}.created_by`)
-    .leftJoin('ct_projects as p', 'p.id', `${T}.project_id`)
-    .orderBy(`${T}.name`, 'asc')
-    .select(`${T}.*`, 'u.full_name as created_by_name', 'p.title as project_title');
+function listAllForOrg(scope, organisationId, c) {
+  return db.query(sql`SELECT ${FOLDER_SELECT} FROM ${FOLDER_FROM}
+    WHERE ${visibleFolderFilter(scope)} AND f.organisation_id = ${organisationId}
+    ORDER BY f.name ASC`, c);
 }
 
-function findVisible(scope, id, db = getDb()) {
-  return visibleFolders(scope, db)
-    .leftJoin('ct_users as u', 'u.id', `${T}.created_by`)
-    .leftJoin('ct_projects as p', 'p.id', `${T}.project_id`)
-    .where(`${T}.id`, id)
-    .first(`${T}.*`, 'u.full_name as created_by_name', 'p.title as project_title');
+function findVisible(scope, id, c) {
+  return db.first(sql`SELECT ${FOLDER_SELECT} FROM ${FOLDER_FROM}
+    WHERE ${visibleFolderFilter(scope)} AND f.id = ${id} LIMIT 1`, c);
 }
 
-function findInOrgById(db, organisationId, id) {
-  return db(T).where({ id, organisation_id: organisationId }).whereNull('archived_at').first();
+function findInOrgById(c, organisationId, id) {
+  return db.findOne(T, { id, organisation_id: organisationId, archived_at: null }, c);
 }
 
-function findSiblingByName(db, organisationId, parentId, name, excludeId = null) {
-  const q = db(T)
-    .where({ organisation_id: organisationId })
-    .whereNull('archived_at')
-    .whereRaw('LOWER(name) = ?', [name.toLowerCase()]);
-  if (parentId) q.where({ parent_id: parentId });
-  else q.whereNull('parent_id');
-  if (excludeId) q.whereNot({ id: excludeId });
-  return q.first();
+function findSiblingByName(c, organisationId, parentId, name, excludeId = null) {
+  return db.first(sql`SELECT * FROM ct_folders
+    WHERE organisation_id = ${organisationId} AND archived_at IS NULL
+      AND LOWER(name) = ${name.toLowerCase()}
+      AND ${parentId ? sql`parent_id = ${parentId}` : sql`parent_id IS NULL`}
+      ${excludeId ? sql`AND id <> ${excludeId}` : empty}
+    LIMIT 1`, c);
 }
 
-async function countChildren(db, folderId) {
-  const row = await db(T).where({ parent_id: folderId }).whereNull('archived_at').count({ n: '*' }).first();
-  return Number(row?.n ?? 0);
+async function countChildren(c, folderId) {
+  return db.count(T, { parent_id: folderId, archived_at: null }, c);
 }
 
-async function countDocuments(db, folderId, { sharedOnly = false } = {}) {
-  const q = db('ct_documents').where({ folder_id: folderId }).whereNull('archived_at');
-  if (sharedOnly) q.where({ visibility: 'shared' });
-  const row = await q.count({ n: '*' }).first();
-  return Number(row?.n ?? 0);
+async function countDocuments(c, folderId, { sharedOnly = false } = {}) {
+  return db.count('ct_documents', { folder_id: folderId, archived_at: null, visibility: sharedOnly ? 'shared' : undefined }, c);
 }
 
-const insert = (trx, row) => trx(T).insert(row);
-const update = (trx, id, patch) => trx(T).where({ id }).update(patch);
+const insert = (trx, row) => db.insert(T, row, trx);
+const update = (trx, id, patch) => db.update(T, { id }, patch, trx);
 
 module.exports = {
-  visibleFolders,
+  visibleFolderFilter,
   list,
   listAllForOrg,
   findVisible,

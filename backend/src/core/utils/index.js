@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 
 const newId = () => crypto.randomUUID();
 
-/** UTC timestamp in a format both MySQL DATETIME(3) and SQLite accept and sort correctly. */
+/** UTC timestamp 'YYYY-MM-DD HH:MM:SS.mmm' for MySQL DATETIME(3); sorts correctly as text. */
 function nowSql(date = new Date()) {
   return date.toISOString().replace('T', ' ').replace('Z', '');
 }
@@ -48,16 +48,4 @@ function toDto(row, pick) {
   return out;
 }
 
-/** Run a paginated list query. `query` must not already have limit/offset/order applied. */
-async function paginate(query, { page = 1, pageSize = 25 }, orderBy) {
-  const countRow = await query.clone().clearSelect().clearOrder().count({ total: '*' }).first();
-  const total = Number(countRow?.total ?? 0);
-  const rows = await query
-    .clone()
-    .orderBy(orderBy)
-    .limit(pageSize)
-    .offset((page - 1) * pageSize);
-  return { rows, meta: { page, pageSize, total } };
-}
-
-module.exports = { newId, nowSql, todaySql, toIso, randomToken, sha256, compact, toDto, paginate };
+module.exports = { newId, nowSql, todaySql, toIso, randomToken, sha256, compact, toDto };

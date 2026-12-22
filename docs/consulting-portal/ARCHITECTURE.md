@@ -4,7 +4,7 @@
 
 This repository (`BEAUMONT-CONSULTING`) holds the Consulting & Training module only. The existing Beaumont platform's code has not been provided (as of 21 Dec 2026). So this module is built **standalone, in the agreed layout, ready to be merged into the platform later**. Nothing here has been checked against the existing platform's code, auth or database.
 
-Assumed from the brief: Node.js, Express and MySQL. Developer 1 chose Knex (migrations and query builder), Zod (validation), bcrypt and JWT. If the platform turns out to use different tools (for example Sequelize or Prisma, or session cookies), the repository layer and `authenticate.js` are what change. Routes, services, permissions and tests stay the same.
+Assumed from the brief: Node.js, Express and MySQL. The backend uses **Prisma** as its only database library: it owns the schema and migrations (`backend/prisma/`) and runs every query through `src/database/db.js` (parameterised `Prisma.sql` statements). Zod (validation), bcrypt and JWT complete the stack. If the platform turns out to use different tools (for example Sequelize, or session cookies), the repository layer and `authenticate.js` are what change. Routes, services, permissions and tests stay the same.
 
 ## Platform areas
 
@@ -27,7 +27,7 @@ The consulting module never queries tables outside `ct_*`. Care, HR and family d
 
 - **authenticate** verifies the JWT, then reloads the user on every request. Deactivation, archiving and logout therefore take effect immediately. This is the **only** file to change when the platform's own auth is integrated.
 - **attachScope** works out which organisations the caller may touch (see `ROLE_PERMISSIONS.md`).
-- **Repositories** apply the scope inside every query (`applyOrgScope`, `visibleProjects`, `visibleDeliverables`). There's no lookup by ID alone.
+- **Repositories** apply the scope inside every query (`orgScope`, `visibleProjectFilter`, `visibleDeliverableFilter`, `visibleDocumentFilter` and the other `visible…Filter` fragments). There's no lookup by ID alone.
 - **Client routes** never accept an organisation ID. It always comes from the session.
 - **Errors**: out-of-scope records return 404. Unknown errors return a generic 500, with details logged on the server only.
 - **Audit**: administrative changes and logins are written in the same transaction as the change.
@@ -45,14 +45,16 @@ backend/
       middleware/      authenticate.js, authorize.js, validate.js, auditLogger.js, rateLimiter.js
       utils/           ids, timestamps, DTO mapping, pagination
     database/
-      knexfile.js
-      migrations/      20261221_001_ct_core.js
-      seeds/           01_dev_demo.js (development only)
+      db.js            data-access helpers on Prisma Client (query, insert, update, transaction, paginate)
+  prisma/
+    schema.prisma      the schema (36 ct_* tables)
+    migrations/        12 Prisma migrations (the only migrations)
+    seed.js            development demo data (refuses to run in production or staging)
     modules/consulting/
       index.js         mounts every consulting router
       auth/  organisations/  memberships/  staff/  projects/ (incl. milestones)  deliverables/  dashboard/
       documents/ folders/        ← Developer 3
-    scripts/           create-super-admin.js, print-migration-sql.js
+    scripts/           create-super-admin.js, notify-deadlines.js, retention-report.js, backup.js, restore-check.js
   tests/               unit/  integration/  security/  tenant-isolation/  helpers/
 ```
 
@@ -72,5 +74,6 @@ Changes from the proposed tree: `config/database.js` is the only DB entry point 
 - No email delivery for invites or password reset, and no password-reset endpoint yet.
 - Tokens are bearer JWTs held by the frontend. Using httpOnly cookies and CSRF protection depends on how the platform's auth works.
 - The rate-limit store is in memory, so it's only correct for a single instance.
-- Never run against MySQL. Tests use SQLite.
+- Tests run against a separate MySQL/MariaDB database whose name must end in `_test` (default `beaumont_test`); `npm test` applies the Prisma migrations to it first.
+- Prisma cannot set a per-connection `sql_mode`, so strict mode is not forced by the app: it relies on Zod validation and on the server's own setting (MySQL 8 is strict by default). Prisma reads and writes DATETIME values as UTC.
 - Not integrated with the existing platform's auth or users.

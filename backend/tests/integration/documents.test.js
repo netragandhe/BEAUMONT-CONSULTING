@@ -125,7 +125,7 @@ test('documents: authenticated upload records metadata, uploader identity, dates
   assert.ok(!JSON.stringify(res.body).includes(ctx.storageDir));
 
   // Verify the actual file sits under private-storage/<orgId>/<uuid>.pdf with no original filename on disk.
-  const versionRow = await ctx.db('ct_document_versions').where({ id: version1Id }).first();
+  const versionRow = await ctx.db.findOne('ct_document_versions', { id: version1Id });
   assert.ok(versionRow.storage_key.startsWith(`${ctx.orgs.A.id}/`));
   assert.ok(!versionRow.storage_key.includes('Safeguarding'));
   assert.ok(fs.existsSync(path.join(ctx.storageDir, versionRow.storage_key)));
@@ -213,11 +213,11 @@ test('documents: soft-archive hides document, keeps audit & version rows, and al
   assert.equal((await admin.download(`/admin/documents/${documentId}/download`)).status, 404);
 
   // Version rows preserved for retention/auditability.
-  const versions = await ctx.db('ct_document_versions').where({ document_id: documentId });
+  const versions = await ctx.db.findMany('ct_document_versions', { document_id: documentId });
   assert.equal(versions.length, 2);
 
   // Audit log captured full document lifecycle.
-  const actions = (await ctx.db('ct_audit_log').where({ organisation_id: ctx.orgs.A.id }).select('action'))
+  const actions = (await ctx.db.findMany('ct_audit_log', { organisation_id: ctx.orgs.A.id }))
     .map((r) => r.action);
   for (const expected of [
     'folder.created', 'folder.renamed', 'folder.archived',
@@ -289,19 +289,19 @@ test('search escaping: normal, %, _, !, backslash and case-insensitive queries m
     assert.ok(res.body.data.some((d) => d.title === expected), `Doc search "${term}" missed "${expected}"`);
   }
 
-  // Verify SQLite/MySQL-portable ESCAPE '!' appears in generated SQL and uses bindings (no string interpolation).
+  // Verify the portable ESCAPE '!' appears in generated SQL and uses bindings (no string interpolation).
   const captured = [];
   const listener = (query) => captured.push(query);
-  ctx.db.on('query', listener);
+  const stopListening = ctx.onQuery(listener);
   try {
     await admin.get(`/admin/documents?organisationId=${ctx.orgs.A.id}&search=${encodeURIComponent("a'b%c_d!e")}`);
   } finally {
-    ctx.db.off('query', listener);
+    stopListening();
   }
-  const searchSql = captured.find((q) => /LIKE/i.test(q.sql));
+  const searchSql = captured.find((q) => /LIKE/i.test(q.query));
   assert.ok(searchSql, 'Expected a parameterized LIKE query');
-  assert.match(searchSql.sql, /ESCAPE '!'/i);
-  assert.ok(!searchSql.sql.includes("a'b"), 'Untrusted search input must never be concatenated into SQL');
+  assert.match(searchSql.query, /ESCAPE '!'/i);
+  assert.ok(!searchSql.query.includes("a'b"), 'Untrusted search input must never be concatenated into SQL');
 });
 
 test('documents: duplicate original filenames produce separate opaque storage keys without overwrite', async () => {
@@ -320,8 +320,8 @@ test('documents: duplicate original filenames produce separate opaque storage ke
   assert.equal(second.status, 201);
   assert.notEqual(first.body.data.id, second.body.data.id);
 
-  const v1 = await ctx.db('ct_document_versions').where({ id: first.body.data.currentVersionId }).first();
-  const v2 = await ctx.db('ct_document_versions').where({ id: second.body.data.currentVersionId }).first();
+  const v1 = await ctx.db.findOne('ct_document_versions', { id: first.body.data.currentVersionId });
+  const v2 = await ctx.db.findOne('ct_document_versions', { id: second.body.data.currentVersionId });
   assert.notEqual(v1.storage_key, v2.storage_key);
 
   assert.deepEqual((await client.download(`/client/documents/${first.body.data.id}/download`)).body, fixtures.pdf('duplicate-one'));
@@ -354,7 +354,7 @@ test('documents: concurrent uploadVersion requests keep unique append-only versi
   assert.ok(statuses.every((s) => s === 201 || s === 409), `Unexpected statuses: ${statuses}`);
   assert.ok(statuses.includes(201));
 
-  const versions = await ctx.db('ct_document_versions').where({ document_id: docId }).orderBy('version_number', 'asc');
+  const versions = await ctx.db.findMany('ct_document_versions', { document_id: docId }, null, { orderBy: ctx.db.sql`version_number ASC` });
   const nums = versions.map((v) => v.version_number);
   assert.equal(new Set(nums).size, nums.length, 'Version numbers must remain unique');
   const keys = versions.map((v) => v.storage_key);
@@ -381,7 +381,7 @@ test('documents: concurrent uploadVersion requests keep unique append-only versi
 
 test('documents: DB failure after file write rolls back transaction, cleans file, and handles cleanup failure safely', async () => {
   const client = ctx.as('clientAdminA');
-  const docsBefore = Number((await ctx.db('ct_documents').count({ n: '*' }).first()).n);
+  const docsBefore = await ctx.db.count('ct_documents', {});
   const tenantDir = path.join(ctx.storageDir, ctx.orgs.A.id);
   const filesBefore = fs.existsSync(tenantDir) ? fs.readdirSync(tenantDir).length : 0;
 
@@ -399,7 +399,7 @@ test('documents: DB failure after file write rolls back transaction, cleans file
     docRepo.insertVersion = origInsert;
   }
 
-  const docsAfter = Number((await ctx.db('ct_documents').count({ n: '*' }).first()).n);
+  const docsAfter = await ctx.db.count('ct_documents', {});
   const filesAfter = fs.existsSync(tenantDir) ? fs.readdirSync(tenantDir).length : 0;
   assert.equal(docsAfter, docsBefore, 'DB transaction must roll back on failure');
   assert.equal(filesAfter, filesBefore, 'Newly written private file must be deleted on rollback');

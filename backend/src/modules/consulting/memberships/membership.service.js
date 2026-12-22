@@ -6,50 +6,51 @@
  * Callers MUST have already checked that `organisationId` is in the caller's scope.
  */
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
 const { audit } = require('../../../core/middleware/auditLogger');
 const mail = require('../../../core/mail');
 const { newId, nowSql, toDto } = require('../../../core/utils');
 const { createInviteToken, inviteResponse } = require('../auth/token.service');
 
+const { sql, empty } = db;
 const COLUMNS = ['id', 'email', 'full_name', 'job_title', 'phone', 'status', 'role', 'last_login_at', 'created_at'];
 const toApi = (row) => toDto(row, COLUMNS);
 
-function baseQuery(db, organisationId) {
-  return db('ct_memberships as m')
-    .join('ct_users as u', 'u.id', 'm.user_id')
-    .where('m.organisation_id', organisationId)
-    .select('u.id', 'u.email', 'u.full_name', 'u.job_title', 'u.phone', 'u.status', 'u.last_login_at', 'u.created_at',
-      'u.token_version', 'u.password_hash', 'm.role');
+function memberQuery(organisationId, userId) {
+  return sql`
+    SELECT u.id, u.email, u.full_name, u.job_title, u.phone, u.status, u.last_login_at, u.created_at,
+           u.token_version, u.password_hash, m.role
+    FROM ct_memberships m
+    JOIN ct_users u ON u.id = m.user_id
+    WHERE m.organisation_id = ${organisationId}${userId ? sql` AND u.id = ${userId}` : empty}`;
 }
 
 async function list(organisationId) {
-  const rows = await baseQuery(getDb(), organisationId).orderBy('u.full_name');
+  const rows = await db.query(sql`${memberQuery(organisationId)} ORDER BY u.full_name ASC`);
   return rows.map(toApi);
 }
 
 /** 404 when the user is not a member of THIS organisation, whether or not they exist elsewhere. */
-async function findMember(db, organisationId, userId) {
-  const row = await baseQuery(db, organisationId).where('u.id', userId).first();
+async function findMember(trx, organisationId, userId) {
+  const row = await db.first(sql`${memberQuery(organisationId, userId)} LIMIT 1`, trx);
   if (!row) throw AppError.notFound();
   return row;
 }
 
 async function invite(req, organisationId, body) {
-  const db = getDb();
-  if (await db('ct_users').where({ email: body.email }).first('id')) {
+  if (await db.findOne('ct_users', { email: body.email })) {
     // Deliberately generic: an email may belong to a user in another organisation.
     throw AppError.conflict('This email address cannot be invited');
   }
-  const org = await db('ct_organisations').where({ id: organisationId }).first('status');
+  const org = await db.findOne('ct_organisations', { id: organisationId });
   if (!org) throw AppError.notFound();
   if (org.status === 'archived') throw AppError.conflict('Cannot invite users to an archived organisation');
 
   const id = newId();
   const now = nowSql();
   const created = await db.transaction(async (trx) => {
-    await trx('ct_users').insert({
+    await db.insert('ct_users', {
       id,
       email: body.email,
       full_name: body.fullName,
@@ -60,8 +61,8 @@ async function invite(req, organisationId, body) {
       status: 'invited',
       created_at: now,
       updated_at: now,
-    });
-    await trx('ct_memberships').insert({
+    }, trx);
+    await db.insert('ct_memberships', {
       id: newId(),
       organisation_id: organisationId,
       user_id: id,
@@ -69,22 +70,22 @@ async function invite(req, organisationId, body) {
       created_by: req.principal.id,
       created_at: now,
       updated_at: now,
-    });
+    }, trx);
     const token = await createInviteToken(trx, id);
     await audit(req, { action: 'client_user.invited', organisationId, entityType: 'user', entityId: id, metadata: { role: body.role } }, trx);
     return token;
   });
   const sent = await mail.sendInviteEmail({ to: body.email, token: created.raw });
-  return { user: toApi(await findMember(db, organisationId, id)), invite: inviteResponse(created, { delivery: sent.transport }) };
+  return { user: toApi(await findMember(null, organisationId, id)), invite: inviteResponse(created, { delivery: sent.transport }) };
 }
 
-async function countActiveAdmins(db, organisationId, exceptUserId) {
-  const row = await db('ct_memberships as m')
-    .join('ct_users as u', 'u.id', 'm.user_id')
-    .where({ 'm.organisation_id': organisationId, 'm.role': 'client_admin', 'u.status': 'active' })
-    .whereNot('u.id', exceptUserId)
-    .count({ n: '*' })
-    .first();
+async function countActiveAdmins(organisationId, exceptUserId) {
+  const row = await db.first(sql`
+    SELECT COUNT(*) AS n
+    FROM ct_memberships m
+    JOIN ct_users u ON u.id = m.user_id
+    WHERE m.organisation_id = ${organisationId} AND m.role = 'client_admin' AND u.status = 'active'
+      AND u.id <> ${exceptUserId}`);
   return Number(row.n);
 }
 
@@ -94,8 +95,7 @@ async function countActiveAdmins(db, organisationId, exceptUserId) {
  * (Beaumont staff are exempt from the last-admin rule so they can always intervene).
  */
 async function update(req, organisationId, userId, body, { side }) {
-  const db = getDb();
-  const member = await findMember(db, organisationId, userId);
+  const member = await findMember(null, organisationId, userId);
 
   if (userId === req.principal.id && (body.role || body.status)) {
     throw AppError.forbidden('You cannot change your own role or status');
@@ -105,7 +105,7 @@ async function update(req, organisationId, userId, body, { side }) {
   }
   const losesAdmin = member.role === 'client_admin' && member.status === 'active'
     && ((body.role && body.role !== 'client_admin') || body.status === 'deactivated');
-  if (side === 'client' && losesAdmin && (await countActiveAdmins(db, organisationId, userId)) === 0) {
+  if (side === 'client' && losesAdmin && (await countActiveAdmins(organisationId, userId)) === 0) {
     throw AppError.conflict('Your organisation must keep at least one active administrator');
   }
 
@@ -117,9 +117,9 @@ async function update(req, organisationId, userId, body, { side }) {
   if (body.status === 'deactivated' || body.role) userPatch.token_version = member.token_version + 1;
 
   await db.transaction(async (trx) => {
-    await trx('ct_users').where({ id: userId }).update(userPatch);
+    await db.update('ct_users', { id: userId }, userPatch, trx);
     if (body.role) {
-      await trx('ct_memberships').where({ user_id: userId, organisation_id: organisationId }).update({ role: body.role, updated_at: nowSql() });
+      await db.update('ct_memberships', { user_id: userId, organisation_id: organisationId }, { role: body.role, updated_at: nowSql() }, trx);
     }
     await audit(req, {
       action: body.status === 'deactivated' ? 'client_user.deactivated' : 'client_user.updated',
@@ -129,12 +129,11 @@ async function update(req, organisationId, userId, body, { side }) {
       metadata: { from: { role: member.role, status: member.status }, to: { role: body.role, status: body.status }, side },
     }, trx);
   });
-  return toApi(await findMember(db, organisationId, userId));
+  return toApi(await findMember(null, organisationId, userId));
 }
 
 async function resendInvite(req, organisationId, userId) {
-  const db = getDb();
-  const member = await findMember(db, organisationId, userId);
+  const member = await findMember(null, organisationId, userId);
   if (member.status !== 'invited') throw AppError.conflict('This user has already accepted their invitation');
   const token = await db.transaction(async (trx) => {
     const t = await createInviteToken(trx, userId);

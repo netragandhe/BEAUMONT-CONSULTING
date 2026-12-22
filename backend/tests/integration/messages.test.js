@@ -131,7 +131,7 @@ test('messages: unauthenticated 401, append-only emoji thread, pagination, unrea
   assert.equal((await ctx.as('clientAdminA').patch(`/client/messages/threads/${orgAThread.id}`, { subject: 'Renamed' })).status, 404);
 
   // Audit entries recorded without leaking message body text.
-  const audits = await ctx.db('ct_audit_log').whereIn('action', ['message.thread_created', 'message.sent']).where('organisation_id', ctx.orgs.A.id);
+  const audits = await ctx.db.findMany('ct_audit_log', { action: ['message.thread_created', 'message.sent'], organisation_id: ctx.orgs.A.id });
   assert.equal(audits.length, 3);
   for (const row of audits) {
     assert.ok(!String(row.metadata || '').includes('Safeguarding'));

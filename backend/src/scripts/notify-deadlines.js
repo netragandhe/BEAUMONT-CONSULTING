@@ -13,7 +13,8 @@
  */
 
 require('../config/environment');
-const { getDb, closeDb } = require('../config/database');
+const { closeDb } = require('../config/database');
+const db = require('../database/db');
 const { todaySql } = require('../core/utils');
 const notificationService = require('../modules/consulting/notifications/notification.service');
 
@@ -26,37 +27,47 @@ function addDaysSql(dateStr, days) {
   return d.toISOString().slice(0, 10);
 }
 
-async function runDeadlineNotifications(db = getDb(), { daysAhead = 3, today = todaySql() } = {}) {
+async function runDeadlineNotifications(tx = null, { daysAhead = 3, today = todaySql() } = {}) {
   const windowEnd = addDaysSql(today, daysAhead);
 
-  const deliverables = await db('ct_deliverables as d')
-    .join('ct_organisations as o', 'o.id', 'd.organisation_id')
-    .whereNot('o.status', 'archived')
-    .whereNotIn('d.status', DONE_DELIVERABLE)
-    .whereNotNull('d.due_date')
-    .whereBetween('d.due_date', [today, windowEnd])
-    .select('d.id', 'd.organisation_id', 'd.project_id', 'd.consultant_id');
+  const deliverables = await db.query(
+    db.sql`
+      SELECT d.id, d.organisation_id, d.project_id, d.consultant_id
+      FROM ct_deliverables d
+      INNER JOIN ct_organisations o ON o.id = d.organisation_id
+      WHERE o.status <> 'archived'
+        AND d.status NOT IN (${db.join(DONE_DELIVERABLE)})
+        AND d.due_date IS NOT NULL
+        AND d.due_date BETWEEN ${today} AND ${windowEnd}
+    `,
+    tx,
+  );
 
-  const actions = await db('ct_actions as a')
-    .join('ct_organisations as o', 'o.id', 'a.organisation_id')
-    .whereNot('o.status', 'archived')
-    .whereIn('a.status', OPEN_ACTION)
-    .whereNotNull('a.due_date')
-    .whereBetween('a.due_date', [today, windowEnd])
-    .select('a.id', 'a.organisation_id', 'a.responsible_user_id');
+  const actions = await db.query(
+    db.sql`
+      SELECT a.id, a.organisation_id, a.responsible_user_id
+      FROM ct_actions a
+      INNER JOIN ct_organisations o ON o.id = a.organisation_id
+      WHERE o.status <> 'archived'
+        AND a.status IN (${db.join(OPEN_ACTION)})
+        AND a.due_date IS NOT NULL
+        AND a.due_date BETWEEN ${today} AND ${windowEnd}
+    `,
+    tx,
+  );
 
   let created = 0;
   let skippedDuplicates = 0;
 
   for (const d of deliverables) {
-    const clientIds = await notificationService.clientRecipientsForOrg(db, d.organisation_id, {
+    const clientIds = await notificationService.clientRecipientsForOrg(tx, d.organisation_id, {
       projectId: d.project_id,
       allowManagerOrgWide: false,
     });
     const staffIds = d.consultant_id
       ? [d.consultant_id]
-      : await notificationService.staffRecipientsForOrg(db, d.organisation_id);
-    const res = await notificationService.notify(db, {
+      : await notificationService.staffRecipientsForOrg(tx, d.organisation_id);
+    const res = await notificationService.notify(tx, {
       userIds: [...staffIds, ...clientIds],
       organisationId: d.organisation_id,
       type: 'deadline.deliverable_due',
@@ -72,8 +83,8 @@ async function runDeadlineNotifications(db = getDb(), { daysAhead = 3, today = t
   for (const a of actions) {
     const userIds = a.responsible_user_id
       ? [a.responsible_user_id]
-      : await notificationService.staffRecipientsForOrg(db, a.organisation_id);
-    const res = await notificationService.notify(db, {
+      : await notificationService.staffRecipientsForOrg(tx, a.organisation_id);
+    const res = await notificationService.notify(tx, {
       userIds,
       organisationId: a.organisation_id,
       type: 'deadline.action_due',
@@ -98,7 +109,7 @@ async function runDeadlineNotifications(db = getDb(), { daysAhead = 3, today = t
 }
 
 async function main() {
-  const result = await runDeadlineNotifications(getDb());
+  const result = await runDeadlineNotifications();
   console.log(JSON.stringify(result, null, 2));
 }
 

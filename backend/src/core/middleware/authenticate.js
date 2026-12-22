@@ -14,7 +14,7 @@
 
 const jwt = require('jsonwebtoken');
 const env = require('../../config/environment');
-const { getDb } = require('../../config/database');
+const db = require('../../database/db');
 const AppError = require('../errors/AppError');
 
 const JWT_ALGORITHM = 'HS256';
@@ -60,8 +60,7 @@ function isStaffMfaRequired() {
 
 /** Build the principal every route and repository relies on. Returns null when the user may not act. */
 async function loadPrincipal(userId) {
-  const db = getDb();
-  const user = await db('ct_users').where({ id: userId }).first();
+  const user = await db.findOne('ct_users', { id: userId });
   if (!user || user.status !== 'active') return null;
 
   const principal = {
@@ -80,11 +79,12 @@ async function loadPrincipal(userId) {
     if (!user.staff_role) return null;
     principal.staffRole = user.staff_role;
   } else if (user.user_type === 'client') {
-    const membership = await db('ct_memberships')
-      .join('ct_organisations', 'ct_organisations.id', 'ct_memberships.organisation_id')
-      .where('ct_memberships.user_id', user.id)
-      .select('ct_memberships.organisation_id', 'ct_memberships.role', 'ct_organisations.status as org_status')
-      .first();
+    const membership = await db.first(db.sql`
+      SELECT m.organisation_id, m.role, o.status AS org_status
+      FROM ct_memberships m
+      JOIN ct_organisations o ON o.id = m.organisation_id
+      WHERE m.user_id = ${user.id}
+      LIMIT 1`);
     // A client without an organisation, or whose organisation is archived, cannot use the portal.
     if (!membership || membership.org_status === 'archived') return null;
     principal.clientRole = membership.role;

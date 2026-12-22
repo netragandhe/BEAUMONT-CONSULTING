@@ -9,7 +9,8 @@
  * Refuses to run if a super admin already exists. Inserts one row into ct_users; touches nothing else.
  */
 
-const { getDb, closeDb } = require('../config/database');
+const { closeDb } = require('../config/database');
+const db = require('../database/db');
 const { hashPassword } = require('../modules/consulting/auth/auth.service');
 const { newId, nowSql } = require('../core/utils');
 
@@ -20,13 +21,12 @@ async function main() {
   if (!email || !fullName || password.length < 12) {
     throw new Error('Set CT_ADMIN_EMAIL, CT_ADMIN_NAME and CT_ADMIN_PASSWORD (at least 12 characters)');
   }
-  const db = getDb();
-  if (await db('ct_users').where({ user_type: 'staff', staff_role: 'super_admin' }).first('id')) {
+  if (await db.findOne('ct_users', { user_type: 'staff', staff_role: 'super_admin' })) {
     throw new Error('A super admin already exists; create further staff through the API');
   }
-  if (await db('ct_users').where({ email }).first('id')) throw new Error('A user with this email already exists');
+  if (await db.findOne('ct_users', { email })) throw new Error('A user with this email already exists');
   const now = nowSql();
-  await db('ct_users').insert({
+  await db.insert('ct_users', {
     id: newId(),
     email,
     full_name: fullName,

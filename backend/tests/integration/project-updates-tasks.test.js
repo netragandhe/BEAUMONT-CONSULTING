@@ -79,7 +79,7 @@ test('project updates: append-only, transactional progress_percent sync, and cli
   assert.ok(updateB1.id);
 
   // Audit recorded.
-  const actions = (await ctx.db('ct_audit_log').where({ entity_id: ctx.projects.A1.id }).select('action')).map((r) => r.action);
+  const actions = (await ctx.db.findMany('ct_audit_log', { entity_id: ctx.projects.A1.id })).map((r) => r.action);
   assert.ok(actions.includes('project.update_posted'));
 });
 

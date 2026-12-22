@@ -1,7 +1,7 @@
 'use strict';
 
 const bcrypt = require('bcryptjs');
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
 const {
   signAccessToken,
@@ -25,18 +25,17 @@ const MIN_FORGOT_PASSWORD_MS = 100;
 // Compared against when the email is unknown, so response time does not reveal which emails exist.
 const DUMMY_HASH = bcrypt.hashSync('dummy-password-for-timing-only', BCRYPT_ROUNDS);
 
-function supportsRowLock(trx) {
-  const dialect = trx?.client?.config?.client;
-  return dialect === 'mysql' || dialect === 'mysql2';
-}
-
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const hashPassword = (plain) => bcrypt.hash(plain, BCRYPT_ROUNDS);
 
+const findUserByEmail = (email) => db.first(db.sql`SELECT * FROM ct_users WHERE LOWER(email) = ${String(email).toLowerCase()} LIMIT 1`);
+
+/** Read the user row and lock it until the transaction ends. */
+const lockUser = (trx, userId) => db.findOne('ct_users', { id: userId }, trx, { forUpdate: true });
+
 async function login(req, email, password) {
-  const db = getDb();
-  const user = await db('ct_users').whereRaw('LOWER(email) = ?', [email.toLowerCase()]).first();
+  const user = await findUserByEmail(email);
   const passwordOk = await bcrypt.compare(password, user?.password_hash || DUMMY_HASH);
   const invalid = AppError.unauthenticated('Invalid email or password');
 
@@ -57,7 +56,7 @@ async function login(req, email, password) {
       patch.locked_until = nowSql(new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000));
       patch.failed_login_count = 0;
     }
-    await db('ct_users').where({ id: user.id }).update(patch);
+    await db.update('ct_users', { id: user.id }, patch);
     await audit(req, { action: 'auth.login_failed', entityType: 'user', entityId: user.id, metadata: { reason: 'bad_password' } });
     throw invalid;
   }
@@ -74,7 +73,7 @@ async function login(req, email, password) {
     return { mfaRequired: true, mfaToken: signMfaPendingToken(user), expiresIn: 300 };
   }
 
-  await db('ct_users').where({ id: user.id }).update({
+  await db.update('ct_users', { id: user.id }, {
     failed_login_count: 0,
     locked_until: null,
     last_login_at: nowSql(),
@@ -90,7 +89,7 @@ async function login(req, email, password) {
 async function describe(principal) {
   let organisation = null;
   if (principal.organisationId) {
-    const org = await getDb()('ct_organisations').where({ id: principal.organisationId }).first('id', 'name', 'status');
+    const org = await db.findOne('ct_organisations', { id: principal.organisationId });
     organisation = org ? { id: org.id, name: org.name, status: org.status } : null;
   }
   return {
@@ -108,22 +107,21 @@ async function describe(principal) {
 }
 
 async function acceptInvite(req, rawToken, password) {
-  const db = getDb();
   const result = await db.transaction(async (trx) => {
-    const token = await trx('ct_user_tokens').where({ token_hash: sha256(rawToken), purpose: 'invite' }).first();
+    const token = await db.findOne('ct_user_tokens', { token_hash: sha256(rawToken), purpose: 'invite' }, trx, { forUpdate: true });
     if (!token || token.used_at || token.expires_at < nowSql()) {
       throw AppError.badRequest('This invitation link is invalid or has expired');
     }
-    const user = await trx('ct_users').where({ id: token.user_id }).first();
+    const user = await lockUser(trx, token.user_id);
     if (!user || user.status !== 'invited') throw AppError.badRequest('This invitation link is invalid or has expired');
 
-    await trx('ct_users').where({ id: user.id }).update({
+    await db.update('ct_users', { id: user.id }, {
       password_hash: await hashPassword(password),
       status: 'active',
       token_version: user.token_version + 1,
       updated_at: nowSql(),
-    });
-    await trx('ct_user_tokens').where({ id: token.id }).update({ used_at: nowSql() });
+    }, trx);
+    await db.update('ct_user_tokens', { id: token.id }, { used_at: nowSql() }, trx);
     return user;
   });
   await audit(req, { action: 'auth.invite_accepted', entityType: 'user', entityId: result.id });
@@ -132,9 +130,8 @@ async function acceptInvite(req, rawToken, password) {
 
 async function forgotPassword(req, email) {
   const startedAt = Date.now();
-  const db = getDb();
   const normalized = email.trim().toLowerCase();
-  const user = await db('ct_users').whereRaw('LOWER(email) = ?', [normalized]).first('id', 'email', 'status');
+  const user = await findUserByEmail(normalized);
 
   let resetToken = null;
   let recipientEmail = null;
@@ -174,37 +171,31 @@ async function forgotPassword(req, email) {
 }
 
 async function resetPassword(req, rawToken, password) {
-  const db = getDb();
   const tokenHash = sha256(rawToken);
   const now = nowSql();
 
   const updatedUser = await db.transaction(async (trx) => {
-    const q = trx('ct_user_tokens').where({ token_hash: tokenHash, purpose: 'password_reset' });
-    if (supportsRowLock(trx)) q.forUpdate();
-    const token = await q.first();
+    const token = await db.findOne('ct_user_tokens', { token_hash: tokenHash, purpose: 'password_reset' }, trx, { forUpdate: true });
 
     if (!token || token.used_at || token.expires_at < now) {
       throw AppError.badRequest('This password reset link is invalid or has expired');
     }
 
-    const user = await trx('ct_users').where({ id: token.user_id }).first('id', 'status', 'token_version');
+    const user = await lockUser(trx, token.user_id);
     if (!user || user.status !== 'active') {
       throw AppError.badRequest('This password reset link is invalid or has expired');
     }
 
     // Single use: mark this token used and invalidate any other open reset tokens for this user.
-    await trx('ct_user_tokens')
-      .where({ user_id: user.id, purpose: 'password_reset' })
-      .whereNull('used_at')
-      .update({ used_at: now });
+    await db.update('ct_user_tokens', { user_id: user.id, purpose: 'password_reset', used_at: null }, { used_at: now }, trx);
 
-    await trx('ct_users').where({ id: user.id }).update({
+    await db.update('ct_users', { id: user.id }, {
       password_hash: await hashPassword(password),
       token_version: user.token_version + 1,
       failed_login_count: 0,
       locked_until: null,
       updated_at: now,
-    });
+    }, trx);
 
     await audit(req, { action: 'auth.password_reset_completed', entityType: 'user', entityId: user.id }, trx);
     return user;
@@ -215,14 +206,14 @@ async function resetPassword(req, rawToken, password) {
 
 async function insertRecoveryCodes(trx, userId) {
   const now = nowSql();
-  await trx('ct_mfa_recovery_codes').where({ user_id: userId }).whereNull('used_at').update({ used_at: now });
+  await db.update('ct_mfa_recovery_codes', { user_id: userId, used_at: null }, { used_at: now }, trx);
   const codes = mfa.generateRecoveryCodes();
-  await trx('ct_mfa_recovery_codes').insert(codes.map((code) => ({
+  await db.insert('ct_mfa_recovery_codes', codes.map((code) => ({
     id: newId(),
     user_id: userId,
     code_hash: mfa.hashRecoveryCode(code),
     used_at: null,
-  })));
+  })), trx);
   return codes;
 }
 
@@ -234,12 +225,9 @@ async function consumeMfaCode(trx, user, code) {
   const normalized = mfa.normalizeRecoveryCode(code);
   if (normalized.length >= 8) {
     const codeHash = mfa.hashRecoveryCode(code);
-    const recovery = await trx('ct_mfa_recovery_codes')
-      .where({ user_id: user.id, code_hash: codeHash })
-      .whereNull('used_at')
-      .first('id');
+    const recovery = await db.findOne('ct_mfa_recovery_codes', { user_id: user.id, code_hash: codeHash, used_at: null }, trx, { forUpdate: true });
     if (recovery) {
-      await trx('ct_mfa_recovery_codes').where({ id: recovery.id }).update({ used_at: nowSql() });
+      await db.update('ct_mfa_recovery_codes', { id: recovery.id }, { used_at: nowSql() }, trx);
       return { valid: true, usedRecoveryCode: true };
     }
   }
@@ -255,7 +243,7 @@ async function recordFailedMfaAttempt(trx, req, user, action) {
     patch.failed_login_count = 0;
     locked = true;
   }
-  await trx('ct_users').where({ id: user.id }).update(patch);
+  await db.update('ct_users', { id: user.id }, patch, trx);
   await audit(req, {
     action,
     organisationId: req.principal?.organisationId ?? null,
@@ -267,19 +255,16 @@ async function recordFailedMfaAttempt(trx, req, user, action) {
 }
 
 async function setupMfa(req) {
-  const db = getDb();
   const secret = mfa.generateTotpSecret();
   const encrypted = mfa.encryptSecret(secret);
   const now = nowSql();
 
   await db.transaction(async (trx) => {
-    const q = trx('ct_users').where({ id: req.principal.id });
-    if (supportsRowLock(trx)) q.forUpdate();
-    const user = await q.first('id', 'email', 'mfa_enabled_at');
+    const user = await lockUser(trx, req.principal.id);
     if (!user) throw AppError.unauthenticated();
     if (user.mfa_enabled_at) throw AppError.conflict('MFA is already enabled for this account');
 
-    await trx('ct_users').where({ id: user.id }).update({ mfa_secret_encrypted: encrypted, updated_at: now });
+    await db.update('ct_users', { id: user.id }, { mfa_secret_encrypted: encrypted, updated_at: now }, trx);
     await audit(req, {
       action: 'auth.mfa_setup_started',
       organisationId: req.principal.organisationId,
@@ -294,11 +279,8 @@ async function setupMfa(req) {
 }
 
 async function confirmMfa(req, code) {
-  const db = getDb();
   const outcome = await db.transaction(async (trx) => {
-    const q = trx('ct_users').where({ id: req.principal.id });
-    if (supportsRowLock(trx)) q.forUpdate();
-    const user = await q.first();
+    const user = await lockUser(trx, req.principal.id);
     if (!user) throw AppError.unauthenticated();
     if (user.mfa_enabled_at) throw AppError.conflict('MFA is already enabled for this account');
     if (!user.mfa_secret_encrypted) throw AppError.conflict('Start MFA setup before confirming');
@@ -310,12 +292,12 @@ async function confirmMfa(req, code) {
       return { ok: false, locked };
     }
 
-    await trx('ct_users').where({ id: user.id }).update({
+    await db.update('ct_users', { id: user.id }, {
       mfa_enabled_at: nowSql(),
       failed_login_count: 0,
       locked_until: null,
       updated_at: nowSql(),
-    });
+    }, trx);
     const recoveryCodes = await insertRecoveryCodes(trx, user.id);
     await audit(req, {
       action: 'auth.mfa_enabled',
@@ -340,11 +322,8 @@ async function verifyMfa(req, mfaToken, code) {
     throw AppError.unauthenticated('Invalid or expired MFA session');
   }
 
-  const db = getDb();
   const outcome = await db.transaction(async (trx) => {
-    const q = trx('ct_users').where({ id: claims.sub });
-    if (supportsRowLock(trx)) q.forUpdate();
-    const user = await q.first();
+    const user = await lockUser(trx, claims.sub);
     if (!user || user.status !== 'active' || !user.mfa_enabled_at || !user.mfa_secret_encrypted || user.token_version !== claims.tv) {
       return { ok: false, status: 'invalid_session' };
     }
@@ -359,12 +338,12 @@ async function verifyMfa(req, mfaToken, code) {
       return { ok: false, status: locked ? 'locked' : 'invalid_code' };
     }
 
-    await trx('ct_users').where({ id: user.id }).update({
+    await db.update('ct_users', { id: user.id }, {
       failed_login_count: 0,
       locked_until: null,
       last_login_at: nowSql(),
       updated_at: nowSql(),
-    });
+    }, trx);
     return { ok: true, user, usedRecoveryCode: check.usedRecoveryCode };
   });
 
@@ -388,11 +367,8 @@ async function verifyMfa(req, mfaToken, code) {
 }
 
 async function disableMfa(req, password, code) {
-  const db = getDb();
   const outcome = await db.transaction(async (trx) => {
-    const q = trx('ct_users').where({ id: req.principal.id });
-    if (supportsRowLock(trx)) q.forUpdate();
-    const user = await q.first();
+    const user = await lockUser(trx, req.principal.id);
     if (!user || !user.password_hash) throw AppError.unauthenticated();
     if (!user.mfa_enabled_at || !user.mfa_secret_encrypted) throw AppError.conflict('MFA is not enabled');
     if (user.locked_until && user.locked_until > nowSql()) return { ok: false, locked: true };
@@ -405,15 +381,15 @@ async function disableMfa(req, password, code) {
     }
 
     const now = nowSql();
-    await trx('ct_mfa_recovery_codes').where({ user_id: user.id }).whereNull('used_at').update({ used_at: now });
-    await trx('ct_users').where({ id: user.id }).update({
+    await db.update('ct_mfa_recovery_codes', { user_id: user.id, used_at: null }, { used_at: now }, trx);
+    await db.update('ct_users', { id: user.id }, {
       mfa_secret_encrypted: null,
       mfa_enabled_at: null,
       failed_login_count: 0,
       locked_until: null,
       token_version: user.token_version + 1,
       updated_at: now,
-    });
+    }, trx);
     await audit(req, {
       action: 'auth.mfa_disabled',
       organisationId: req.principal.organisationId,
@@ -431,11 +407,8 @@ async function disableMfa(req, password, code) {
 }
 
 async function regenerateRecoveryCodes(req, password, code) {
-  const db = getDb();
   const outcome = await db.transaction(async (trx) => {
-    const q = trx('ct_users').where({ id: req.principal.id });
-    if (supportsRowLock(trx)) q.forUpdate();
-    const user = await q.first();
+    const user = await lockUser(trx, req.principal.id);
     if (!user || !user.password_hash) throw AppError.unauthenticated();
     if (!user.mfa_enabled_at || !user.mfa_secret_encrypted) throw AppError.conflict('MFA is not enabled');
     if (user.locked_until && user.locked_until > nowSql()) return { ok: false, locked: true };
@@ -465,7 +438,7 @@ async function regenerateRecoveryCodes(req, password, code) {
 
 /** Revokes every token issued to this user (all devices). */
 async function logoutEverywhere(req) {
-  await getDb()('ct_users').where({ id: req.principal.id }).increment('token_version', 1);
+  await db.increment('ct_users', { id: req.principal.id }, 'token_version', 1);
   await audit(req, { action: 'auth.logout', organisationId: req.principal.organisationId, entityType: 'user', entityId: req.principal.id });
 }
 

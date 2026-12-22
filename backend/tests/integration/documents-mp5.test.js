@@ -66,10 +66,7 @@ function listFilesRecursive(dir) {
 }
 
 async function latestAuditFor(orgId, action) {
-  const row = await ctx.db('ct_audit_log')
-    .where({ organisation_id: orgId, action })
-    .orderBy('created_at', 'desc')
-    .first();
+  const row = await ctx.db.findOne('ct_audit_log', { organisation_id: orgId, action }, null, { orderBy: ctx.db.sql`created_at DESC` });
   return row ? { ...row, metadata: row.metadata ? JSON.parse(row.metadata) : null } : null;
 }
 
@@ -178,8 +175,7 @@ test('upload pipeline: disabled scanner records PENDING (never CLEAN) and REQUIR
   assert.equal(res.status, 201);
   const docId = res.body.data.id;
 
-  const auditRows = await ctx.db('ct_audit_log')
-    .where({ organisation_id: ctx.orgs.A.id, entity_id: docId, action: 'document.uploaded' });
+  const auditRows = await ctx.db.findMany('ct_audit_log', { organisation_id: ctx.orgs.A.id, entity_id: docId, action: 'document.uploaded' });
   assert.equal(auditRows.length, 1);
   const meta = JSON.parse(auditRows[0].metadata);
   assert.equal(meta.avScanStatus, 'PENDING');
@@ -284,13 +280,13 @@ test('retention purge: dry-run default, phrase guard, storage failure handling, 
   // Archive old doc and backdate archived_at beyond retention cutoff
   assert.equal((await ctx.as('admin').delete(`/admin/documents/${oldDocId}`)).status, 204);
   const expiredDate = new Date(Date.now() - 3000 * 24 * 60 * 60 * 1000).toISOString().replace('T', ' ').replace('Z', '');
-  await ctx.db('ct_documents').where({ id: oldDocId }).update({ archived_at: expiredDate });
+  await ctx.db.update('ct_documents', { id: oldDocId }, { archived_at: expiredDate });
 
-  const versionRow = await ctx.db('ct_document_versions').where({ document_id: oldDocId }).first();
+  const versionRow = await ctx.db.findOne('ct_document_versions', { document_id: oldDocId });
   assert.equal(await storage.fileExists(versionRow.storage_key, ctx.orgs.B.id), true);
 
   // 1. Default dry-run never deletes
-  const dry = await runRetentionPurge({ db: ctx.db, organisationId: ctx.orgs.B.id });
+  const dry = await runRetentionPurge({ organisationId: ctx.orgs.B.id });
   assert.equal(dry.mode, 'dry_run');
   assert.equal(dry.eligibleCount, 1);
   assert.equal(dry.purgedCount, 0);
@@ -300,7 +296,6 @@ test('retention purge: dry-run default, phrase guard, storage failure handling, 
   // 2. Wrong confirmation phrase throws without deleting
   await assert.rejects(
     () => runRetentionPurge({
-      db: ctx.db,
       organisationId: ctx.orgs.B.id,
       apply: true,
       confirmPhrase: 'DELETE ALL',
@@ -315,7 +310,6 @@ test('retention purge: dry-run default, phrase guard, storage failure handling, 
     remove: async () => ({ removed: false, errorCode: 'DISK_READONLY' }),
   });
   const failRes = await runRetentionPurge({
-    db: ctx.db,
     organisationId: ctx.orgs.B.id,
     apply: true,
     confirmPhrase: 'PURGE 1 DOCUMENTS',
@@ -323,13 +317,12 @@ test('retention purge: dry-run default, phrase guard, storage failure handling, 
   storage.setStorageDriver(null);
   assert.equal(failRes.failedCount, 1);
   assert.equal(failRes.purgedCount, 0);
-  assert.ok(await ctx.db('ct_documents').where({ id: oldDocId }).first());
+  assert.ok(await ctx.db.findOne('ct_documents', { id: oldDocId }));
   assert.ok(await latestAuditFor(ctx.orgs.B.id, 'document.storage_failed'));
 
   // 4. Confirmed apply deletes file + metadata rows; active doc untouched
   assert.ok(origDriver);
   const applied = await runRetentionPurge({
-    db: ctx.db,
     organisationId: ctx.orgs.B.id,
     apply: true,
     confirmPhrase: 'PURGE 1 DOCUMENTS',
@@ -338,7 +331,7 @@ test('retention purge: dry-run default, phrase guard, storage failure handling, 
   assert.equal(applied.purgedCount, 1);
   assert.equal(applied.failedCount, 0);
   assert.equal(await storage.fileExists(versionRow.storage_key, ctx.orgs.B.id), false);
-  assert.equal(await ctx.db('ct_documents').where({ id: oldDocId }).first(), undefined);
-  assert.ok(await ctx.db('ct_documents').where({ id: activeDoc.body.data.id }).first());
+  assert.equal(await ctx.db.findOne('ct_documents', { id: oldDocId }), undefined);
+  assert.ok(await ctx.db.findOne('ct_documents', { id: activeDoc.body.data.id }));
   assert.ok(await latestAuditFor(ctx.orgs.B.id, 'document.retention_purged'));
 });

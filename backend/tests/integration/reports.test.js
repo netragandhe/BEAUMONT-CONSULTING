@@ -26,8 +26,8 @@ before(async () => {
   const t = nowSql();
 
   // Formula-injection test payloads stored in project / action titles.
-  await ctx.db('ct_projects').where({ id: ctx.projects.A1.id }).update({ title: "=CMD|' /C calc'!A0" });
-  await ctx.db('ct_actions').insert([
+  await ctx.db.update('ct_projects', { id: ctx.projects.A1.id }, { title: "=CMD|' /C calc'!A0" });
+  await ctx.db.insert('ct_actions', [
     {
       id: newId(), organisation_id: ctx.orgs.A.id, project_id: ctx.projects.A1.id,
       title: '+SUM(1,2) action', status: 'open', due_date: todaySql(3), created_at: t, updated_at: t,
@@ -43,28 +43,28 @@ before(async () => {
   ]);
 
   // Seed training sessions, bookings, attendance, and certificate.
-  await ctx.db('ct_staff_assignments').insert({
+  await ctx.db.insert('ct_staff_assignments', {
     id: newId(), organisation_id: ctx.orgs.A.id, user_id: ctx.users.trainer.id, created_at: t,
   });
   const otherTrainerId = newId();
-  await ctx.db('ct_users').insert({
+  await ctx.db.insert('ct_users', {
     id: otherTrainerId, email: 'trainer2@test.example', full_name: 'Other Trainer',
     password_hash: ctx.users.trainer.password_hash, user_type: 'staff', staff_role: 'trainer',
     status: 'active', created_at: t, updated_at: t,
   });
-  await ctx.db('ct_staff_assignments').insert({
+  await ctx.db.insert('ct_staff_assignments', {
     id: newId(), organisation_id: ctx.orgs.A.id, user_id: otherTrainerId, created_at: t,
   });
 
   const courseId = newId();
-  await ctx.db('ct_courses').insert({
+  await ctx.db.insert('ct_courses', {
     id: courseId, title: 'Data Governance', status: 'active', created_at: t, updated_at: t,
   });
 
   trainerASession = newId();
   otherTrainerSession = newId();
   orgBSession = newId();
-  await ctx.db('ct_training_sessions').insert([
+  await ctx.db.insert('ct_training_sessions', [
     { id: trainerASession, organisation_id: ctx.orgs.A.id, course_id: courseId, trainer_id: ctx.users.trainer.id, starts_at: `${todaySql(1)} 09:00:00.000`, status: 'scheduled', created_at: t, updated_at: t },
     { id: otherTrainerSession, organisation_id: ctx.orgs.A.id, course_id: courseId, trainer_id: otherTrainerId, starts_at: `${todaySql(2)} 09:00:00.000`, status: 'scheduled', created_at: t, updated_at: t },
     { id: orgBSession, organisation_id: ctx.orgs.B.id, course_id: courseId, starts_at: `${todaySql(3)} 09:00:00.000`, status: 'scheduled', created_at: t, updated_at: t },
@@ -73,20 +73,20 @@ before(async () => {
   const bA1 = newId();
   const bA2 = newId();
   const bB = newId();
-  await ctx.db('ct_training_bookings').insert([
+  await ctx.db.insert('ct_training_bookings', [
     { id: bA1, organisation_id: ctx.orgs.A.id, session_id: trainerASession, user_id: ctx.users.managerA.id, status: 'booked', created_at: t, updated_at: t },
     { id: bA2, organisation_id: ctx.orgs.A.id, session_id: otherTrainerSession, attendee_name: 'Other Guest', attendee_email: 'g@a.test', status: 'booked', created_at: t, updated_at: t },
     { id: bB, organisation_id: ctx.orgs.B.id, session_id: orgBSession, attendee_name: 'Org B Guest', attendee_email: 'g@b.test', status: 'booked', created_at: t, updated_at: t },
   ]);
-  await ctx.db('ct_attendance').insert({
+  await ctx.db.insert('ct_attendance', {
     id: newId(), organisation_id: ctx.orgs.A.id, booking_id: bA1, attended: true, recorded_by: ctx.users.trainer.id, recorded_at: t,
   });
-  await ctx.db('ct_certificates').insert({
+  await ctx.db.insert('ct_certificates', {
     id: newId(), organisation_id: ctx.orgs.A.id, booking_id: bA1, certificate_number: 'BC-2026-00001', issued_at: t,
   });
 
   // Seed one audit log row in A and one in B for client-activity.
-  await ctx.db('ct_audit_log').insert([
+  await ctx.db.insert('ct_audit_log', [
     { id: newId(), actor_user_id: ctx.users.clientAdminA.id, organisation_id: ctx.orgs.A.id, action: 'test.activity_a', entity_type: 'project', entity_id: ctx.projects.A1.id, created_at: t },
     { id: newId(), actor_user_id: ctx.users.clientAdminB.id, organisation_id: ctx.orgs.B.id, action: 'test.activity_b', entity_type: 'project', entity_id: ctx.projects.B1.id, created_at: t },
   ]);
@@ -169,7 +169,7 @@ test('reports: unauthenticated 401 and all 7 reports return JSON, XLSX, PDF, and
   assert.ok(csvText.includes("'@evil Org B action"));
 
   // Every export is audited.
-  const exportAudits = await ctx.db('ct_audit_log').where({ action: 'report.exported' });
+  const exportAudits = await ctx.db.findMany('ct_audit_log', { action: 'report.exported' });
   assert.equal(exportAudits.length, 3);
 });
 

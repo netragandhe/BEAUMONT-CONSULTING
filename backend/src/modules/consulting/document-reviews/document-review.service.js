@@ -3,12 +3,12 @@
 /**
  * Append-only document version reviews (Developer 1).
  *
- * Calls Developer 3's document.repository.js for visibility/scope without editing any D3 file.
+ * Calls Developer 3's document.repository.js for visibility/scope.
  * Every review, amendment request, review request, and approval binds to ONE specific
  * document_version_id and never mutates or overwrites ct_document_versions rows.
  */
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
 const { hasPermission } = require('../../../core/middleware/authorize');
 const { audit } = require('../../../core/middleware/auditLogger');
@@ -16,6 +16,7 @@ const { newId, nowSql, toDto } = require('../../../core/utils');
 const documentRepo = require('../documents/document.repository');
 const notificationService = require('../notifications/notification.service');
 
+const { sql, empty } = db;
 const T = 'ct_document_reviews';
 const COLUMNS = [
   'id',
@@ -30,83 +31,51 @@ const COLUMNS = [
   'created_at',
 ];
 
-function supportsRowLock(trx) {
-  const dialect = trx?.client?.config?.client;
-  return dialect === 'mysql' || dialect === 'mysql2';
-}
-
 const toApi = (row) => toDto(row, COLUMNS);
 
+const REVIEW_SELECT = sql`
+  SELECT r.id, r.organisation_id, r.document_id, r.document_version_id, v.version_number,
+         r.user_id, u.full_name AS user_name, r.action, r.comment, r.created_at
+  FROM ct_document_reviews r
+  JOIN ct_document_versions v ON v.id = r.document_version_id
+  JOIN ct_users u ON u.id = r.user_id`;
+
 async function lockDocument(trx, documentId, organisationId) {
-  const q = trx('ct_documents')
-    .where({ id: documentId, organisation_id: organisationId })
-    .whereNull('archived_at');
-  if (supportsRowLock(trx)) q.forUpdate();
-  const row = await q.first('id', 'organisation_id', 'visibility', 'project_id');
+  const row = await db.findOne('ct_documents', { id: documentId, organisation_id: organisationId, archived_at: null }, trx, { forUpdate: true });
   if (!row) throw AppError.notFound();
   return row;
 }
 
-async function findVersionOr404(db, documentId, organisationId, versionId) {
-  const version = await db('ct_document_versions')
-    .where({ id: versionId, document_id: documentId, organisation_id: organisationId })
-    .first('id', 'version_number');
+async function findVersionOr404(c, documentId, organisationId, versionId) {
+  const version = await db.findOne('ct_document_versions', { id: versionId, document_id: documentId, organisation_id: organisationId }, c);
   if (!version) throw AppError.notFound();
   return version;
 }
 
 async function list(scope, documentId, { versionId } = {}) {
-  const db = getDb();
-  const doc = await documentRepo.findVisible(scope, documentId, db);
+  const doc = await documentRepo.findVisible(scope, documentId);
   if (!doc) throw AppError.notFound();
 
   if (versionId) {
-    await findVersionOr404(db, documentId, doc.organisation_id, versionId);
+    await findVersionOr404(null, documentId, doc.organisation_id, versionId);
   }
 
-  const q = db(`${T} as r`)
-    .join('ct_document_versions as v', 'v.id', 'r.document_version_id')
-    .join('ct_users as u', 'u.id', 'r.user_id')
-    .where('r.document_id', documentId)
-    .andWhere('r.organisation_id', doc.organisation_id)
-    .orderBy('r.created_at', 'asc')
-    .select(
-      'r.id',
-      'r.organisation_id',
-      'r.document_id',
-      'r.document_version_id',
-      'v.version_number',
-      'r.user_id',
-      'u.full_name as user_name',
-      'r.action',
-      'r.comment',
-      'r.created_at',
-    );
-  if (versionId) q.andWhere('r.document_version_id', versionId);
-
-  const rows = await q;
+  const rows = await db.query(sql`${REVIEW_SELECT}
+    WHERE r.document_id = ${documentId} AND r.organisation_id = ${doc.organisation_id}
+      ${versionId ? sql`AND r.document_version_id = ${versionId}` : empty}
+    ORDER BY r.created_at ASC`);
   return rows.map(toApi);
 }
 
-async function getOne(db, id, organisationId) {
-  const row = await db(`${T} as r`)
-    .join('ct_document_versions as v', 'v.id', 'r.document_version_id')
-    .join('ct_users as u', 'u.id', 'r.user_id')
-    .where('r.id', id)
-    .andWhere('r.organisation_id', organisationId)
-    .first(
-      'r.id',
-      'r.organisation_id',
-      'r.document_id',
-      'r.document_version_id',
-      'v.version_number',
-      'r.user_id',
-      'u.full_name as user_name',
-      'r.action',
-      'r.comment',
-      'r.created_at',
-    );
+async function getOne(id, organisationId) {
+  const row = await db.first(sql`${REVIEW_SELECT} WHERE r.id = ${id} AND r.organisation_id = ${organisationId} LIMIT 1`);
   return toApi(row);
+}
+
+async function hasReviewAction(trx, documentId, versionId, organisationId, action) {
+  return Boolean(await db.findOne(T, {
+    document_id: documentId, document_version_id: versionId, organisation_id: organisationId, action,
+  }, trx));
 }
 
 async function requestReview(req, documentId, versionId, body) {
@@ -114,8 +83,7 @@ async function requestReview(req, documentId, versionId, body) {
     throw AppError.forbidden('Only Beaumont staff may request a document review');
   }
 
-  const db = getDb();
-  const visible = await documentRepo.findVisible(req.scope, documentId, db);
+  const visible = await documentRepo.findVisible(req.scope, documentId);
   if (!visible) throw AppError.notFound();
 
   const reviewId = newId();
@@ -127,14 +95,11 @@ async function requestReview(req, documentId, versionId, body) {
     }
     const version = await findVersionOr404(trx, documentId, doc.organisation_id, versionId);
 
-    const alreadyApproved = await trx(T)
-      .where({ document_id: documentId, document_version_id: versionId, organisation_id: doc.organisation_id, action: 'approved' })
-      .first('id');
-    if (alreadyApproved) {
+    if (await hasReviewAction(trx, documentId, versionId, doc.organisation_id, 'approved')) {
       throw AppError.conflict('This document version has already been approved');
     }
 
-    await trx(T).insert({
+    await db.insert(T, {
       id: reviewId,
       organisation_id: doc.organisation_id,
       document_id: documentId,
@@ -143,7 +108,7 @@ async function requestReview(req, documentId, versionId, body) {
       action: 'review_requested',
       comment: body.comment || null,
       created_at: nowSql(),
-    });
+    }, trx);
 
     await audit(req, {
       action: 'document.review_requested',
@@ -170,7 +135,7 @@ async function requestReview(req, documentId, versionId, body) {
   });
   await notificationService.dispatchEmails(pendingEmails);
 
-  return getOne(db, reviewId, visible.organisation_id);
+  return getOne(reviewId, visible.organisation_id);
 }
 
 async function submitReview(req, documentId, versionId, body) {
@@ -182,8 +147,7 @@ async function submitReview(req, documentId, versionId, body) {
     throw AppError.forbidden('Your role cannot approve document versions');
   }
 
-  const db = getDb();
-  const visible = await documentRepo.findVisible(req.scope, documentId, db);
+  const visible = await documentRepo.findVisible(req.scope, documentId);
   if (!visible) throw AppError.notFound();
 
   const reviewId = newId();
@@ -193,21 +157,15 @@ async function submitReview(req, documentId, versionId, body) {
     const version = await findVersionOr404(trx, documentId, doc.organisation_id, versionId);
 
     if (body.action !== 'comment') {
-      const requested = await trx(T)
-        .where({ document_id: documentId, document_version_id: versionId, organisation_id: doc.organisation_id, action: 'review_requested' })
-        .first('id');
-      if (!requested) {
+      if (!(await hasReviewAction(trx, documentId, versionId, doc.organisation_id, 'review_requested'))) {
         throw AppError.conflict('This document version is not currently awaiting review');
       }
-      const alreadyApproved = await trx(T)
-        .where({ document_id: documentId, document_version_id: versionId, organisation_id: doc.organisation_id, action: 'approved' })
-        .first('id');
-      if (alreadyApproved) {
+      if (await hasReviewAction(trx, documentId, versionId, doc.organisation_id, 'approved')) {
         throw AppError.conflict('This document version has already been approved');
       }
     }
 
-    await trx(T).insert({
+    await db.insert(T, {
       id: reviewId,
       organisation_id: doc.organisation_id,
       document_id: documentId,
@@ -216,7 +174,7 @@ async function submitReview(req, documentId, versionId, body) {
       action: body.action,
       comment: body.comment || null,
       created_at: nowSql(),
-    });
+    }, trx);
 
     await audit(req, {
       action: `document.review_${body.action}`,
@@ -227,7 +185,7 @@ async function submitReview(req, documentId, versionId, body) {
     }, trx);
   });
 
-  return getOne(db, reviewId, visible.organisation_id);
+  return getOne(reviewId, visible.organisation_id);
 }
 
 module.exports = { list, requestReview, submitReview };

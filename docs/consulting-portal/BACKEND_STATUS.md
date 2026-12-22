@@ -3,10 +3,10 @@
 > Last verified: **2026-12-21** (`backend/`, single branch `main`)
 
 ## 1. Stack & Architecture
-- **Runtime:** Node.js `>=20`, Express `5.3.0`, Helmet `9.0.0`, `express-rate-limit` `8.7.6`, Zod `4.6.7`, Knex `3.3.0` + `mysql2` `3.27.0`, `nodemailer` `10.6.10`, `bcryptjs` `3.0.3`, `jsonwebtoken` `9.0.3`, `exceljs` `4.4.0` (with patched overrides for `unzipper`, `uuid`, `glob`), `pdfkit` `0.21.0`.
-- **Schema / Migrations:** Prisma `6.19.3` CLI (devDependency) manages MySQL/MariaDB migrations (`backend/prisma/schema.prisma`, `12` migrations, `36` `ct_*` tables, `97` foreign keys — all `ON DELETE RESTRICT ON UPDATE RESTRICT`). Knex migrations (`backend/src/database/migrations/`) mirror the exact same schema for the SQLite test suite.
-- **Database Session Rules:** `backend/src/database/knexfile.js` sets `sql_mode = 'STRICT_TRANS_TABLES,ONLY_FULL_GROUP_BY,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'` and `time_zone = '+00:00'` on every pooled MySQL connection. All IDs are `VARCHAR(36)`, timestamps are `DATETIME(3)` UTC, and character set is `utf8mb4`.
-- **Tenant Isolation:** Every route checks `requirePermission()` and server-side `req.scope` (`applyOrgScope`). Out-of-scope records return `404`. `/client/*` routes never trust `organisationId` from client input.
+- **Runtime:** Node.js `>=20`, Express `5.3.0`, Helmet `9.0.0`, `express-rate-limit` `8.7.6`, Zod `4.6.7`, Prisma Client `6.19.3` (the only database library; Knex, `mysql2` and `better-sqlite3` removed), `nodemailer` `10.6.10`, `bcryptjs` `3.0.3`, `jsonwebtoken` `9.0.3`, `exceljs` `4.4.0` (with patched overrides for `unzipper`, `uuid`, `glob`), `pdfkit` `0.21.0`.
+- **Schema / Migrations:** Prisma `6.19.3` CLI (devDependency) manages MySQL/MariaDB migrations (`backend/prisma/schema.prisma`, `12` migrations, `36` `ct_*` tables, `97` foreign keys — all `ON DELETE RESTRICT ON UPDATE RESTRICT`). Prisma is the only migrator; the old Knex migrations and seed were removed. Demo data: `npm run db:seed` (`prisma/seed.js`).
+- **Database Session Rules:** all queries go through `backend/src/database/db.js` (parameterised `Prisma.sql`). Prisma cannot set a per-connection `sql_mode`, so strict mode must come from the server setting (MySQL 8 default is strict; local XAMPP MariaDB is currently **not** strict — see `DATABASE_DESIGN.md`). No query uses the database clock; all timestamps are computed in UTC by the app. All IDs are `VARCHAR(36)`, timestamps are `DATETIME(3)` UTC, and character set is `utf8mb4`.
+- **Tenant Isolation:** Every route checks `requirePermission()` and server-side `req.scope` (`orgScope` and the `visible…Filter` SQL fragments). Out-of-scope records return `404`. `/client/*` routes never trust `organisationId` from client input.
 
 ## 2. Completed Modules & Features
 - **Auth, Invites, Password Reset & MFA:** login, lockout (5 failures), session revocation (`token_version`), invite & password-reset emails (hashed single-use tokens in `ct_user_tokens`), TOTP MFA with AES-256-GCM encrypted secrets and recovery codes (`ct_mfa_recovery_codes`), `MFA_REQUIRED_FOR_STAFF` guard.
@@ -29,14 +29,12 @@
 ## 3. Verification Summary (2026-12-21)
 | Area | Result | Notes |
 | :--- | :--- | :--- |
-| Dependencies (`npm install`, `npm ls --depth=0`) | **Ready** | Clean tree, 271 packages, `@prisma/client` in `devDependencies`. |
+| Dependencies (`npm install`, `npm ls --depth=0`) | **Ready** | `@prisma/client` in `dependencies`; `knex`, `mysql2`, `better-sqlite3` removed. Audit rows below predate this change and need re-running. |
 | Runtime Audit (`npm audit --omit=dev`) | **Ready** | `0` vulnerabilities. |
 | Full Audit (`npm audit`) | **Acceptable (Dev-only)** | `4` high dev-only advisories in `prisma@6.19.3` → `@prisma/config` (`deepmerge-ts`, `effect`; fix requires Prisma 7 major upgrade). |
-| SQLite Test Suite (`npm test`) | **Ready** | `128` tests: `127` pass, `0` fail, `1` skipped (Windows `EPERM` symlink check). |
-| MySQL Test Suite (`npm run test:mysql`) | **Not ready** | `beaumont_test` database has not been created yet (requires owner approval). |
+| Test Suite on MySQL (`npm test`) | **Ready** | Runs on `beaumont_test` (MariaDB 10.4 locally) after `prisma migrate deploy`: `148` tests, `145` pass, `0` fail, `3` skipped (2 need `MYSQL_TEST_URL` for MySQL 8.x, 1 Windows `EPERM` symlink check). |
 | Prisma Validate & Migrate Status | **Ready** | Schema valid; `12` migrations, `Database schema is up to date!` (verified prior to local DB stop). |
 | Live DB `_prisma_migrations` & FK Rules | **Partial / Re-check** | `97/97` FKs confirmed `RESTRICT`/`RESTRICT` after `20261221170200_ct_fk_restrict`. Re-verification of `_prisma_migrations.applied_steps_count` hit `ECONNRESET`/`ECONNREFUSED` when local port `3307` stopped; re-run once XAMPP MariaDB is started. |
-| Knex vs Prisma Schema Parity | **Ready** | `36/36` tables match (only parser-format diffs: omitted `NOT NULL` on PKs, `0` vs `false` boolean defaults, and multi-column `ALTER TABLE ct_users` for `mfa_enabled_at` confirmed present in `20261221_007_ct_mfa.js`). |
 | Security Spot Checks | **Ready** | `50/50` unauthenticated routes returned `401`; `8/8` cross-tenant probes returned `404`; unsafe production config refused. |
 | Backup & Restore Scripts | **Ready (unit-tested)** | `10/10` unit tests passed in `tests/unit/backup-restore.test.js`. Live restore-check awaits owner approval to create `beaumont_dev_restore_test`. |
 | Default Folder Templates (§5) | **Blocked (design)** | Waiting on approval to add `ensureInTransaction` to Developer 3's `folder.service.js`. |
@@ -47,7 +45,8 @@ cd backend
 npm install
 npx prisma validate
 npx prisma migrate status
-npm test                       # Full SQLite suite (128 tests)
+npm test                       # Applies Prisma migrations to beaumont_test, then runs all 148 tests
+npm run db:seed                # Development demo data (never in production/staging)
 npm start                      # API server (reads backend/.env, default port 4000/4100)
 ```
 Operational scripts:
@@ -77,4 +76,5 @@ $env:BACKUP_DIR="C:\backups\beaumont"; node src/scripts/restore-check.js
 - [ ] Place `STORAGE_ROOT` and `BACKUP_DIR` outside the repo and web root, with restricted permissions and encryption at rest.
 - [ ] Schedule daily `backup.js`, `notify-deadlines.js`, and periodic `restore-check.js` into a dedicated `*_restore_test` DB.
 - [ ] Confirm RPO/RTO targets and retention period (`RETENTION_USER_DAYS`) with Beaumont.
-- [ ] Create `beaumont_test` and pass `npm run test:mysql` against MySQL 8.0 before launch.
+- [ ] Run `npm test` against a MySQL 8.0 `*_test` database (set `TEST_DATABASE_URL`, and `MYSQL_TEST_URL` for the MySQL 8 checks) before launch.
+- [ ] Set strict `sql_mode` on every server (`STRICT_TRANS_TABLES,ONLY_FULL_GROUP_BY,...`); the app no longer forces it per connection.

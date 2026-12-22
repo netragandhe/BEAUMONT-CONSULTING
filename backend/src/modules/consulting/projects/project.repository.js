@@ -1,63 +1,63 @@
 'use strict';
 
-const { getDb } = require('../../../config/database');
-const { applyOrgScope } = require('../../../core/middleware/authorize');
-const { paginate } = require('../../../core/utils');
+const db = require('../../../database/db');
+const { orgScope } = require('../../../core/middleware/authorize');
 
-const T = 'ct_projects';
+const { sql, empty } = db;
 
 /**
- * Projects visible to the caller: organisation scope, plus project membership for client managers.
- * Every project read in the module goes through here.
+ * WHERE fragment for projects visible to the caller (alias `p` by default): organisation scope, plus
+ * project membership for client managers. Every project read in the module goes through here.
  */
-function visibleProjects(scope, db = getDb()) {
-  const q = applyOrgScope(db(T), scope, `${T}.organisation_id`);
-  if (scope.restrictToProjectMembership) {
-    q.whereExists(function memberOf() {
-      this.select(db.raw('1'))
-        .from('ct_project_members as pm')
-        .whereRaw(`pm.project_id = ${T}.id`)
-        .andWhere('pm.user_id', scope.clientUserId);
-    });
-  }
-  return q;
+function visibleProjectFilter(scope, alias = 'p') {
+  const orgPart = orgScope(scope, `${alias}.organisation_id`);
+  if (!scope.restrictToProjectMembership) return orgPart;
+  return sql`${orgPart} AND EXISTS (
+    SELECT 1 FROM ct_project_members pm
+    WHERE pm.project_id = ${db.id(`${alias}.id`)} AND pm.user_id = ${scope.clientUserId})`;
 }
+
+/** Subquery of visible project ids, for `column IN (${visibleProjectIds(scope)})`. */
+function visibleProjectIds(scope) {
+  return sql`SELECT p.id FROM ct_projects p WHERE ${visibleProjectFilter(scope, 'p')}`;
+}
+
+const PROJECT_FROM = sql`ct_projects p
+  JOIN ct_organisations o ON o.id = p.organisation_id
+  LEFT JOIN ct_users c ON c.id = p.consultant_id`;
+const PROJECT_SELECT = sql`p.*, o.name AS organisation_name, c.full_name AS consultant_name`;
 
 async function list(scope, { page, pageSize, organisationId, status }) {
-  const q = visibleProjects(scope)
-    .join('ct_organisations as o', 'o.id', `${T}.organisation_id`)
-    .leftJoin('ct_users as c', 'c.id', `${T}.consultant_id`)
-    .select(`${T}.*`, 'o.name as organisation_name', 'c.full_name as consultant_name');
-  if (organisationId) q.where(`${T}.organisation_id`, organisationId);
-  if (status) q.where(`${T}.status`, status);
-  return paginate(q, { page, pageSize }, [{ column: `${T}.updated_at`, order: 'desc' }]);
+  const filter = db.and(
+    visibleProjectFilter(scope),
+    organisationId ? sql`p.organisation_id = ${organisationId}` : empty,
+    status ? sql`p.status = ${status}` : empty,
+  );
+  return db.paginate({ select: PROJECT_SELECT, from: PROJECT_FROM, filter, orderBy: sql`p.updated_at DESC` }, { page, pageSize });
 }
 
-function findVisible(scope, id, db) {
-  return visibleProjects(scope, db)
-    .join('ct_organisations as o', 'o.id', `${T}.organisation_id`)
-    .leftJoin('ct_users as c', 'c.id', `${T}.consultant_id`)
-    .where(`${T}.id`, id)
-    .first(`${T}.*`, 'o.name as organisation_name', 'c.full_name as consultant_name');
+function findVisible(scope, id, c) {
+  return db.first(sql`SELECT ${PROJECT_SELECT} FROM ${PROJECT_FROM} WHERE ${visibleProjectFilter(scope)} AND p.id = ${id} LIMIT 1`, c);
 }
 
-const insert = (trx, row) => trx(T).insert(row);
-const update = (trx, id, patch) => trx(T).where({ id }).update(patch);
+const insert = (trx, row) => db.insert('ct_projects', row, trx);
+const update = (trx, id, patch) => db.update('ct_projects', { id }, patch, trx);
 
-function milestones(projectId, db = getDb()) {
-  return db('ct_milestones').where({ project_id: projectId }).orderBy([{ column: 'sort_order' }, { column: 'due_date' }]);
+function milestones(projectId, c) {
+  return db.findMany('ct_milestones', { project_id: projectId }, c, { orderBy: sql`sort_order ASC, due_date ASC` });
 }
 
-function members(projectId, db = getDb()) {
-  return db('ct_project_members as pm')
-    .join('ct_users as u', 'u.id', 'pm.user_id')
-    .where('pm.project_id', projectId)
-    .select('u.id', 'u.full_name', 'u.email');
+function members(projectId, c) {
+  return db.query(sql`
+    SELECT u.id, u.full_name, u.email
+    FROM ct_project_members pm
+    JOIN ct_users u ON u.id = pm.user_id
+    WHERE pm.project_id = ${projectId}`, c);
 }
 
-async function deliverableCounts(projectId, db = getDb()) {
-  const rows = await db('ct_deliverables').where({ project_id: projectId }).groupBy('status').select('status').count({ n: '*' });
+async function deliverableCounts(projectId, c) {
+  const rows = await db.query(sql`SELECT status, COUNT(*) AS n FROM ct_deliverables WHERE project_id = ${projectId} GROUP BY status`, c);
   return Object.fromEntries(rows.map((r) => [r.status, Number(r.n)]));
 }
 
-module.exports = { visibleProjects, list, findVisible, insert, update, milestones, members, deliverableCounts };
+module.exports = { visibleProjectFilter, visibleProjectIds, list, findVisible, insert, update, milestones, members, deliverableCounts };

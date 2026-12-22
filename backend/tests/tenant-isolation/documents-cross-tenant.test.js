@@ -303,7 +303,7 @@ test('upload endpoint rejects dangerous files, path traversal filenames, oversiz
 });
 
 test('private storage is never exposed via public static URLs', async () => {
-  const row = await ctx.db('ct_document_versions').where({ id: docA1SharedV1 }).first();
+  const row = await ctx.db.findOne('ct_document_versions', { id: docA1SharedV1 });
   // API namespace probes must strictly 404.
   const apiProbe = await ctx.request().get(`/api/private-storage/${row.storage_key}`);
   assert.equal(apiProbe.status, 404, 'API storage probe must return 404');

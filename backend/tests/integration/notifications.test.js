@@ -33,7 +33,7 @@ before(async () => {
 
   ctx = await setup();
 
-  await ctx.db('ct_staff_assignments').insert({
+  await ctx.db.insert('ct_staff_assignments', {
     id: newId(), organisation_id: ctx.orgs.A.id, user_id: ctx.users.trainer.id, created_at: nowSql(),
   });
 });
@@ -271,22 +271,22 @@ test('notifications: daily deadline script is idempotent and targets only items 
     created_at: nowSql(),
     updated_at: nowSql(),
   };
-  await ctx.db('ct_deliverables').insert([dueSoonDel, dueLaterDel]);
+  await ctx.db.insert('ct_deliverables', [dueSoonDel, dueLaterDel]);
 
-  const run1 = await runDeadlineNotifications(ctx.db, { daysAhead: 3, today: todaySql() });
+  const run1 = await runDeadlineNotifications(null, { daysAhead: 3, today: todaySql() });
   assert.ok(run1.created > 0);
   assert.equal(run1.skippedDuplicates, 0);
 
-  const countAfterRun1 = await ctx.db('ct_notifications').whereNotNull('dedupe_date').count({ n: '*' }).first();
-  const run2 = await runDeadlineNotifications(ctx.db, { daysAhead: 3, today: todaySql() });
+  const countAfterRun1 = { n: await ctx.db.count('ct_notifications', ctx.db.sql`dedupe_date IS NOT NULL`) };
+  const run2 = await runDeadlineNotifications(null, { daysAhead: 3, today: todaySql() });
   assert.equal(run2.created, 0);
   assert.equal(run2.skippedDuplicates, Number(countAfterRun1.n));
 
-  const countAfterRun2 = await ctx.db('ct_notifications').whereNotNull('dedupe_date').count({ n: '*' }).first();
+  const countAfterRun2 = { n: await ctx.db.count('ct_notifications', ctx.db.sql`dedupe_date IS NOT NULL`) };
   assert.equal(Number(countAfterRun2.n), Number(countAfterRun1.n));
 
-  const soonRows = await ctx.db('ct_notifications').where({ type: 'deadline.deliverable_due', source_id: dueSoonDel.id });
-  const laterRows = await ctx.db('ct_notifications').where({ type: 'deadline.deliverable_due', source_id: dueLaterDel.id });
+  const soonRows = await ctx.db.findMany('ct_notifications', { type: 'deadline.deliverable_due', source_id: dueSoonDel.id });
+  const laterRows = await ctx.db.findMany('ct_notifications', { type: 'deadline.deliverable_due', source_id: dueLaterDel.id });
   assert.ok(soonRows.length > 0);
   assert.equal(laterRows.length, 0);
 });

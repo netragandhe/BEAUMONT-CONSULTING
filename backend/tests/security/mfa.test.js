@@ -35,7 +35,7 @@ test('MFA full lifecycle: encrypted setup, confirm, mfa_pending isolation, recov
   assert.equal(setupRes.status, 200);
   const secret = secretFromUri(setupRes.body.otpauthUri);
 
-  const userRowAfterSetup = await ctx.db('ct_users').where({ id: ctx.users.admin.id }).first();
+  const userRowAfterSetup = await ctx.db.findOne('ct_users', { id: ctx.users.admin.id });
   assert.ok(userRowAfterSetup.mfa_secret_encrypted.startsWith('v1:'));
   assert.ok(!userRowAfterSetup.mfa_secret_encrypted.includes(secret));
   assert.equal(userRowAfterSetup.mfa_enabled_at, null);
@@ -57,7 +57,7 @@ test('MFA full lifecycle: encrypted setup, confirm, mfa_pending isolation, recov
   assert.equal(confirmRes.body.recoveryCodes.length, 10);
 
   const firstRecovery = confirmRes.body.recoveryCodes[0];
-  const storedCodes = await ctx.db('ct_mfa_recovery_codes').where({ user_id: ctx.users.admin.id }).whereNull('used_at');
+  const storedCodes = await ctx.db.findMany('ct_mfa_recovery_codes', { user_id: ctx.users.admin.id, used_at: null });
   assert.equal(storedCodes.length, 10);
   assert.ok(storedCodes.every((c) => !confirmRes.body.recoveryCodes.includes(c.code_hash) && c.code_hash.length === 64));
 
@@ -118,7 +118,7 @@ test('MFA full lifecycle: encrypted setup, confirm, mfa_pending isolation, recov
   assert.equal(directLogin.body.user.mfaEnabled, false);
 
   // Audit logs exist for every MFA change and never contain plaintext secrets or recovery codes.
-  const auditRows = await ctx.db('ct_audit_log').where({ entity_id: ctx.users.admin.id }).select('action', 'metadata');
+  const auditRows = await ctx.db.findMany('ct_audit_log', { entity_id: ctx.users.admin.id });
   const actions = auditRows.map((r) => r.action);
   for (const a of ['auth.mfa_setup_started', 'auth.mfa_enabled', 'auth.mfa_challenge_issued', 'auth.mfa_verified', 'auth.mfa_recovery_codes_regenerated', 'auth.mfa_disabled']) {
     assert.ok(actions.includes(a), `missing audit action ${a}`);

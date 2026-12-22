@@ -57,7 +57,7 @@ test('forgot-password returns identical generic 200 for known and unknown emails
   assert.ok(!outbox[0].text.includes(ctx.orgs.A.name));
 
   const rawToken = extractToken(outbox[0].text);
-  const row = await ctx.db('ct_user_tokens').where({ user_id: ctx.users.directorA.id, purpose: 'password_reset' }).orderBy('created_at', 'desc').first();
+  const row = await ctx.db.findOne('ct_user_tokens', { user_id: ctx.users.directorA.id, purpose: 'password_reset' }, null, { orderBy: ctx.db.sql`created_at DESC` });
   assert.ok(row);
   assert.equal(row.token_hash, sha256(rawToken));
   assert.notEqual(row.token_hash, rawToken);
@@ -100,13 +100,11 @@ test('reset-password rejects weak password, expired token, reused token, and rev
   mail.clearOutbox();
   await ctx.request().post('/api/consulting/auth/forgot-password').send({ email: ctx.users.directorA.email });
   const expiredToken = extractToken(mail.getOutbox()[0].text);
-  await ctx.db('ct_user_tokens')
-    .where({ token_hash: sha256(expiredToken) })
-    .update({ expires_at: nowSql(new Date(Date.now() - 60 * 1000)) });
+  await ctx.db.update('ct_user_tokens', { token_hash: sha256(expiredToken) }, { expires_at: nowSql(new Date(Date.now() - 60 * 1000)) });
   assert.equal((await ctx.request().post('/api/consulting/auth/reset-password').send({ token: expiredToken, password: 'ExpiredTryPassword123' })).status, 400);
 
   // Audit logs exist and contain no raw tokens or passwords.
-  const logs = JSON.stringify(await ctx.db('ct_audit_log').whereIn('action', ['auth.password_reset_requested', 'auth.password_reset_completed']));
+  const logs = JSON.stringify(await ctx.db.findMany('ct_audit_log', { action: ['auth.password_reset_requested', 'auth.password_reset_completed'] }));
   assert.ok(logs.includes('auth.password_reset_requested'));
   assert.ok(logs.includes('auth.password_reset_completed'));
   assert.ok(!logs.includes(rawToken));

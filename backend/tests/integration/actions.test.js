@@ -142,7 +142,7 @@ test('actions: unauthenticated returns 401 and staff CRUD/filters/cancel/audit w
   assert.equal(cancelled.body.data.status, 'cancelled');
 
   // Audit entries recorded.
-  const actions = (await ctx.db('ct_audit_log').where({ entity_id: actionA1Overdue.id }).select('action')).map((r) => r.action);
+  const actions = (await ctx.db.findMany('ct_audit_log', { entity_id: actionA1Overdue.id })).map((r) => r.action);
   assert.ok(actions.includes('action.created'));
 });
 

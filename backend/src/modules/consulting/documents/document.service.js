@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const storage = require('../../../config/storage');
 const av = require('../../../config/antivirus');
 const AppError = require('../../../core/errors/AppError');
@@ -28,19 +28,7 @@ const VERSION_COLUMNS = [
   'uploaded_by', 'uploaded_by_name', 'created_at',
 ];
 
-function isVersionConflictError(err) {
-  if (!err) return false;
-  if (err.code === 'ER_DUP_ENTRY' || err.errno === 1062) return true;
-  if (err.code === 'SQLITE_CONSTRAINT_UNIQUE' || err.code === 'SQLITE_CONSTRAINT') {
-    return /UNIQUE constraint failed/i.test(String(err.message || ''));
-  }
-  return false;
-}
-
-function supportsRowLock(trx) {
-  const dialect = trx?.client?.config?.client;
-  return dialect === 'mysql' || dialect === 'mysql2';
-}
+const isVersionConflictError = (err) => db.isDuplicateKeyError(err);
 
 async function safeAudit(req, payload) {
   try {
@@ -194,18 +182,13 @@ async function stageScanAndPromote(req, organisationId, validatedFile, entityId 
   }
 }
 
-async function assertCleanScanForDownload(db, req, organisationId, documentId, versionId) {
-  const rows = await db('ct_audit_log')
-    .where({ organisation_id: organisationId, entity_type: 'document', entity_id: documentId })
-    .whereIn('action', [
-      'document.uploaded',
-      'document.version_uploaded',
-      'document.scan_completed',
-      'document.quarantined',
-      'document.malware_detected',
-    ])
-    .orderBy('created_at', 'desc')
-    .select('action', 'metadata');
+async function assertCleanScanForDownload(c, req, organisationId, documentId, versionId) {
+  const rows = await db.query(db.sql`
+    SELECT action, metadata FROM ct_audit_log
+    WHERE organisation_id = ${organisationId} AND entity_type = 'document' AND entity_id = ${documentId}
+      AND action IN ('document.uploaded', 'document.version_uploaded', 'document.scan_completed',
+                     'document.quarantined', 'document.malware_detected')
+    ORDER BY created_at DESC`, c);
 
   let hasClean = false;
   let latestStatus = av.SCAN_STATUSES.PENDING;
@@ -272,18 +255,16 @@ function toVersionDto(row) {
  * Guarantees every linked entity belongs to `organisationId` and is visible in `req.scope`.
  * Out-of-scope or cross-tenant references always throw 404.
  */
-async function resolveLinks(db, scope, organisationId, { folderId, projectId, deliverableId }) {
+async function resolveLinks(c, scope, organisationId, { folderId, projectId, deliverableId }) {
   let resolvedFolderId = folderId;
   let resolvedProjectId = projectId;
   let resolvedDeliverableId = deliverableId;
 
   if (resolvedDeliverableId) {
-    const deliverable = await db('ct_deliverables')
-      .where({ id: resolvedDeliverableId, organisation_id: organisationId })
-      .first('id', 'project_id', 'organisation_id');
+    const deliverable = await db.findOne('ct_deliverables', { id: resolvedDeliverableId, organisation_id: organisationId }, c);
     if (!deliverable) throw AppError.notFound();
     // Ensure client_manager can see the deliverable's project.
-    const delProject = await projectRepo.findVisible(scope, deliverable.project_id, db);
+    const delProject = await projectRepo.findVisible(scope, deliverable.project_id, c);
     if (!delProject || delProject.organisation_id !== organisationId) throw AppError.notFound();
     if (resolvedProjectId && resolvedProjectId !== deliverable.project_id) {
       throw AppError.validation([{ field: 'body.deliverableId', message: 'Deliverable does not belong to the specified project' }]);
@@ -292,7 +273,7 @@ async function resolveLinks(db, scope, organisationId, { folderId, projectId, de
   }
 
   if (resolvedFolderId) {
-    const folder = await folderRepo.findVisible(scope, resolvedFolderId, db);
+    const folder = await folderRepo.findVisible(scope, resolvedFolderId, c);
     if (!folder || folder.organisation_id !== organisationId) throw AppError.notFound();
     if (folder.project_id) {
       if (resolvedProjectId && resolvedProjectId !== folder.project_id) {
@@ -303,7 +284,7 @@ async function resolveLinks(db, scope, organisationId, { folderId, projectId, de
   }
 
   if (resolvedProjectId) {
-    const project = await projectRepo.findVisible(scope, resolvedProjectId, db);
+    const project = await projectRepo.findVisible(scope, resolvedProjectId, c);
     if (!project || project.organisation_id !== organisationId) throw AppError.notFound();
   }
 
@@ -335,13 +316,12 @@ async function listVersions(scope, documentId) {
 
 async function upload(req, organisationId, rawFile, body) {
   assertOrgInScope(req.scope, organisationId);
-  const db = getDb();
 
-  const org = await db('ct_organisations').where({ id: organisationId }).first('id', 'status');
+  const org = await db.findOne('ct_organisations', { id: organisationId }, null);
   if (!org) throw AppError.notFound();
 
   const validatedFile = storage.validateUpload(rawFile);
-  const links = await resolveLinks(db, req.scope, organisationId, {
+  const links = await resolveLinks(null, req.scope, organisationId, {
     folderId: body.folderId ?? null,
     projectId: body.projectId ?? null,
     deliverableId: body.deliverableId ?? null,
@@ -430,8 +410,7 @@ async function upload(req, organisationId, rawFile, body) {
 }
 
 async function uploadVersion(req, documentId, rawFile, body) {
-  const db = getDb();
-  const existing = await repo.findVisible(req.scope, documentId, db);
+  const existing = await repo.findVisible(req.scope, documentId);
   if (!existing) throw AppError.notFound();
 
   const validatedFile = storage.validateUpload(rawFile);
@@ -441,11 +420,7 @@ async function uploadVersion(req, documentId, rawFile, body) {
 
   try {
     await db.transaction(async (trx) => {
-      const currentQuery = trx('ct_documents')
-        .where({ id: documentId, organisation_id: existing.organisation_id })
-        .whereNull('archived_at');
-      if (supportsRowLock(trx)) currentQuery.forUpdate();
-      const current = await currentQuery.first('current_version_number');
+      const current = await db.findOne('ct_documents', { id: documentId, organisation_id: existing.organisation_id, archived_at: null }, trx, { forUpdate: true });
       if (!current) throw AppError.notFound();
 
       const nextVersion = Number(current.current_version_number) + 1;
@@ -467,14 +442,12 @@ async function uploadVersion(req, documentId, rawFile, body) {
       });
 
       // Optimistic concurrency guard so two simultaneous uploads never overwrite each other.
-      const updated = await trx('ct_documents')
-        .where({ id: documentId, current_version_number: current.current_version_number })
-        .update({
-          current_version_id: versionId,
-          current_version_number: nextVersion,
-          updated_by: req.principal.id,
-          updated_at: now,
-        });
+      const updated = await db.update('ct_documents', { id: documentId, current_version_number: current.current_version_number }, {
+        current_version_id: versionId,
+        current_version_number: nextVersion,
+        updated_by: req.principal.id,
+        updated_at: now,
+      }, trx);
       if (!updated) throw AppError.conflict('Document was updated concurrently; please retry');
 
       await audit(req, {
@@ -505,8 +478,7 @@ async function uploadVersion(req, documentId, rawFile, body) {
 }
 
 async function update(req, documentId, body) {
-  const db = getDb();
-  const existing = await repo.findVisible(req.scope, documentId, db);
+  const existing = await repo.findVisible(req.scope, documentId);
   if (!existing) throw AppError.notFound();
 
   // Prevent client_manager from detaching a member-project document into org-wide scope.
@@ -518,7 +490,7 @@ async function update(req, documentId, body) {
   const nextProjectId = body.projectId !== undefined ? body.projectId : existing.project_id;
   const nextDeliverableId = body.deliverableId !== undefined ? body.deliverableId : existing.deliverable_id;
 
-  const links = await resolveLinks(db, req.scope, existing.organisation_id, {
+  const links = await resolveLinks(null, req.scope, existing.organisation_id, {
     folderId: nextFolderId,
     projectId: nextProjectId,
     deliverableId: nextDeliverableId,
@@ -558,8 +530,7 @@ async function update(req, documentId, body) {
 }
 
 async function archive(req, documentId) {
-  const db = getDb();
-  const existing = await repo.findVisible(req.scope, documentId, db);
+  const existing = await repo.findVisible(req.scope, documentId);
   if (!existing) throw AppError.notFound();
 
   const now = nowSql();
@@ -581,18 +552,17 @@ async function archive(req, documentId) {
 }
 
 async function prepareDownload(req, documentId, versionId = null) {
-  const db = getDb();
-  const existing = await repo.findVisible(req.scope, documentId, db);
+  const existing = await repo.findVisible(req.scope, documentId);
   if (!existing) throw AppError.notFound();
 
   const targetVersionId = versionId || existing.current_version_id;
   if (!targetVersionId) throw AppError.notFound();
 
-  const version = await repo.findVersionForDownload(db, documentId, existing.organisation_id, targetVersionId);
+  const version = await repo.findVersionForDownload(null, documentId, existing.organisation_id, targetVersionId);
   if (!version) throw AppError.notFound();
 
   if (av.isCleanScanRequiredForDownload()) {
-    await assertCleanScanForDownload(db, req, existing.organisation_id, documentId, version.id);
+    await assertCleanScanForDownload(null, req, existing.organisation_id, documentId, version.id);
   }
 
   const stream = await storage.openReadStream(version.storage_key, existing.organisation_id);

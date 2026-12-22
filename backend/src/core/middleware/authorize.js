@@ -11,7 +11,7 @@
  *     organisation returns 404, never data.
  */
 
-const { getDb } = require('../../config/database');
+const db = require('../../database/db');
 const AppError = require('../errors/AppError');
 
 const STAFF_PERMISSIONS = {
@@ -146,7 +146,7 @@ function requireUserType(userType) {
 async function buildScope(principal) {
   if (principal.userType === 'staff') {
     if (principal.staffRole === 'super_admin' || principal.staffRole === 'admin') return { all: true };
-    const rows = await getDb()('ct_staff_assignments').where({ user_id: principal.id }).select('organisation_id');
+    const rows = await db.findMany('ct_staff_assignments', { user_id: principal.id }, null, { columns: ['organisation_id'] });
     return { all: false, organisationIds: rows.map((r) => r.organisation_id) };
   }
   return {
@@ -171,11 +171,13 @@ function assertOrgInScope(scope, organisationId) {
   if (!organisationId || !scopeIncludes(scope, organisationId)) throw AppError.notFound();
 }
 
-/** Apply the organisation scope to a Knex query on a table with an organisation_id column. */
-function applyOrgScope(query, scope, column = 'organisation_id') {
-  if (scope.all) return query;
-  if (!scope.organisationIds.length) return query.whereRaw('1 = 0');
-  return query.whereIn(column, scope.organisationIds);
+/**
+ * SQL condition limiting a query to the organisations in scope (column defaults to organisation_id).
+ * Admin scope -> no restriction; an empty scope matches nothing, never everything.
+ */
+function orgScope(scope, column = 'organisation_id') {
+  if (scope.all) return db.sql`1 = 1`;
+  return db.inList(column, scope.organisationIds);
 }
 
 module.exports = {
@@ -189,5 +191,5 @@ module.exports = {
   attachScope,
   scopeIncludes,
   assertOrgInScope,
-  applyOrgScope,
+  orgScope,
 };

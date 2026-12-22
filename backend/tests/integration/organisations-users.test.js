@@ -59,7 +59,7 @@ test('update and archive (soft delete keeps the record)', async () => {
   assert.equal(upd.body.data.town, 'London');
   const arch = await ctx.as('admin').post(`/admin/organisations/${orgId}/archive`);
   assert.equal(arch.body.data.status, 'archived');
-  assert.ok(await ctx.db('ct_organisations').where({ id: orgId }).first());
+  assert.ok(await ctx.db.findOne('ct_organisations', { id: orgId }));
   const reopen = await ctx.as('admin').patch(`/admin/organisations/${orgId}`, { status: 'active' });
   assert.equal(reopen.body.data.status, 'active');
 });
@@ -87,7 +87,7 @@ test('invite client user -> accept invite -> login -> sees own organisation', as
   assert.equal(login.body.user.organisation.id, orgId);
   assert.equal(login.body.user.clientRole, 'client_director');
 
-  const tokenRow = await ctx.db('ct_user_tokens').first();
+  const tokenRow = await ctx.db.findOne('ct_user_tokens', {});
   assert.notEqual(tokenRow.token_hash, token); // only the hash is stored
 });
 
@@ -96,7 +96,7 @@ test('client admin manages users in their own organisation', async () => {
   const inv = await a.post('/client/users', { email: 'coord2@test.example', fullName: 'Coord Two', role: 'client_training_coordinator' });
   assert.equal(inv.status, 201);
   const newId = inv.body.data.user.id;
-  const membership = await ctx.db('ct_memberships').where({ user_id: newId }).first();
+  const membership = await ctx.db.findOne('ct_memberships', { user_id: newId });
   assert.equal(membership.organisation_id, ctx.orgs.A.id);
 
   // Cannot activate before the invite is accepted.

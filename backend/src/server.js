@@ -2,13 +2,13 @@
 
 const env = require('./config/environment');
 const { createApp } = require('./app');
-const { getDb, closeDb } = require('./config/database');
+const { getPrisma, closeDb } = require('./config/database');
 
 let server;
 
 async function start() {
   try {
-    await getDb().raw('SELECT 1');
+    await getPrisma().$queryRaw`SELECT 1`;
     console.log(`Database connected: ${env.db.database} (${env.db.host}:${env.db.port})`);
   } catch (err) {
     console.error(`Database connection failed (${env.db.host}:${env.db.port}/${env.db.database}): ${err.message}`);

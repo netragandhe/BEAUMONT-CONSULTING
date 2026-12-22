@@ -1,6 +1,6 @@
 'use strict';
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
 const { audit } = require('../../../core/middleware/auditLogger');
 const { newId, nowSql, toDto, compact } = require('../../../core/utils');
@@ -21,13 +21,11 @@ const REPLY_COLS = [
 const requestToApi = (row) => toDto(row, REQUEST_COLS);
 const replyToApi = (row) => toDto(row, REPLY_COLS);
 
-async function assertAssigneeValid(db, organisationId, staffUserId) {
+async function assertAssigneeValid(c, organisationId, staffUserId) {
   if (!staffUserId) return;
-  const user = await db('ct_users')
-    .where({ id: staffUserId, user_type: 'staff', status: 'active' })
-    .first('id', 'staff_role');
+  const user = await db.findOne('ct_users', { id: staffUserId, user_type: 'staff', status: 'active' }, c);
   const ok = user && (['super_admin', 'admin'].includes(user.staff_role)
-    || Boolean(await db('ct_staff_assignments').where({ organisation_id: organisationId, user_id: staffUserId }).first('id')));
+    || Boolean(await db.findOne('ct_staff_assignments', { organisation_id: organisationId, user_id: staffUserId }, c)));
   if (!ok) {
     throw AppError.validation([{ field: 'body.assignedTo', message: 'Must be an active staff member assigned to this organisation (or admin)' }]);
   }
@@ -43,15 +41,13 @@ async function list(scope, query) {
 }
 
 async function get(scope, requestId) {
-  const db = getDb();
-  const row = await repo.findVisible(scope, requestId, db);
+  const row = await repo.findVisible(scope, requestId);
   if (!row) throw AppError.notFound();
-  const replies = await repo.listReplies(requestId, row.organisation_id, db);
+  const replies = await repo.listReplies(requestId, row.organisation_id);
   return { ...requestToApi(row), replies: replies.map(replyToApi) };
 }
 
 async function createForClient(req, body) {
-  const db = getDb();
   const organisationId = req.principal.organisationId;
   const id = newId();
   const now = nowSql();
@@ -95,12 +91,11 @@ async function createForClient(req, body) {
 }
 
 async function updateAdmin(req, requestId, body) {
-  const db = getDb();
-  const existing = await repo.findVisible(req.scope, requestId, db);
+  const existing = await repo.findVisible(req.scope, requestId);
   if (!existing) throw AppError.notFound();
 
   if (body.assignedTo !== undefined) {
-    await assertAssigneeValid(db, existing.organisation_id, body.assignedTo);
+    await assertAssigneeValid(null, existing.organisation_id, body.assignedTo);
   }
 
   const patch = compact({
@@ -142,8 +137,7 @@ async function updateAdmin(req, requestId, body) {
 }
 
 async function addReply(req, requestId, body) {
-  const db = getDb();
-  const existing = await repo.findVisible(req.scope, requestId, db);
+  const existing = await repo.findVisible(req.scope, requestId);
   if (!existing) throw AppError.notFound();
 
   const replyId = newId();
@@ -184,7 +178,7 @@ async function addReply(req, requestId, body) {
   });
   await notificationService.dispatchEmails(pendingEmails);
 
-  return replyToApi(await repo.findReply(replyId, existing.organisation_id, db));
+  return replyToApi(await repo.findReply(replyId, existing.organisation_id));
 }
 
 module.exports = {

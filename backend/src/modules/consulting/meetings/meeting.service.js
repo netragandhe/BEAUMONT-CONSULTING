@@ -1,6 +1,6 @@
 'use strict';
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
 const { assertOrgInScope } = require('../../../core/middleware/authorize');
 const { audit } = require('../../../core/middleware/auditLogger');
@@ -36,11 +36,6 @@ const ATTENDEE_COLUMNS = ['user_id', 'full_name', 'email', 'user_type', 'attende
 const DOC_COLUMNS = ['id', 'title', 'visibility', 'current_version_id', 'current_version_number'];
 const ACTION_COLUMNS = ['id', 'title', 'status', 'due_date', 'responsible_user_id'];
 
-function supportsRowLock(trx) {
-  const dialect = trx?.client?.config?.client;
-  return dialect === 'mysql' || dialect === 'mysql2';
-}
-
 const toUtcSql = (iso) => nowSql(new Date(iso));
 const toApi = (row) => toDto(row, COLUMNS);
 const toAttendeeApi = (row) => ({ ...toDto(row, ATTENDEE_COLUMNS), attended: Boolean(row.attended) });
@@ -54,32 +49,30 @@ function assertValidTimeRange(startsAtSql, endsAtSql) {
 }
 
 async function lockMeeting(trx, id, organisationId) {
-  const q = trx('ct_meetings').where({ id, organisation_id: organisationId });
-  if (supportsRowLock(trx)) q.forUpdate();
-  const row = await q.first();
+  const row = await db.findOne('ct_meetings', { id, organisation_id: organisationId }, trx, { forUpdate: true });
   if (!row) throw AppError.notFound();
   return row;
 }
 
-async function validateAttendees(db, organisationId, attendeeList) {
+async function validateAttendees(c, organisationId, attendeeList) {
   const byUser = new Map();
   for (const a of attendeeList) {
     byUser.set(a.userId, { userId: a.userId, attended: Boolean(a.attended) });
   }
   const unique = [...byUser.values()];
   for (const a of unique) {
-    const user = await db('ct_users').where({ id: a.userId, status: 'active' }).first('id', 'user_type', 'staff_role');
+    const user = await db.findOne('ct_users', { id: a.userId, status: 'active' }, c);
     if (!user) {
       throw AppError.validation([{ field: 'body.attendees', message: 'All attendees must be active users in this organisation' }]);
     }
     if (user.user_type === 'staff') {
       const ok = ['admin', 'super_admin'].includes(user.staff_role)
-        || Boolean(await db('ct_staff_assignments').where({ organisation_id: organisationId, user_id: a.userId }).first('id'));
+        || Boolean(await db.findOne('ct_staff_assignments', { organisation_id: organisationId, user_id: a.userId }, c));
       if (!ok) {
         throw AppError.validation([{ field: 'body.attendees', message: 'Staff attendee is not assigned to this organisation' }]);
       }
     } else {
-      const membership = await db('ct_memberships').where({ organisation_id: organisationId, user_id: a.userId }).first('id');
+      const membership = await db.findOne('ct_memberships', { organisation_id: organisationId, user_id: a.userId }, c);
       if (!membership) {
         throw AppError.validation([{ field: 'body.attendees', message: 'Client attendee does not belong to this organisation' }]);
       }
@@ -94,13 +87,12 @@ async function list(scope, query) {
 }
 
 async function get(scope, id) {
-  const db = getDb();
-  const row = await repo.findVisible(scope, id, db);
+  const row = await repo.findVisible(scope, id);
   if (!row) throw AppError.notFound();
   const [att, agendaDoc, actions] = await Promise.all([
-    repo.attendees(id, db),
-    repo.agendaDocument(scope, row.agenda_document_id, db),
-    repo.actionsForMeeting(scope, id, db),
+    repo.attendees(id),
+    repo.agendaDocument(scope, row.agenda_document_id),
+    repo.actionsForMeeting(scope, id),
   ]);
   const api = toApi(row);
   // Do not leak the ID of an internal agenda document to clients.
@@ -117,16 +109,15 @@ async function get(scope, id) {
 
 async function create(req, organisationId, body) {
   assertOrgInScope(req.scope, organisationId);
-  const db = getDb();
-  const org = await db('ct_organisations').where({ id: organisationId }).first('id');
+  const org = await db.findOne('ct_organisations', { id: organisationId }, null);
   if (!org) throw AppError.notFound();
 
   if (body.projectId) {
-    const project = await projectRepo.findVisible(req.scope, body.projectId, db);
+    const project = await projectRepo.findVisible(req.scope, body.projectId);
     if (!project || project.organisation_id !== organisationId) throw AppError.notFound();
   }
   if (body.agendaDocumentId) {
-    if (!(await documentRepo.existsInOrg(db, organisationId, body.agendaDocumentId))) {
+    if (!(await documentRepo.existsInOrg(null, organisationId, body.agendaDocumentId))) {
       throw AppError.notFound();
     }
   }
@@ -135,7 +126,7 @@ async function create(req, organisationId, body) {
   const endsAtSql = body.endsAt ? toUtcSql(body.endsAt) : null;
   assertValidTimeRange(startsAtSql, endsAtSql);
 
-  const attendeeRows = body.attendees !== undefined ? await validateAttendees(db, organisationId, body.attendees) : [];
+  const attendeeRows = body.attendees !== undefined ? await validateAttendees(null, organisationId, body.attendees) : [];
   const id = newId();
   const now = nowSql();
   const status = body.status || 'scheduled';
@@ -186,20 +177,19 @@ async function create(req, organisationId, body) {
 }
 
 async function update(req, id, body) {
-  const db = getDb();
-  const visible = await repo.findVisible(req.scope, id, db);
+  const visible = await repo.findVisible(req.scope, id);
   if (!visible) throw AppError.notFound();
 
   if (body.projectId) {
-    const project = await projectRepo.findVisible(req.scope, body.projectId, db);
+    const project = await projectRepo.findVisible(req.scope, body.projectId);
     if (!project || project.organisation_id !== visible.organisation_id) throw AppError.notFound();
   }
   if (body.agendaDocumentId) {
-    if (!(await documentRepo.existsInOrg(db, visible.organisation_id, body.agendaDocumentId))) {
+    if (!(await documentRepo.existsInOrg(null, visible.organisation_id, body.agendaDocumentId))) {
       throw AppError.notFound();
     }
   }
-  const attendeeRows = body.attendees !== undefined ? await validateAttendees(db, visible.organisation_id, body.attendees) : null;
+  const attendeeRows = body.attendees !== undefined ? await validateAttendees(null, visible.organisation_id, body.attendees) : null;
 
   await db.transaction(async (trx) => {
     const existing = await lockMeeting(trx, id, visible.organisation_id);
@@ -243,8 +233,7 @@ async function update(req, id, body) {
 }
 
 async function cancel(req, id) {
-  const db = getDb();
-  const visible = await repo.findVisible(req.scope, id, db);
+  const visible = await repo.findVisible(req.scope, id);
   if (!visible) throw AppError.notFound();
 
   await db.transaction(async (trx) => {

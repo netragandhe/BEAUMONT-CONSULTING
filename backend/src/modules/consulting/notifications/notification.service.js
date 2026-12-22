@@ -7,16 +7,18 @@
  * - Never includes confidential document content, filenames, org names or message bodies in
  *   titles or optional emails — only a generic title and an app link.
  * - Optional email delivery per notification type via NOTIFICATION_EMAIL_TYPES (comma-separated
- *   or "*"). When notify() runs inside a Knex transaction, it returns `pendingEmails` so the
+ *   or "*"). When notify() runs inside a transaction, it returns `pendingEmails` so the
  *   caller calls dispatchEmails(pendingEmails) AFTER commit (no emails on rollback).
  */
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
 const mail = require('../../../core/mail');
 const { newId, nowSql, toDto } = require('../../../core/utils');
 const C = require('../../../core/constants/consulting');
 const repo = require('./notification.repository');
+
+const { sql } = db;
 
 const DTO_COLUMNS = ['id', 'organisation_id', 'type', 'source_id', 'title', 'link_path', 'read_at', 'created_at'];
 const VALID_TYPES = new Set(C.NOTIFICATION_TYPES);
@@ -45,7 +47,7 @@ async function dispatchEmails(pendingEmails = []) {
 /**
  * Create in-app notifications for active recipient users.
  *
- * @param {import('knex').Knex | import('knex').Knex.Transaction} trx
+ * @param {object|null} trx  A transaction from db.transaction(), or null outside one.
  * @param {object} payload
  * @param {string[]} payload.userIds
  * @param {string} payload.organisationId
@@ -55,7 +57,7 @@ async function dispatchEmails(pendingEmails = []) {
  * @param {string} payload.linkPath        Portal-relative route path, e.g. "/actions/<uuid>".
  * @param {string|null} [payload.dedupeDate]     Optional UTC "YYYY-MM-DD" for daily idempotent jobs.
  * @param {string|null} [payload.excludeUserId]  Actor to omit (so users aren't notified of their own action).
- * @param {boolean} [payload.deferEmail]         Force returning pendingEmails even on non-transaction db.
+ * @param {boolean} [payload.deferEmail]         Force returning pendingEmails even outside a transaction.
  */
 async function notify(trx, {
   userIds,
@@ -74,10 +76,7 @@ async function notify(trx, {
   const uniqueIds = [...new Set((userIds || []).filter((id) => id && id !== excludeUserId))];
   if (!uniqueIds.length) return { created: 0, skippedDuplicates: 0, pendingEmails: [] };
 
-  const activeUsers = await trx('ct_users')
-    .whereIn('id', uniqueIds)
-    .andWhere('status', 'active')
-    .select('id', 'email');
+  const activeUsers = await db.findMany('ct_users', { id: uniqueIds, status: 'active' }, trx, { columns: ['id', 'email'] });
   if (!activeUsers.length) return { created: 0, skippedDuplicates: 0, pendingEmails: [] };
 
   const existingIds = await repo.existingDedupeUserIds(trx, {
@@ -117,7 +116,7 @@ async function notify(trx, {
     }
   }
 
-  const isTrx = Boolean(trx && trx.isTransaction);
+  const isTrx = Boolean(trx);
   if (!isTrx && !deferEmail && pendingEmails.length) {
     await dispatchEmails(pendingEmails);
     return { created: toInsert.length, skippedDuplicates, pendingEmails: [] };
@@ -128,18 +127,12 @@ async function notify(trx, {
 
 // ---- Tenant-scoped recipient resolvers ----------------------------------------------------------
 
-async function staffRecipientsForOrg(db, organisationId) {
-  const admins = await db('ct_users')
-    .where({ user_type: 'staff', status: 'active' })
-    .whereIn('staff_role', ['super_admin', 'admin'])
-    .select('id');
-  const assigned = await db('ct_staff_assignments as sa')
-    .join('ct_users as u', 'u.id', 'sa.user_id')
-    .where('sa.organisation_id', organisationId)
-    .andWhere('u.user_type', 'staff')
-    .andWhere('u.staff_role', 'consultant')
-    .andWhere('u.status', 'active')
-    .select('u.id');
+async function staffRecipientsForOrg(c, organisationId) {
+  const admins = await db.findMany('ct_users', { user_type: 'staff', status: 'active', staff_role: ['super_admin', 'admin'] }, c, { columns: ['id'] });
+  const assigned = await db.query(sql`
+    SELECT u.id FROM ct_staff_assignments sa
+    JOIN ct_users u ON u.id = sa.user_id
+    WHERE sa.organisation_id = ${organisationId} AND u.user_type = 'staff' AND u.staff_role = 'consultant' AND u.status = 'active'`, c);
   return [...new Set([...admins, ...assigned].map((r) => r.id))];
 }
 
@@ -149,7 +142,7 @@ async function staffRecipientsForOrg(db, organisationId) {
  *  - client_manager: ONLY if `projectId` is null & allowManagerOrgWide is true, OR user is in ct_project_members
  *  - client_training_coordinator: ONLY when includeTrainingCoord is true
  */
-async function clientRecipientsForOrg(db, organisationId, {
+async function clientRecipientsForOrg(c, organisationId, {
   projectId = null,
   allowManagerOrgWide = false,
   includeTrainingCoord = false,
@@ -157,19 +150,15 @@ async function clientRecipientsForOrg(db, organisationId, {
   const roles = ['client_admin', 'client_director', 'client_manager'];
   if (includeTrainingCoord) roles.push('client_training_coordinator');
 
-  const members = await db('ct_memberships as m')
-    .join('ct_users as u', 'u.id', 'm.user_id')
-    .where('m.organisation_id', organisationId)
-    .andWhere('u.user_type', 'client')
-    .andWhere('u.status', 'active')
-    .whereIn('m.role', roles)
-    .select('u.id', 'm.role');
+  const members = await db.query(sql`
+    SELECT u.id, m.role FROM ct_memberships m
+    JOIN ct_users u ON u.id = m.user_id
+    WHERE m.organisation_id = ${organisationId} AND u.user_type = 'client' AND u.status = 'active'
+      AND m.role IN (${db.join(roles)})`, c);
 
   let projectMemberSet = null;
   if (projectId) {
-    const pmRows = await db('ct_project_members')
-      .where({ organisation_id: organisationId, project_id: projectId })
-      .select('user_id');
+    const pmRows = await db.findMany('ct_project_members', { organisation_id: organisationId, project_id: projectId }, c, { columns: ['user_id'] });
     projectMemberSet = new Set(pmRows.map((r) => r.user_id));
   }
 
@@ -182,17 +171,16 @@ async function clientRecipientsForOrg(db, organisationId, {
     .map((m) => m.id);
 }
 
-async function trainingSessionRecipients(db, session) {
-  const booked = await db('ct_training_bookings as b')
-    .join('ct_users as u', 'u.id', 'b.user_id')
-    .where({ 'b.session_id': session.id, 'b.organisation_id': session.organisation_id, 'b.status': 'booked' })
-    .andWhere('u.status', 'active')
-    .select('u.id');
-  const coords = await db('ct_memberships as m')
-    .join('ct_users as u', 'u.id', 'm.user_id')
-    .where({ 'm.organisation_id': session.organisation_id, 'm.role': 'client_training_coordinator' })
-    .andWhere('u.status', 'active')
-    .select('u.id');
+async function trainingSessionRecipients(c, session) {
+  const booked = await db.query(sql`
+    SELECT u.id FROM ct_training_bookings b
+    JOIN ct_users u ON u.id = b.user_id
+    WHERE b.session_id = ${session.id} AND b.organisation_id = ${session.organisation_id} AND b.status = 'booked'
+      AND u.status = 'active'`, c);
+  const coords = await db.query(sql`
+    SELECT u.id FROM ct_memberships m
+    JOIN ct_users u ON u.id = m.user_id
+    WHERE m.organisation_id = ${session.organisation_id} AND m.role = 'client_training_coordinator' AND u.status = 'active'`, c);
   const ids = [...booked, ...coords].map((r) => r.id);
   if (session.trainer_id) ids.push(session.trainer_id);
   return [...new Set(ids)];
@@ -210,13 +198,12 @@ async function unreadCount(principal) {
 }
 
 async function markRead(principal, notificationId) {
-  const db = getDb();
-  const existing = await repo.findForUser(principal.id, notificationId, db);
+  const existing = await repo.findForUser(principal.id, notificationId);
   if (!existing) throw AppError.notFound();
   if (!existing.read_at) {
-    await repo.markOneRead(principal.id, notificationId, nowSql(), db);
+    await repo.markOneRead(principal.id, notificationId, nowSql());
   }
-  return toApi(await repo.findForUser(principal.id, notificationId, db));
+  return toApi(await repo.findForUser(principal.id, notificationId));
 }
 
 async function markAllRead(principal) {

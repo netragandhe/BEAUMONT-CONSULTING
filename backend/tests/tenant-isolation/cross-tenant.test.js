@@ -30,7 +30,7 @@ test('client A cannot read organisation B project, deliverable or users by id', 
 test('client A cannot give feedback on or approve organisation B deliverable', async () => {
   const res = await ctx.as('clientAdminA').post(`/client/deliverables/${ctx.deliverables.B1review.id}/feedback`, { decision: 'approved' });
   assert.equal(res.status, 404);
-  const row = await ctx.db('ct_deliverables').where({ id: ctx.deliverables.B1review.id }).first();
+  const row = await ctx.db.findOne('ct_deliverables', { id: ctx.deliverables.B1review.id });
   assert.equal(row.status, 'awaiting_client_feedback');
 });
 

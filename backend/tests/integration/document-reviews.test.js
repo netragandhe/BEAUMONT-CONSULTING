@@ -100,8 +100,8 @@ test('document reviews: unauthenticated requests return 401 and role boundaries 
 });
 
 test('document reviews: full lifecycle, version-scoped approval, and immutable version rows', async () => {
-  const v1Before = await ctx.db('ct_document_versions').where({ id: sharedDocAV1 }).first();
-  const v2Before = await ctx.db('ct_document_versions').where({ id: sharedDocAV2 }).first();
+  const v1Before = await ctx.db.findOne('ct_document_versions', { id: sharedDocAV1 });
+  const v2Before = await ctx.db.findOne('ct_document_versions', { id: sharedDocAV2 });
 
   // Internal documents cannot be sent for client review.
   const internalReq = await ctx.as('admin').post(`/admin/documents/${internalDocA.id}/versions/${internalDocAV1}/request-review`, { comment: 'Review?' });
@@ -157,13 +157,13 @@ test('document reviews: full lifecycle, version-scoped approval, and immutable v
   assert.equal(v1Hist.body.data.length, 0);
 
   // Version rows were never altered or overwritten.
-  const v1After = await ctx.db('ct_document_versions').where({ id: sharedDocAV1 }).first();
-  const v2After = await ctx.db('ct_document_versions').where({ id: sharedDocAV2 }).first();
+  const v1After = await ctx.db.findOne('ct_document_versions', { id: sharedDocAV1 });
+  const v2After = await ctx.db.findOne('ct_document_versions', { id: sharedDocAV2 });
   assert.deepEqual(v1After, v1Before);
   assert.deepEqual(v2After, v2Before);
 
   // Audit records exist for every write.
-  const auditActions = (await ctx.db('ct_audit_log').where({ entity_id: sharedDocA.id }).select('action')).map((r) => r.action);
+  const auditActions = (await ctx.db.findMany('ct_audit_log', { entity_id: sharedDocA.id })).map((r) => r.action);
   for (const a of ['document.review_requested', 'document.review_comment', 'document.review_amendment_requested', 'document.review_approved']) {
     assert.ok(auditActions.includes(a), `missing audit action ${a}`);
   }

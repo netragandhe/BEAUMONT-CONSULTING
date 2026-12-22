@@ -12,7 +12,7 @@
  *    and recorded in audit trail without exposing storage paths or secrets.
  */
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const storage = require('../../../config/storage');
 const { audit } = require('../../../core/middleware/auditLogger');
 
@@ -30,16 +30,15 @@ function cutoffSql(retentionDays, now = new Date()) {
   return cutoff.toISOString().replace('T', ' ').replace('Z', '');
 }
 
-async function findExpiredArchivedDocuments(db, { retentionDays, organisationId = null, now = new Date() } = {}) {
+async function findExpiredArchivedDocuments(c, { retentionDays, organisationId = null, now = new Date() } = {}) {
   const days = getRetentionDays(retentionDays);
   const cutoff = cutoffSql(days, now);
-  const q = db('ct_documents')
-    .whereNotNull('archived_at')
-    .andWhere('archived_at', '<', cutoff)
-    .orderBy('archived_at', 'asc')
-    .select('id', 'organisation_id', 'title', 'archived_at', 'current_version_number');
-  if (organisationId) q.andWhere('organisation_id', organisationId);
-  const docs = await q;
+  const docs = await db.query(db.sql`
+    SELECT id, organisation_id, title, archived_at, current_version_number
+    FROM ct_documents
+    WHERE archived_at IS NOT NULL AND archived_at < ${cutoff}
+      ${organisationId ? db.sql`AND organisation_id = ${organisationId}` : db.empty}
+    ORDER BY archived_at ASC`, c);
   return { retentionDays: days, cutoff, documents: docs };
 }
 
@@ -48,7 +47,6 @@ async function findExpiredArchivedDocuments(db, { retentionDays, organisationId 
  * Pass `{ apply: true, confirmPhrase: 'PURGE <N> DOCUMENTS' }` explicitly to execute deletion.
  */
 async function runRetentionPurge({
-  db = getDb(),
   req = null,
   retentionDays,
   organisationId = null,
@@ -56,7 +54,7 @@ async function runRetentionPurge({
   confirmPhrase = '',
   now = new Date(),
 } = {}) {
-  const { retentionDays: days, cutoff, documents } = await findExpiredArchivedDocuments(db, {
+  const { retentionDays: days, cutoff, documents } = await findExpiredArchivedDocuments(null, {
     retentionDays,
     organisationId,
     now,
@@ -102,9 +100,7 @@ async function runRetentionPurge({
   let failedCount = 0;
 
   for (const doc of documents) {
-    const versions = await db('ct_document_versions')
-      .where({ document_id: doc.id, organisation_id: doc.organisation_id })
-      .select('id', 'storage_key');
+    const versions = await db.findMany('ct_document_versions', { document_id: doc.id, organisation_id: doc.organisation_id }, null, { columns: ['id', 'storage_key'] });
 
     let storageFailed = false;
     const failedFiles = [];
@@ -132,16 +128,11 @@ async function runRetentionPurge({
     // Check referential safety: never delete rows referenced by reviews/actions/meetings/training/messages.
     const refCounts = await db.transaction(async (trx) => {
       const versionIds = versions.map((v) => v.id);
-      const count = async (table, col, val) => {
-        if (!(await trx.schema.hasTable(table))) return 0;
-        const r = await trx(table).where(col, val).count({ n: '*' }).first();
-        return Number(r?.n ?? 0);
-      };
-      let reviewRefs = 0;
-      if (versionIds.length && (await trx.schema.hasTable('ct_document_reviews'))) {
-        const r = await trx('ct_document_reviews').whereIn('document_version_id', versionIds).count({ n: '*' }).first();
-        reviewRefs = Number(r?.n ?? 0);
-      }
+      // Every referencing table exists: the schema is created in full by the Prisma migrations.
+      const count = (table, col, val) => db.count(table, { [col]: val }, trx);
+      const reviewRefs = versionIds.length
+        ? await db.count('ct_document_reviews', { document_version_id: versionIds }, trx)
+        : 0;
       const docRefs =
         (await count('ct_action_documents', 'document_id', doc.id))
         + (await count('ct_meetings', 'agenda_document_id', doc.id))
@@ -166,8 +157,8 @@ async function runRetentionPurge({
     }
 
     await db.transaction(async (trx) => {
-      await trx('ct_document_versions').where({ document_id: doc.id, organisation_id: doc.organisation_id }).del();
-      await trx('ct_documents').where({ id: doc.id, organisation_id: doc.organisation_id }).del();
+      await db.remove('ct_document_versions', { document_id: doc.id, organisation_id: doc.organisation_id }, trx);
+      await db.remove('ct_documents', { id: doc.id, organisation_id: doc.organisation_id }, trx);
       await audit(req, {
         action: 'document.retention_purged',
         organisationId: doc.organisation_id,

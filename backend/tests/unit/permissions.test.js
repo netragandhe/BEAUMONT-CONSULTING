@@ -4,7 +4,7 @@ process.env.NODE_ENV = 'test';
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { STAFF_PERMISSIONS, CLIENT_PERMISSIONS, permissionsFor, applyOrgScope } = require('../../src/core/middleware/authorize');
+const { STAFF_PERMISSIONS, CLIENT_PERMISSIONS, permissionsFor, orgScope } = require('../../src/core/middleware/authorize');
 const C = require('../../src/core/constants/consulting');
 
 test('every role in the constants has a permission set, and none extra', () => {
@@ -25,8 +25,14 @@ test('unknown or malformed principals get no permissions', () => {
 });
 
 test('empty scope matches nothing rather than everything', () => {
-  const calls = [];
-  const fakeQuery = { whereRaw: (sql) => { calls.push(sql); return fakeQuery; }, whereIn: () => { throw new Error('should not be called'); } };
-  applyOrgScope(fakeQuery, { all: false, organisationIds: [] });
-  assert.deepEqual(calls, ['1 = 0']);
+  const fragment = orgScope({ all: false, organisationIds: [] });
+  assert.equal(fragment.sql, '1 = 0');
+  assert.deepEqual(fragment.values, []);
+});
+
+test('organisation scope binds ids as parameters; full scope matches everything', () => {
+  const fragment = orgScope({ all: false, organisationIds: ['org-1', "org'2"] }, 'p.organisation_id');
+  assert.equal(fragment.sql, '`p`.`organisation_id` IN (?,?)');
+  assert.deepEqual(fragment.values, ['org-1', "org'2"]);
+  assert.equal(orgScope({ all: true }).sql, '1 = 1');
 });

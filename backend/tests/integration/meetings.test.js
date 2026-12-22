@@ -168,7 +168,7 @@ test('meetings: unauthenticated 401, UTC conversion, minutes, cancel, and create
   })).status, 422);
 
   // Audit entries exist.
-  const auditActions = (await ctx.db('ct_audit_log').where({ entity_id: meetingA2Other.id }).select('action')).map((r) => r.action);
+  const auditActions = (await ctx.db.findMany('ct_audit_log', { entity_id: meetingA2Other.id })).map((r) => r.action);
   assert.ok(auditActions.includes('meeting.scheduled'));
   assert.ok(auditActions.includes('meeting.minutes_recorded'));
 });

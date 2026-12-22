@@ -1,6 +1,6 @@
 'use strict';
 
-const { getDb } = require('../../config/database');
+const db = require('../../database/db');
 const { newId, nowSql } = require('../utils');
 
 const FORBIDDEN_METADATA_KEYS = /password|token|secret|hash/i;
@@ -12,12 +12,11 @@ function sanitise(metadata) {
 }
 
 /**
- * Append an audit record. Pass `trx` to write inside the same transaction as the change,
- * so the change and its audit record succeed or fail together.
+ * Append an audit record. Pass `trx` (a Prisma transaction client) to write inside the same
+ * transaction as the change, so the change and its audit record succeed or fail together.
  */
 async function audit(req, { action, organisationId = null, entityType = null, entityId = null, metadata = null }, trx) {
-  const db = trx || getDb();
-  await db('ct_audit_log').insert({
+  await db.insert('ct_audit_log', {
     id: newId(),
     actor_user_id: req?.principal?.id ?? null,
     organisation_id: organisationId,
@@ -27,7 +26,7 @@ async function audit(req, { action, organisationId = null, entityType = null, en
     metadata: sanitise(metadata),
     ip_address: req?.ip ?? null,
     created_at: nowSql(),
-  });
+  }, trx);
 }
 
 module.exports = { audit };

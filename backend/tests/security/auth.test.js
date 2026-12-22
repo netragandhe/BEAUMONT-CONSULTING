@@ -85,10 +85,10 @@ test('errors do not leak internals', async () => {
 });
 
 test('failed and successful logins are audit-logged without secrets', async () => {
-  const rows = await ctx.db('ct_audit_log').whereIn('action', ['auth.login', 'auth.login_failed']);
+  const rows = await ctx.db.findMany('ct_audit_log', { action: ['auth.login', 'auth.login_failed'] });
   assert.ok(rows.some((r) => r.action === 'auth.login'));
   assert.ok(rows.some((r) => r.action === 'auth.login_failed'));
-  const all = JSON.stringify(await ctx.db('ct_audit_log').select('*'));
+  const all = JSON.stringify(await ctx.db.findMany('ct_audit_log', {}));
   assert.ok(!all.includes(PASSWORD) && !all.includes('WrongPassword999'), 'a password value was written to the audit log');
   assert.doesNotMatch(all, /\$2[aby]\$/); // no bcrypt hashes
   assert.doesNotMatch(all, /eyJ[A-Za-z0-9_-]+\./); // no JWTs

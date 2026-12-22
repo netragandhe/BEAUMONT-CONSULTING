@@ -1,117 +1,97 @@
 'use strict';
 
-const { getDb } = require('../../../config/database');
-const { applyOrgScope } = require('../../../core/middleware/authorize');
-const { paginate, nowSql } = require('../../../core/utils');
+const db = require('../../../database/db');
+const { orgScope } = require('../../../core/middleware/authorize');
+const { nowSql } = require('../../../core/utils');
 const projectRepo = require('../projects/project.repository');
 const documentRepo = require('../documents/document.repository');
 const actionRepo = require('../actions/action.repository');
 
+const { sql, empty } = db;
 const T = 'ct_meetings';
 const ATT = 'ct_meeting_attendees';
 
 /**
- * Meetings visible to the caller:
+ * WHERE fragment for meetings visible to the caller (alias `m` by default):
  *  - organisation scope enforced on every query
  *  - client_manager sees ONLY meetings on their member projects (excludes project_id IS NULL)
  */
-function visibleMeetings(scope, db = getDb()) {
-  const q = applyOrgScope(db(T), scope, `${T}.organisation_id`);
-  if (scope.restrictToProjectMembership) {
-    const allowedProjects = projectRepo.visibleProjects(scope, db).select('ct_projects.id');
-    q.whereIn(`${T}.project_id`, allowedProjects);
-  }
-  return q;
+function visibleMeetingFilter(scope, alias = 'm') {
+  return db.and(
+    orgScope(scope, `${alias}.organisation_id`),
+    scope.restrictToProjectMembership
+      ? sql`${db.id(`${alias}.project_id`)} IN (${projectRepo.visibleProjectIds(scope)})`
+      : empty,
+  );
 }
 
-function withJoins(q) {
-  return q
-    .join('ct_organisations as o', 'o.id', `${T}.organisation_id`)
-    .leftJoin('ct_projects as p', 'p.id', `${T}.project_id`)
-    .leftJoin('ct_users as c', 'c.id', `${T}.created_by`)
-    .select(
-      `${T}.id`,
-      `${T}.organisation_id`,
-      'o.name as organisation_name',
-      `${T}.project_id`,
-      'p.title as project_title',
-      `${T}.title`,
-      `${T}.starts_at`,
-      `${T}.ends_at`,
-      `${T}.location_or_link`,
-      `${T}.agenda_document_id`,
-      `${T}.minutes`,
-      `${T}.decisions`,
-      `${T}.follow_up_date`,
-      `${T}.status`,
-      `${T}.created_by`,
-      'c.full_name as created_by_name',
-      `${T}.created_at`,
-      `${T}.updated_at`,
-    );
-}
+const MEETING_FROM = sql`ct_meetings m
+  JOIN ct_organisations o ON o.id = m.organisation_id
+  LEFT JOIN ct_projects mp ON mp.id = m.project_id
+  LEFT JOIN ct_users c ON c.id = m.created_by`;
+const MEETING_SELECT = sql`
+  m.id, m.organisation_id, o.name AS organisation_name, m.project_id, mp.title AS project_title, m.title,
+  m.starts_at, m.ends_at, m.location_or_link, m.agenda_document_id, m.minutes, m.decisions, m.follow_up_date,
+  m.status, m.created_by, c.full_name AS created_by_name, m.created_at, m.updated_at`;
 
 async function list(scope, { page, pageSize, organisationId, projectId, status, upcoming }) {
-  const q = withJoins(visibleMeetings(scope));
-  if (organisationId) q.where(`${T}.organisation_id`, organisationId);
-  if (projectId) q.where(`${T}.project_id`, projectId);
-  if (status) q.where(`${T}.status`, status);
-  if (upcoming === true) {
-    q.where(`${T}.status`, 'scheduled').where(`${T}.starts_at`, '>=', nowSql());
-  }
-  if (upcoming === false) {
-    q.where((w) => w.whereNot(`${T}.status`, 'scheduled').orWhere(`${T}.starts_at`, '<', nowSql()));
-  }
-  return paginate(q, { page, pageSize }, [{ column: `${T}.starts_at`, order: 'asc' }]);
+  const now = nowSql();
+  const filter = db.and(
+    visibleMeetingFilter(scope),
+    organisationId ? sql`m.organisation_id = ${organisationId}` : empty,
+    projectId ? sql`m.project_id = ${projectId}` : empty,
+    status ? sql`m.status = ${status}` : empty,
+    upcoming === true ? sql`m.status = 'scheduled' AND m.starts_at >= ${now}` : empty,
+    upcoming === false ? sql`(m.status <> 'scheduled' OR m.starts_at < ${now})` : empty,
+  );
+  return db.paginate({ select: MEETING_SELECT, from: MEETING_FROM, filter, orderBy: sql`m.starts_at ASC` }, { page, pageSize });
 }
 
-function findVisible(scope, id, db = getDb()) {
-  return withJoins(visibleMeetings(scope, db)).where(`${T}.id`, id).first();
+function findVisible(scope, id, c) {
+  return db.first(sql`SELECT ${MEETING_SELECT} FROM ${MEETING_FROM} WHERE ${visibleMeetingFilter(scope)} AND m.id = ${id} LIMIT 1`, c);
 }
 
-function attendees(meetingId, db = getDb()) {
-  return db(`${ATT} as ma`)
-    .join('ct_users as u', 'u.id', 'ma.user_id')
-    .where('ma.meeting_id', meetingId)
-    .orderBy('u.full_name', 'asc')
-    .select('ma.user_id', 'u.full_name', 'u.email', 'u.user_type', 'ma.attended');
+function attendees(meetingId, c) {
+  return db.query(sql`
+    SELECT ma.user_id, u.full_name, u.email, u.user_type, ma.attended
+    FROM ct_meeting_attendees ma
+    JOIN ct_users u ON u.id = ma.user_id
+    WHERE ma.meeting_id = ${meetingId}
+    ORDER BY u.full_name ASC`, c);
 }
 
-function agendaDocument(scope, agendaDocumentId, db = getDb()) {
+function agendaDocument(scope, agendaDocumentId, c) {
   if (!agendaDocumentId) return null;
-  return documentRepo.visibleDocuments(scope, db)
-    .where('ct_documents.id', agendaDocumentId)
-    .first(
-      'ct_documents.id',
-      'ct_documents.title',
-      'ct_documents.visibility',
-      'ct_documents.current_version_id',
-      'ct_documents.current_version_number',
-    );
+  return db.first(sql`
+    SELECT d.id, d.title, d.visibility, d.current_version_id, d.current_version_number
+    FROM ct_documents d
+    WHERE ${documentRepo.visibleDocumentFilter(scope, 'd')} AND d.id = ${agendaDocumentId}
+    LIMIT 1`, c);
 }
 
-function actionsForMeeting(scope, meetingId, db = getDb()) {
-  return actionRepo.visibleActions(scope, db)
-    .where('ct_actions.meeting_id', meetingId)
-    .orderBy('ct_actions.due_date', 'asc')
-    .select('ct_actions.id', 'ct_actions.title', 'ct_actions.status', 'ct_actions.due_date', 'ct_actions.responsible_user_id');
+function actionsForMeeting(scope, meetingId, c) {
+  return db.query(sql`
+    SELECT a.id, a.title, a.status, a.due_date, a.responsible_user_id
+    FROM ct_actions a
+    WHERE ${actionRepo.visibleActionFilter(scope, 'a')} AND a.meeting_id = ${meetingId}
+    ORDER BY a.due_date ASC`, c);
 }
 
-const insert = (trx, row) => trx(T).insert(row);
-const update = (trx, id, patch) => trx(T).where({ id }).update(patch);
+const insert = (trx, row) => db.insert(T, row, trx);
+const update = (trx, id, patch) => db.update(T, { id }, patch, trx);
 
 async function replaceAttendees(trx, meetingId, rows) {
-  await trx(ATT).where({ meeting_id: meetingId }).del();
+  await db.execute(sql`DELETE FROM ct_meeting_attendees WHERE meeting_id = ${meetingId}`, trx);
   if (!rows.length) return;
-  await trx(ATT).insert(rows.map((r) => ({
+  await db.insert(ATT, rows.map((r) => ({
     meeting_id: meetingId,
     user_id: r.userId,
     attended: Boolean(r.attended),
-  })));
+  })), trx);
 }
 
 module.exports = {
-  visibleMeetings,
+  visibleMeetingFilter,
   list,
   findVisible,
   attendees,

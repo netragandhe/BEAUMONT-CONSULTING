@@ -12,7 +12,7 @@ Reflects `docs/consulting-portal/FILE_OWNERSHIP.md` (`0cde2ff` single-branch `ma
 - `backend/src/app.js`, `backend/src/server.js`, `backend/src/routes/`
 - `backend/src/config/environment.js`, `backend/src/config/database.js`
 - `backend/src/core/**` (`authenticate.js`, `authorize.js`, `validate.js`, `auditLogger.js`, `rateLimiter.js`, `errors/`, `constants/`, `utils/`)
-- `backend/src/database/knexfile.js`, `migrations/20261221_001_ct_core.js`, `seeds/01_dev_demo.js`
+- `backend/src/database/db.js` (Prisma data-access helpers), `backend/prisma/seed.js` *(Knex files removed 21 Dec 2026; Prisma is the only database library)*
 - `backend/src/modules/consulting/index.js` *(router mounting)*
 - `backend/src/modules/consulting/{common.validation.js,auth,organisations,memberships,staff,projects,deliverables,dashboard}/`
 - `backend/src/scripts/`
@@ -26,7 +26,6 @@ Reflects `docs/consulting-portal/FILE_OWNERSHIP.md` (`0cde2ff` single-branch `ma
 - `backend/src/modules/consulting/documents/**` *(excluding tracked placeholder `README.md` update pending mount)*
 - `backend/src/modules/consulting/folders/**`
 - `backend/src/modules/consulting/training/**` *(future phase; not started)*
-- `backend/src/database/migrations/20261221_002_ct_documents.js` *(for SQLite test harness)*
 - `backend/private-storage/` *(contents never committed)*
 - `backend/tests/helpers/documents.helper.js`
 - `backend/tests/**/documents*.test.js`, `backend/tests/**/regression*.test.js`

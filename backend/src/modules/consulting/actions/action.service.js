@@ -1,6 +1,6 @@
 'use strict';
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
 const { assertOrgInScope } = require('../../../core/middleware/authorize');
 const { audit } = require('../../../core/middleware/auditLogger');
@@ -33,18 +33,11 @@ const COLUMNS = [
 
 const DOC_COLUMNS = ['id', 'title', 'visibility', 'current_version_id', 'current_version_number'];
 
-function supportsRowLock(trx) {
-  const dialect = trx?.client?.config?.client;
-  return dialect === 'mysql' || dialect === 'mysql2';
-}
-
 const toApi = (row) => toDto(row, COLUMNS);
 const toDocApi = (row) => toDto(row, DOC_COLUMNS);
 
 async function lockAction(trx, id, organisationId) {
-  const q = trx('ct_actions').where({ id, organisation_id: organisationId });
-  if (supportsRowLock(trx)) q.forUpdate();
-  const row = await q.first();
+  const row = await db.findOne('ct_actions', { id, organisation_id: organisationId }, trx, { forUpdate: true });
   if (!row) throw AppError.notFound();
   return row;
 }
@@ -54,30 +47,30 @@ async function lockAction(trx, id, organisationId) {
  *  - Beaumont staff (admin/super_admin, or assigned to this organisation), OR
  *  - a client user belonging to this organisation.
  */
-async function assertResponsibleUser(db, organisationId, userId) {
+async function assertResponsibleUser(c, organisationId, userId) {
   if (!userId) return;
-  const user = await db('ct_users').where({ id: userId, status: 'active' }).first('id', 'user_type', 'staff_role');
+  const user = await db.findOne('ct_users', { id: userId, status: 'active' }, c);
   if (!user) {
     throw AppError.validation([{ field: 'body.responsibleUserId', message: 'Must be an active user in this organisation' }]);
   }
   if (user.user_type === 'staff') {
     const ok = ['admin', 'super_admin'].includes(user.staff_role)
-      || Boolean(await db('ct_staff_assignments').where({ organisation_id: organisationId, user_id: userId }).first('id'));
+      || Boolean(await db.findOne('ct_staff_assignments', { organisation_id: organisationId, user_id: userId }, c));
     if (!ok) {
       throw AppError.validation([{ field: 'body.responsibleUserId', message: 'Staff member is not assigned to this organisation' }]);
     }
     return;
   }
-  const membership = await db('ct_memberships').where({ organisation_id: organisationId, user_id: userId }).first('id');
+  const membership = await db.findOne('ct_memberships', { organisation_id: organisationId, user_id: userId }, c);
   if (!membership) {
     throw AppError.validation([{ field: 'body.responsibleUserId', message: 'Client user does not belong to this organisation' }]);
   }
 }
 
-async function validateDocumentsInOrg(db, organisationId, documentIds) {
+async function validateDocumentsInOrg(c, organisationId, documentIds) {
   const uniqueIds = [...new Set(documentIds)];
   for (const docId of uniqueIds) {
-    if (!(await documentRepo.existsInOrg(db, organisationId, docId))) {
+    if (!(await documentRepo.existsInOrg(c, organisationId, docId))) {
       throw AppError.notFound();
     }
   }
@@ -90,24 +83,22 @@ async function list(scope, query) {
 }
 
 async function get(scope, id) {
-  const db = getDb();
-  const row = await repo.findVisible(scope, id, db);
+  const row = await repo.findVisible(scope, id);
   if (!row) throw AppError.notFound();
-  const docs = await repo.linkedDocuments(scope, id, db);
+  const docs = await repo.linkedDocuments(scope, id);
   return { ...toApi(row), documents: docs.map(toDocApi) };
 }
 
 async function create(req, organisationId, body, { meetingId = null } = {}) {
   assertOrgInScope(req.scope, organisationId);
-  const db = getDb();
-  const org = await db('ct_organisations').where({ id: organisationId }).first('id');
+  const org = await db.findOne('ct_organisations', { id: organisationId });
   if (!org) throw AppError.notFound();
 
   if (body.projectId) {
-    const project = await projectRepo.findVisible(req.scope, body.projectId, db);
+    const project = await projectRepo.findVisible(req.scope, body.projectId);
     if (!project || project.organisation_id !== organisationId) throw AppError.notFound();
   }
-  await assertResponsibleUser(db, organisationId, body.responsibleUserId);
+  await assertResponsibleUser(null, organisationId, body.responsibleUserId);
 
   const id = newId();
   const now = nowSql();
@@ -159,16 +150,15 @@ async function create(req, organisationId, body, { meetingId = null } = {}) {
 }
 
 async function update(req, id, body) {
-  const db = getDb();
-  const visible = await repo.findVisible(req.scope, id, db);
+  const visible = await repo.findVisible(req.scope, id);
   if (!visible) throw AppError.notFound();
 
   if (body.projectId) {
-    const project = await projectRepo.findVisible(req.scope, body.projectId, db);
+    const project = await projectRepo.findVisible(req.scope, body.projectId);
     if (!project || project.organisation_id !== visible.organisation_id) throw AppError.notFound();
   }
   if (body.responsibleUserId !== undefined) {
-    await assertResponsibleUser(db, visible.organisation_id, body.responsibleUserId);
+    await assertResponsibleUser(null, visible.organisation_id, body.responsibleUserId);
   }
 
   let pendingEmails = [];
@@ -230,8 +220,7 @@ async function update(req, id, body) {
 }
 
 async function cancel(req, id) {
-  const db = getDb();
-  const visible = await repo.findVisible(req.scope, id, db);
+  const visible = await repo.findVisible(req.scope, id);
   if (!visible) throw AppError.notFound();
 
   await db.transaction(async (trx) => {
@@ -255,8 +244,7 @@ async function cancel(req, id) {
 }
 
 async function clientUpdate(req, id, body) {
-  const db = getDb();
-  const visible = await repo.findVisible(req.scope, id, db);
+  const visible = await repo.findVisible(req.scope, id);
   if (!visible) throw AppError.notFound();
 
   await db.transaction(async (trx) => {

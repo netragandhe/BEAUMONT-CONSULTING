@@ -26,7 +26,7 @@ before(async () => {
   const t = nowSql();
 
   // Make one onboarding org (C) so clients.onboarding is verified.
-  await ctx.db('ct_organisations').insert({
+  await ctx.db.insert('ct_organisations', {
     id: newId(), name: 'Org C Onboarding', account_reference: 'REF-C', status: 'onboarding', created_at: t, updated_at: t,
   });
 
@@ -62,22 +62,22 @@ before(async () => {
   assert.equal((await ctx.as('admin').post(`/admin/documents/${upB1.body.data.id}/versions/${upB1.body.data.currentVersionId}/request-review`, {})).status, 201);
 
   // Seed actions, meetings, training, and 25 audit rows (to assert cap at 20).
-  await ctx.db('ct_actions').insert([
+  await ctx.db.insert('ct_actions', [
     { id: newId(), organisation_id: ctx.orgs.A.id, project_id: ctx.projects.A1.id, title: 'Act A', status: 'open', due_date: todaySql(-1), created_at: t, updated_at: t },
     { id: newId(), organisation_id: ctx.orgs.B.id, project_id: ctx.projects.B1.id, title: 'Act B', status: 'in_progress', due_date: todaySql(5), created_at: t, updated_at: t },
   ]);
-  await ctx.db('ct_meetings').insert([
+  await ctx.db.insert('ct_meetings', [
     { id: newId(), organisation_id: ctx.orgs.A.id, project_id: ctx.projects.A1.id, title: 'Mtg A', starts_at: `${todaySql(2)} 10:00:00.000`, status: 'scheduled', created_at: t, updated_at: t },
     { id: newId(), organisation_id: ctx.orgs.B.id, project_id: ctx.projects.B1.id, title: 'Mtg B', starts_at: `${todaySql(3)} 10:00:00.000`, status: 'scheduled', created_at: t, updated_at: t },
   ]);
   const courseId = newId();
   const sessA = newId();
   const bA = newId();
-  await ctx.db('ct_courses').insert({ id: courseId, title: 'Course 1', status: 'active', created_at: t, updated_at: t });
-  await ctx.db('ct_training_sessions').insert({ id: sessA, organisation_id: ctx.orgs.A.id, course_id: courseId, starts_at: `${todaySql(4)} 09:00:00.000`, status: 'scheduled', created_at: t, updated_at: t });
-  await ctx.db('ct_training_bookings').insert({ id: bA, organisation_id: ctx.orgs.A.id, session_id: sessA, user_id: ctx.users.managerA.id, status: 'booked', created_at: t, updated_at: t });
-  await ctx.db('ct_attendance').insert({ id: newId(), organisation_id: ctx.orgs.A.id, booking_id: bA, attended: true, recorded_at: t });
-  await ctx.db('ct_certificates').insert({ id: newId(), organisation_id: ctx.orgs.A.id, booking_id: bA, certificate_number: 'BC-2026-09999', issued_at: t });
+  await ctx.db.insert('ct_courses', { id: courseId, title: 'Course 1', status: 'active', created_at: t, updated_at: t });
+  await ctx.db.insert('ct_training_sessions', { id: sessA, organisation_id: ctx.orgs.A.id, course_id: courseId, starts_at: `${todaySql(4)} 09:00:00.000`, status: 'scheduled', created_at: t, updated_at: t });
+  await ctx.db.insert('ct_training_bookings', { id: bA, organisation_id: ctx.orgs.A.id, session_id: sessA, user_id: ctx.users.managerA.id, status: 'booked', created_at: t, updated_at: t });
+  await ctx.db.insert('ct_attendance', { id: newId(), organisation_id: ctx.orgs.A.id, booking_id: bA, attended: true, recorded_at: t });
+  await ctx.db.insert('ct_certificates', { id: newId(), organisation_id: ctx.orgs.A.id, booking_id: bA, certificate_number: 'BC-2026-09999', issued_at: t });
 
   const extraAudits = [];
   for (let i = 0; i < 25; i += 1) {
@@ -92,7 +92,7 @@ before(async () => {
       created_at: t,
     });
   }
-  await ctx.db('ct_audit_log').insert(extraAudits);
+  await ctx.db.insert('ct_audit_log', extraAudits);
 });
 
 after(async () => {

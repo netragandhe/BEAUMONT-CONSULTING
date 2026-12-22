@@ -1,6 +1,6 @@
 'use strict';
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
 const { audit } = require('../../../core/middleware/auditLogger');
 const { newId, nowSql, toDto, compact } = require('../../../core/utils');
@@ -65,7 +65,7 @@ async function create(req, body) {
   }
   const id = newId();
   const now = nowSql();
-  await getDb().transaction(async (trx) => {
+  await db.transaction(async (trx) => {
     if (body.assignedConsultantId) await staffService.assertAssignableStaff(trx, body.assignedConsultantId);
     await repo.insert(trx, {
       ...toRow(body),
@@ -97,7 +97,7 @@ async function update(req, id, body) {
   }
 
   const patch = toRow(body);
-  await getDb().transaction(async (trx) => {
+  await db.transaction(async (trx) => {
     if (body.assignedConsultantId) {
       await staffService.assertAssignableStaff(trx, body.assignedConsultantId);
       await staffService.ensureAssignment(trx, id, body.assignedConsultantId, req.principal.id);

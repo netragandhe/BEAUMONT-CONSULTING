@@ -22,7 +22,6 @@ const path = require('node:path');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const bcrypt = require('bcryptjs');
-const knex = require('knex');
 const request = require('supertest');
 
 const MYSQL_TEST_URL = process.env.MYSQL_TEST_URL || '';
@@ -133,23 +132,6 @@ function as(email) {
 if (!SKIP_REASON) {
   before(async () => {
     const cfg = parseTestDbUrl(MYSQL_TEST_URL);
-    db = knex({
-      client: 'mysql2',
-      connection: {
-        ...cfg,
-        charset: 'utf8mb4',
-        timezone: 'Z',
-        dateStrings: true,
-      },
-      pool: { min: 0, max: 5 },
-    });
-
-    const [versionRows] = await db.raw('SELECT VERSION() AS version, DATABASE() AS db');
-    const version = String(versionRows[0].version || '');
-    if (/mariadb/i.test(version) || !/^8\./.test(version)) {
-      throw new Error(`Refusing to run: expected MySQL 8.x, got "${version}"`);
-    }
-
     prevEnv = {
       DB_HOST: process.env.DB_HOST,
       DB_PORT: process.env.DB_PORT,
@@ -170,6 +152,15 @@ if (!SKIP_REASON) {
     process.env.NODE_ENV = 'test';
     process.env.STORAGE_ROOT = storageDir;
     process.env.JWT_SECRET = process.env.JWT_SECRET || 'mysql8-test-secret-01234567890123456789';
+    // The backend's single Prisma client connects here (its own guard also requires a name ending in _test).
+    process.env.TEST_DATABASE_URL = MYSQL_TEST_URL;
+    db = require('../../../src/database/db');
+
+    const versionRow = await db.first(db.sql`SELECT VERSION() AS version, DATABASE() AS db`);
+    const version = String(versionRow?.version || '');
+    if (/mariadb/i.test(version) || !/^8\./.test(version)) {
+      throw new Error(`Refusing to run: expected MySQL 8.x, got "${version}"`);
+    }
 
     // Point backend singleton db module at the approved test DB.
     const { createApp } = require('../../../src/app');
@@ -191,30 +182,30 @@ if (!SKIP_REASON) {
     ids.projectA = crypto.randomUUID();
     ids.deliverableA = crypto.randomUUID();
 
-    await db('ct_organisations').insert([
+    await db.insert('ct_organisations', [
       { id: ids.orgA, name: `MySQL Test Org A ${runTag}`, account_reference: `MT-A-${runTag}`, status: 'active', created_at: t, updated_at: t },
       { id: ids.orgB, name: `MySQL Test Org B ${runTag}`, account_reference: `MT-B-${runTag}`, status: 'active', created_at: t, updated_at: t },
     ]);
     created.orgIds.push(ids.orgA, ids.orgB);
 
-    await db('ct_users').insert([
+    await db.insert('ct_users', [
       { id: ids.adminId, email: ids.adminEmail, full_name: 'MySQL Admin', password_hash: hash, user_type: 'staff', staff_role: 'admin', status: 'active', created_at: t, updated_at: t },
       { id: ids.clientAId, email: ids.clientAEmail, full_name: 'MySQL Client A', password_hash: hash, user_type: 'client', staff_role: null, status: 'active', created_at: t, updated_at: t },
       { id: ids.clientBId, email: ids.clientBEmail, full_name: 'MySQL Client B', password_hash: hash, user_type: 'client', staff_role: null, status: 'active', created_at: t, updated_at: t },
     ]);
     created.userIds.push(ids.adminId, ids.clientAId, ids.clientBId);
 
-    await db('ct_memberships').insert([
+    await db.insert('ct_memberships', [
       { id: crypto.randomUUID(), organisation_id: ids.orgA, user_id: ids.clientAId, role: 'client_admin', created_at: t, updated_at: t },
       { id: crypto.randomUUID(), organisation_id: ids.orgB, user_id: ids.clientBId, role: 'client_admin', created_at: t, updated_at: t },
     ]);
 
-    await db('ct_projects').insert({
+    await db.insert('ct_projects', {
       id: ids.projectA, organisation_id: ids.orgA, title: `MySQL Project A ${runTag}`, status: 'in_progress', progress_percent: 25, created_at: t, updated_at: t,
     });
     created.projectIds.push(ids.projectA);
 
-    await db('ct_deliverables').insert({
+    await db.insert('ct_deliverables', {
       id: ids.deliverableA, organisation_id: ids.orgA, project_id: ids.projectA, title: `MySQL Deliverable A ${runTag}`, status: 'awaiting_client_feedback', created_at: t, updated_at: t,
     });
     created.deliverableIds.push(ids.deliverableA);
@@ -223,23 +214,22 @@ if (!SKIP_REASON) {
   after(async () => {
     try {
       if (db && created.orgIds.length) {
-        await db('ct_notifications').whereIn('organisation_id', created.orgIds).del().catch(() => {});
-        await db('ct_document_reviews').whereIn('organisation_id', created.orgIds).del().catch(() => {});
-        await db('ct_deliverable_feedback').whereIn('organisation_id', created.orgIds).del().catch(() => {});
-        await db('ct_document_versions').whereIn('organisation_id', created.orgIds).del().catch(() => {});
-        await db('ct_documents').whereIn('organisation_id', created.orgIds).del().catch(() => {});
-        await db('ct_folders').whereIn('organisation_id', created.orgIds).del().catch(() => {});
-        await db('ct_deliverables').whereIn('organisation_id', created.orgIds).del().catch(() => {});
-        await db('ct_projects').whereIn('organisation_id', created.orgIds).del().catch(() => {});
-        await db('ct_memberships').whereIn('organisation_id', created.orgIds).del().catch(() => {});
-        await db('ct_audit_log').whereIn('organisation_id', created.orgIds).del().catch(() => {});
-        await db('ct_audit_log').whereIn('actor_user_id', created.userIds).del().catch(() => {});
-        await db('ct_organisations').whereIn('id', created.orgIds).del().catch(() => {});
-        await db('ct_users').whereIn('id', created.userIds).del().catch(() => {});
+        await db.remove('ct_notifications', { organisation_id: created.orgIds }).catch(() => {});
+        await db.remove('ct_document_reviews', { organisation_id: created.orgIds }).catch(() => {});
+        await db.remove('ct_deliverable_feedback', { organisation_id: created.orgIds }).catch(() => {});
+        await db.remove('ct_document_versions', { organisation_id: created.orgIds }).catch(() => {});
+        await db.remove('ct_documents', { organisation_id: created.orgIds }).catch(() => {});
+        await db.remove('ct_folders', { organisation_id: created.orgIds }).catch(() => {});
+        await db.remove('ct_deliverables', { organisation_id: created.orgIds }).catch(() => {});
+        await db.remove('ct_projects', { organisation_id: created.orgIds }).catch(() => {});
+        await db.remove('ct_memberships', { organisation_id: created.orgIds }).catch(() => {});
+        await db.remove('ct_audit_log', { organisation_id: created.orgIds }).catch(() => {});
+        await db.remove('ct_audit_log', { actor_user_id: created.userIds }).catch(() => {});
+        await db.remove('ct_organisations', { id: created.orgIds }).catch(() => {});
+        await db.remove('ct_users', { id: created.userIds }).catch(() => {});
       }
       const { closeDb } = require('../../../src/config/database');
       await closeDb().catch(() => {});
-      if (db) await db.destroy().catch(() => {});
     } finally {
       if (storageDir) fs.rmSync(storageDir, { recursive: true, force: true });
       if (prevStorageRoot === undefined) delete process.env.STORAGE_ROOT;
@@ -255,21 +245,21 @@ if (!SKIP_REASON) {
 }
 
 test('mysql8: all expected tables exist with PKs, FKs, UNIQUE constraints and InnoDB utf8mb4', { skip: SKIP_REASON }, async () => {
-  const [tbls] = await db.raw("SELECT TABLE_NAME, ENGINE, TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()");
+  const tbls = await db.query(db.raw("SELECT TABLE_NAME, ENGINE, TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()"));
   const byName = new Map(tbls.map((t) => [t.TABLE_NAME, t]));
   for (const name of EXPECTED_TABLES) {
     assert.ok(byName.has(name), `Missing table ${name}`);
     assert.equal(byName.get(name).ENGINE, 'InnoDB');
     assert.match(String(byName.get(name).TABLE_COLLATION), /^utf8mb4_/);
   }
-  const [pks] = await db.raw("SELECT TABLE_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND CONSTRAINT_TYPE = 'PRIMARY KEY'");
+  const pks = await db.query(db.raw("SELECT TABLE_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND CONSTRAINT_TYPE = 'PRIMARY KEY'"));
   const pkSet = new Set(pks.map((r) => r.TABLE_NAME));
   for (const name of ['ct_folders', 'ct_documents', 'ct_document_versions']) {
     assert.ok(pkSet.has(name), `Missing PRIMARY KEY on ${name}`);
   }
-  const [fks] = await db.raw("SELECT TABLE_NAME, CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND CONSTRAINT_TYPE = 'FOREIGN KEY' AND TABLE_NAME IN ('ct_folders','ct_documents','ct_document_versions')");
+  const fks = await db.query(db.raw("SELECT TABLE_NAME, CONSTRAINT_NAME FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND CONSTRAINT_TYPE = 'FOREIGN KEY' AND TABLE_NAME IN ('ct_folders','ct_documents','ct_document_versions')"));
   assert.ok(fks.length >= 13, `Expected >=13 foreign keys across document tables, found ${fks.length}`);
-  const [uqs] = await db.raw("SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ct_document_versions' AND NON_UNIQUE = 0");
+  const uqs = await db.query(db.raw("SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ct_document_versions' AND NON_UNIQUE = 0"));
   const uqNames = new Set(uqs.map((r) => r.INDEX_NAME));
   assert.ok(uqNames.has('ct_document_versions_storage_key_key'));
   assert.ok(uqNames.has('ct_document_versions_document_id_version_number_key'));

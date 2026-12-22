@@ -1,6 +1,6 @@
 'use strict';
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
 const { assertOrgInScope } = require('../../../core/middleware/authorize');
 const { audit } = require('../../../core/middleware/auditLogger');
@@ -15,16 +15,16 @@ const COLUMNS = [
 
 const toApi = (row) => toDto(row, COLUMNS);
 
-async function buildBreadcrumbs(db, folder) {
+async function buildBreadcrumbs(folder, c) {
   const chain = [];
   let cursor = folder.parent_id;
   const seen = new Set([folder.id]);
   while (cursor && !seen.has(cursor)) {
     seen.add(cursor);
-    const parent = await db('ct_folders')
-      .where({ id: cursor, organisation_id: folder.organisation_id })
-      .whereNull('archived_at')
-      .first('id', 'name', 'parent_id');
+    const parent = await db.first(
+      db.sql`SELECT id, name, parent_id FROM ct_folders WHERE id = ${cursor} AND organisation_id = ${folder.organisation_id} AND archived_at IS NULL LIMIT 1`,
+      c,
+    );
     if (!parent) break;
     chain.push({ id: parent.id, name: parent.name });
     cursor = parent.parent_id;
@@ -32,7 +32,7 @@ async function buildBreadcrumbs(db, folder) {
   return chain.reverse();
 }
 
-async function assertNoCycle(db, organisationId, folderId, newParentId) {
+async function assertNoCycle(organisationId, folderId, newParentId, c) {
   let cursor = newParentId;
   const visited = new Set();
   while (cursor) {
@@ -41,10 +41,10 @@ async function assertNoCycle(db, organisationId, folderId, newParentId) {
     }
     if (visited.has(cursor)) break;
     visited.add(cursor);
-    const parent = await db('ct_folders')
-      .where({ id: cursor, organisation_id: organisationId })
-      .whereNull('archived_at')
-      .first('parent_id');
+    const parent = await db.first(
+      db.sql`SELECT parent_id FROM ct_folders WHERE id = ${cursor} AND organisation_id = ${organisationId} AND archived_at IS NULL LIMIT 1`,
+      c,
+    );
     cursor = parent?.parent_id ?? null;
   }
 }
@@ -71,26 +71,30 @@ async function getTree(scope, organisationId) {
 async function get(scope, id) {
   const row = await repo.findVisible(scope, id);
   if (!row) throw AppError.notFound();
-  const db = getDb();
   const isClient = Boolean(scope.clientUserId);
   const [breadcrumbs, subfolderCount, documentCount] = await Promise.all([
-    buildBreadcrumbs(db, row),
-    repo.countChildren(db, row.id),
-    repo.countDocuments(db, row.id, { sharedOnly: isClient }),
+    buildBreadcrumbs(row),
+    repo.countChildren(null, row.id),
+    repo.countDocuments(null, row.id, { sharedOnly: isClient }),
   ]);
   return { ...toApi(row), breadcrumbs, subfolderCount, documentCount };
 }
 
+/** Lock the organisation row until the transaction ends (serialises folder name checks per organisation). */
+async function lockOrganisation(trx, organisationId) {
+  const org = await db.findOne('ct_organisations', { id: organisationId }, trx, { forUpdate: true });
+  if (!org) throw AppError.notFound();
+}
+
 async function create(req, organisationId, body) {
   assertOrgInScope(req.scope, organisationId);
-  const db = getDb();
 
-  const org = await db('ct_organisations').where({ id: organisationId }).first('id', 'status');
+  const org = await db.findOne('ct_organisations', { id: organisationId });
   if (!org) throw AppError.notFound();
 
   let projectId = body.projectId ?? null;
   if (body.parentId) {
-    const parent = await repo.findVisible(req.scope, body.parentId, db);
+    const parent = await repo.findVisible(req.scope, body.parentId);
     if (!parent || parent.organisation_id !== organisationId) throw AppError.notFound();
     // Inherit parent folder's project scope when not explicitly supplied.
     if (!projectId && parent.project_id) projectId = parent.project_id;
@@ -100,14 +104,16 @@ async function create(req, organisationId, body) {
   }
 
   if (projectId) {
-    const project = await projectRepo.findVisible(req.scope, projectId, db);
+    const project = await projectRepo.findVisible(req.scope, projectId);
     if (!project || project.organisation_id !== organisationId) throw AppError.notFound();
   }
 
   const id = newId();
   const now = nowSql();
   await db.transaction(async (trx) => {
-    // Re-check sibling uniqueness inside the transaction to narrow duplicate-creation races.
+    // Serialise folder writes per organisation (row lock on the organisation), so two concurrent requests
+    // cannot both pass the sibling-name check below and create duplicates.
+    await lockOrganisation(trx, organisationId);
     const dup = await repo.findSiblingByName(trx, organisationId, body.parentId ?? null, body.name);
     if (dup) throw AppError.conflict('A folder with this name already exists here');
 
@@ -136,8 +142,7 @@ async function create(req, organisationId, body) {
 }
 
 async function update(req, id, body) {
-  const db = getDb();
-  const existing = await repo.findVisible(req.scope, id, db);
+  const existing = await repo.findVisible(req.scope, id);
   if (!existing) throw AppError.notFound();
 
   const nextParentId = body.parentId !== undefined ? body.parentId : existing.parent_id;
@@ -151,9 +156,9 @@ async function update(req, id, body) {
 
   const effectiveParentId = body.parentId !== undefined ? body.parentId : existing.parent_id;
   if (effectiveParentId) {
-    const targetParent = await repo.findVisible(req.scope, effectiveParentId, db);
+    const targetParent = await repo.findVisible(req.scope, effectiveParentId);
     if (!targetParent || targetParent.organisation_id !== existing.organisation_id) throw AppError.notFound();
-    if (body.parentId !== undefined) await assertNoCycle(db, existing.organisation_id, id, body.parentId);
+    if (body.parentId !== undefined) await assertNoCycle(existing.organisation_id, id, body.parentId);
     if (targetParent.project_id) {
       if ((body.projectId !== undefined && body.projectId !== targetParent.project_id)
         || (existing.project_id && existing.project_id !== targetParent.project_id && body.projectId !== targetParent.project_id)) {
@@ -164,13 +169,8 @@ async function update(req, id, body) {
   }
 
   if (nextProjectId) {
-    const project = await projectRepo.findVisible(req.scope, nextProjectId, db);
+    const project = await projectRepo.findVisible(req.scope, nextProjectId);
     if (!project || project.organisation_id !== existing.organisation_id) throw AppError.notFound();
-  }
-
-  if (nextName.toLowerCase() !== existing.name.toLowerCase() || nextParentId !== existing.parent_id) {
-    const dup = await repo.findSiblingByName(db, existing.organisation_id, nextParentId, nextName, id);
-    if (dup) throw AppError.conflict('A folder with this name already exists in the destination');
   }
 
   const moved = body.parentId !== undefined && body.parentId !== existing.parent_id;
@@ -184,6 +184,12 @@ async function update(req, id, body) {
   });
 
   await db.transaction(async (trx) => {
+    if (nextName.toLowerCase() !== existing.name.toLowerCase() || nextParentId !== existing.parent_id) {
+      // Same per-organisation lock as create(): the name check and the write happen together.
+      await lockOrganisation(trx, existing.organisation_id);
+      const dup = await repo.findSiblingByName(trx, existing.organisation_id, nextParentId, nextName, id);
+      if (dup) throw AppError.conflict('A folder with this name already exists in the destination');
+    }
     await repo.update(trx, id, patch);
     const action = moved ? 'folder.moved' : renamed ? 'folder.renamed' : 'folder.updated';
     await audit(req, {
@@ -204,13 +210,12 @@ async function update(req, id, body) {
 }
 
 async function archive(req, id) {
-  const db = getDb();
-  const existing = await repo.findVisible(req.scope, id, db);
+  const existing = await repo.findVisible(req.scope, id);
   if (!existing) throw AppError.notFound();
 
   const [childCount, docCount] = await Promise.all([
-    repo.countChildren(db, id),
-    repo.countDocuments(db, id),
+    repo.countChildren(null, id),
+    repo.countDocuments(null, id),
   ]);
   if (childCount > 0 || docCount > 0) {
     throw AppError.conflict('Cannot delete a folder that still contains active subfolders or documents');

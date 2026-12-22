@@ -1,48 +1,47 @@
 'use strict';
 
-// Test harness: fresh in-memory SQLite per test file (node --test runs each file in its own process),
-// real migrations, real app, real middleware. Two organisations (A and B) and one user per role.
+// Test harness: MySQL test database (name must end in _test, schema from the Prisma migrations, applied by
+// `npm test` before the run). Each test file empties every ct_* table and seeds fresh data, then uses the
+// real app and real middleware. Two organisations (A and B) and one user per role.
 
 process.env.NODE_ENV = 'test';
 
 const request = require('supertest');
 const bcrypt = require('bcryptjs');
 const { createApp } = require('../../src/app');
-const { getDb, closeDb } = require('../../src/config/database');
-const { assertSafeTestDatabase } = require('../../src/database/knexfile');
+const { closeDb, assertSafeTestDatabase, onQuery } = require('../../src/config/database');
+const db = require('../../src/database/db');
 const { newId, nowSql, todaySql } = require('../../src/core/utils');
 
 const PASSWORD = 'TestPassword123';
 
-async function resetMysqlTestDatabase(db) {
-  const [dbRows] = await db.raw('SELECT DATABASE() AS db_name');
-  const activeDb = dbRows?.[0]?.db_name;
-  // Hard safety guard: never drop tables unless the connected database explicitly ends in _test.
-  assertSafeTestDatabase(activeDb);
+/** Delete every row from every ct_* table. Refuses unless the connected database name ends in _test. */
+async function resetTestDatabase() {
+  const current = await db.first(db.sql`SELECT DATABASE() AS db_name`);
+  // Hard safety guard: never delete data unless the connected database explicitly ends in _test.
+  assertSafeTestDatabase(current?.db_name);
 
-  const [tables] = await db.raw(
-    "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'ct\\_%'",
-  );
-  if (tables.length) {
-    await db.raw('SET FOREIGN_KEY_CHECKS = 0');
+  const tables = await db.query(db.sql`
+    SELECT TABLE_NAME AS name FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND TABLE_NAME LIKE 'ct!_%' ESCAPE '!'`);
+  if (!tables.length) {
+    throw new Error('The test database has no ct_* tables. Run `npm test` (it applies the Prisma migrations first).');
+  }
+  // One transaction = one connection, so FOREIGN_KEY_CHECKS applies to every DELETE below.
+  await db.transaction(async (tx) => {
+    await db.execute(db.sql`SET FOREIGN_KEY_CHECKS = 0`, tx);
     try {
-      for (const row of tables) {
-        const name = row.TABLE_NAME;
-        if (!/^ct_[a-z0-9_]+$/i.test(name)) continue;
-        await db.raw(`DROP TABLE IF EXISTS \`${name}\``);
+      for (const { name } of tables) {
+        if (/^ct_[a-z0-9_]+$/i.test(name)) await db.execute(db.sql`DELETE FROM ${db.id(name)}`, tx);
       }
     } finally {
-      await db.raw('SET FOREIGN_KEY_CHECKS = 1');
+      await db.execute(db.sql`SET FOREIGN_KEY_CHECKS = 1`, tx);
     }
-  }
+  });
 }
 
 async function setup() {
-  const db = getDb();
-  if (String(process.env.TEST_DB || '').toLowerCase() === 'mysql') {
-    await resetMysqlTestDatabase(db);
-  }
-  await db.migrate.latest();
+  await resetTestDatabase();
   const app = createApp();
   const hash = await bcrypt.hash(PASSWORD, 4);
   const t = nowSql();
@@ -53,7 +52,7 @@ async function setup() {
       id: newId(), email: `${key.toLowerCase()}@test.example`, full_name: key, password_hash: hash,
       user_type: userType, staff_role: staffRole, status, created_at: t, updated_at: t,
     };
-    await db('ct_users').insert(row);
+    await db.insert('ct_users', row);
     users[key] = row;
     return row;
   }
@@ -66,13 +65,13 @@ async function setup() {
   const orgs = {};
   for (const key of ['A', 'B']) {
     orgs[key] = { id: newId(), name: `Org ${key}`, account_reference: `REF-${key}`, status: 'active', created_at: t, updated_at: t };
-    await db('ct_organisations').insert(orgs[key]);
+    await db.insert('ct_organisations', orgs[key]);
   }
-  await db('ct_staff_assignments').insert({ id: newId(), organisation_id: orgs.A.id, user_id: users.consultantA.id, created_at: t });
+  await db.insert('ct_staff_assignments', { id: newId(), organisation_id: orgs.A.id, user_id: users.consultantA.id, created_at: t });
 
   async function addClient(key, orgKey, role) {
     const u = await addUser(key, 'client');
-    await db('ct_memberships').insert({ id: newId(), organisation_id: orgs[orgKey].id, user_id: u.id, role, created_at: t, updated_at: t });
+    await db.insert('ct_memberships', { id: newId(), organisation_id: orgs[orgKey].id, user_id: u.id, role, created_at: t, updated_at: t });
     return u;
   }
   await addClient('clientAdminA', 'A', 'client_admin');
@@ -88,12 +87,12 @@ async function setup() {
       id: newId(), organisation_id: orgs[orgKey].id, title: `Project ${key}`, status: 'in_progress', progress_percent: 10,
       expected_completion_date: todaySql(10), created_at: t, updated_at: t,
     };
-    await db('ct_projects').insert(projects[key]);
+    await db.insert('ct_projects', projects[key]);
   }
   await addProject('A1', 'A'); // managerA is a member
   await addProject('A2', 'A'); // managerA is NOT a member
   await addProject('B1', 'B');
-  await db('ct_project_members').insert({ id: newId(), organisation_id: orgs.A.id, project_id: projects.A1.id, user_id: users.managerA.id, created_at: t });
+  await db.insert('ct_project_members', { id: newId(), organisation_id: orgs.A.id, project_id: projects.A1.id, user_id: users.managerA.id, created_at: t });
 
   async function addDeliverable(key, projectKey, status, dueOffset) {
     const p = projects[projectKey];
@@ -101,7 +100,7 @@ async function setup() {
       id: newId(), organisation_id: p.organisation_id, project_id: p.id, title: `Deliverable ${key}`, status,
       due_date: todaySql(dueOffset), created_at: t, updated_at: t,
     };
-    await db('ct_deliverables').insert(deliverables[key]);
+    await db.insert('ct_deliverables', deliverables[key]);
   }
   await addDeliverable('A1review', 'A1', 'awaiting_client_feedback', 5);
   await addDeliverable('A1overdue', 'A1', 'in_progress', -2);
@@ -109,7 +108,7 @@ async function setup() {
   await addDeliverable('B1review', 'B1', 'awaiting_client_feedback', 5);
 
   const milestones = { B1: { id: newId(), organisation_id: orgs.B.id, project_id: projects.B1.id, title: 'B milestone', sort_order: 0, created_at: t, updated_at: t } };
-  await db('ct_milestones').insert(milestones.B1);
+  await db.insert('ct_milestones', milestones.B1);
 
   const tokens = {};
   async function token(key) {
@@ -130,7 +129,8 @@ async function setup() {
     return { get: wrap('get'), post: wrap('post'), patch: wrap('patch'), put: wrap('put'), delete: wrap('delete') };
   }
 
-  return { app, db, users, orgs, projects, deliverables, milestones, as, token, PASSWORD, request: () => request(app) };
+  // `db` is the data-access module (src/database/db.js): db.findOne('ct_users', { id }), db.insert(...), etc.
+  return { app, db, onQuery, users, orgs, projects, deliverables, milestones, as, token, PASSWORD, request: () => request(app) };
 }
 
 module.exports = { setup, closeDb, PASSWORD };

@@ -4,11 +4,13 @@
 
 **Change type:** additive only. The Prisma schema defines 36 `ct_*` tables (11 core + 3 documents/folders + 1 document reviews + 2 actions + 2 meetings + 2 project updates/tasks + 1 MFA recovery codes + 6 training + 3 messaging + 1 notifications + 2 settings/preferences + 2 help/support). It doesn't read, alter or drop any existing table, and Prisma records its history in `_prisma_migrations`.
 
-**Prisma schema:** `backend/prisma/schema.prisma`. Set `DATABASE_URL` in `backend/.env`; the local example targets `127.0.0.1:3307/beaumont_dev`. Run `npm run prisma:validate`, then `npm run migrate` to apply the initial migration, or `npm run migrate:deploy` to apply committed migrations.
+**Prisma schema:** `backend/prisma/schema.prisma`. Set `DATABASE_URL` in `backend/.env`; the local example targets `127.0.0.1:3307/beaumont_dev`. Run `npm run prisma:validate`, then `npm run migrate:deploy` to apply the committed migrations. (`npm run migrate` runs `prisma migrate dev`, which can offer to reset a database whose history has drifted: never use it on a database with data you need.)
 
-**Review artefact:** `sql/001_ct_core.mysql.sql` holds DDL generated from the legacy Knex migration without a database connection by `npm run migration:sql`. The Knex migration remains for the existing SQLite test harness only. Do not run Knex and Prisma migrations against the same database. **No Prisma migration has been run against any MySQL database yet.**
+**Migrations:** Prisma is the only migrator (`backend/prisma/migrations/`, 12 migrations, history in `_prisma_migrations`). The old Knex migrations, Knex seed and SQLite test harness have been removed. Development demo data: `npm run db:seed` (`backend/prisma/seed.js`, insert-only, refuses to run in production or staging).
 
-**Runtime note:** the current API data-access code still uses Knex. Prisma currently defines and manages the schema; converting API queries to Prisma is a separate follow-up.
+**Runtime:** all API data access uses Prisma Client through `backend/src/database/db.js`. Queries are parameterised `Prisma.sql` statements (values are always bound, never concatenated; table and column names pass an identifier allow-list). Rows keep their stored snake_case shape: DATE columns (names ending in `_date`) come back as `YYYY-MM-DD`, DATETIME columns as UTC `YYYY-MM-DD HH:MM:SS.mmm`, and counts as numbers.
+
+**Tests:** run against a separate database whose name must end in `_test` (default `beaumont_test`, or `TEST_DATABASE_URL`). `npm test` applies the Prisma migrations to it first (`prisma migrate deploy`, which never resets), then each test file empties the `ct_*` tables and seeds its own data.
 
 ## Required MySQL Server Version & Session Settings
 
@@ -18,7 +20,8 @@
 - **Time zone:** UTC (`+00:00`). All `DATETIME(3)` values are stored and queried in UTC.
 - **SQL mode:** `STRICT_TRANS_TABLES,ONLY_FULL_GROUP_BY,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION`.
   - Prevents silent truncation/alteration of invalid data and ensures `GROUP BY` errors surface locally just as on MySQL 8.
-  - Enforced automatically on every new pooled connection by `pool.afterCreate` in `backend/src/database/knexfile.js` (MySQL config only; SQLite test config is unchanged).
+  - **Not forced by the application.** Prisma has no per-connection hook, so the app can't run `SET SESSION sql_mode` the way the old Knex pool did. Set it on the server instead (`sql_mode` in `my.cnf` / XAMPP `my.ini`). MySQL 8 includes `STRICT_TRANS_TABLES` and `ONLY_FULL_GROUP_BY` by default; the local XAMPP MariaDB 10.4 was observed on 21 Dec 2026 with only `NO_ZERO_IN_DATE,NO_ZERO_DATE,NO_ENGINE_SUBSTITUTION`. Input is validated with Zod before it reaches the database, and the report queries list every non-aggregated column in `GROUP BY`.
+  - Time zone needs no session setting: every timestamp is computed in the application as UTC (no `NOW()` or `CURRENT_TIMESTAMP` in queries or column defaults), and Prisma reads `DATETIME` values as UTC.
 
 ## Conventions
 

@@ -9,10 +9,10 @@
  * All core & extension modules are implemented, so `pendingModules` has been removed.
  */
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
-const { applyOrgScope, assertOrgInScope } = require('../../../core/middleware/authorize');
-const { todaySql, nowSql, toDto, paginate } = require('../../../core/utils');
+const { orgScope, assertOrgInScope } = require('../../../core/middleware/authorize');
+const { todaySql, nowSql, toDto } = require('../../../core/utils');
 const projectRepo = require('../projects/project.repository');
 const deliverableService = require('../deliverables/deliverable.service');
 const documentRepo = require('../documents/document.repository');
@@ -20,87 +20,84 @@ const actionRepo = require('../actions/action.repository');
 const meetingRepo = require('../meetings/meeting.repository');
 const trainingRepo = require('../training/training.repository');
 
+const { sql, join } = db;
+
 const CLOSED_PROJECT = ['completed'];
 const DONE_DELIVERABLE = ['approved', 'completed'];
 const NEARING_COMPLETION_DAYS = 14;
 const UPCOMING_DAYS = 30;
 const RECENT_ACTIVITY_LIMIT = 20;
 
-const n = (row) => Number(row?.n ?? 0);
-
-function escapeLike(input) {
-  return String(input).replace(/[!%_]/g, (c) => `!${c}`);
+/** COUNT(*) FROM `from` WHERE all `parts`. */
+async function countWhere(from, ...parts) {
+  const row = await db.first(sql`SELECT COUNT(*) AS n FROM ${from} WHERE ${db.and(...parts)}`);
+  return Number(row?.n ?? 0);
 }
 
-async function trainingCounts(scope, principal) {
-  const bookings = () => trainingRepo.visibleBookings(scope, principal);
-  const bookingIds = bookings().select('ct_training_bookings.id');
-  const [totalBookings, attended, certificatesIssued] = await Promise.all([
-    bookings().where('ct_training_bookings.status', 'booked').count({ n: '*' }).first(),
-    getDb()('ct_attendance').whereIn('booking_id', bookingIds).andWhere('attended', true).count({ n: '*' }).first(),
-    getDb()('ct_certificates').whereIn('booking_id', bookingIds).count({ n: '*' }).first(),
-  ]);
+/** Count helpers bound to one scope: each table carries its own visibility fragment. */
+function scopedCounters(scope) {
   return {
-    bookings: n(totalBookings),
-    attended: n(attended),
-    certificatesIssued: n(certificatesIssued),
+    projects: (...parts) => countWhere(sql`ct_projects p`, projectRepo.visibleProjectFilter(scope), ...parts),
+    deliverables: (...parts) => countWhere(sql`ct_deliverables d`, deliverableService.visibleDeliverableFilter(scope), ...parts),
+    openActions: (...parts) => countWhere(
+      sql`ct_actions a`,
+      actionRepo.visibleActionFilter(scope),
+      sql`a.status IN (${join(actionRepo.OPEN_STATUSES)})`,
+      ...parts,
+    ),
+    upcomingMeetings: (now) => countWhere(
+      sql`ct_meetings m`,
+      meetingRepo.visibleMeetingFilter(scope),
+      sql`m.status = 'scheduled' AND m.starts_at >= ${now}`,
+    ),
   };
 }
 
-async function documentsAwaitingReviewCount(scope) {
-  const db = getDb();
-  const row = await documentRepo.visibleDocuments(scope, db)
-    .where('ct_documents.visibility', 'shared')
-    .whereNotNull('ct_documents.current_version_id')
-    .whereExists(function reqExists() {
-      this.select(db.raw('1'))
-        .from('ct_document_reviews as rr')
-        .whereRaw('rr.document_version_id = ct_documents.current_version_id')
-        .andWhere('rr.action', 'review_requested');
-    })
-    .whereNotExists(function appExists() {
-      this.select(db.raw('1'))
-        .from('ct_document_reviews as ra')
-        .whereRaw('ra.document_version_id = ct_documents.current_version_id')
-        .andWhere('ra.action', 'approved');
-    })
-    .count({ n: '*' })
-    .first();
-  return n(row);
+async function trainingCounts(scope, principal) {
+  const bookingIds = sql`SELECT b.id FROM ct_training_bookings b WHERE ${trainingRepo.visibleBookingFilter(scope, principal)}`;
+  const [bookings, attended, certificatesIssued] = await Promise.all([
+    countWhere(sql`ct_training_bookings b`, trainingRepo.visibleBookingFilter(scope, principal), sql`b.status = 'booked'`),
+    countWhere(sql`ct_attendance att`, sql`att.booking_id IN (${bookingIds})`, sql`att.attended = TRUE`),
+    countWhere(sql`ct_certificates ce`, sql`ce.booking_id IN (${bookingIds})`),
+  ]);
+  return { bookings, attended, certificatesIssued };
+}
+
+function documentsAwaitingReviewCount(scope) {
+  return countWhere(
+    sql`ct_documents d`,
+    documentRepo.visibleDocumentFilter(scope),
+    sql`d.visibility = 'shared'`,
+    sql`d.current_version_id IS NOT NULL`,
+    sql`EXISTS (SELECT 1 FROM ct_document_reviews rr
+                WHERE rr.document_version_id = d.current_version_id AND rr.action = 'review_requested')`,
+    sql`NOT EXISTS (SELECT 1 FROM ct_document_reviews ra
+                    WHERE ra.document_version_id = d.current_version_id AND ra.action = 'approved')`,
+  );
 }
 
 async function recentActivityRows(scope, limit = RECENT_ACTIVITY_LIMIT) {
-  const db = getDb();
-  const rows = await applyOrgScope(db('ct_audit_log as a'), scope, 'a.organisation_id')
-    .whereNotNull('a.organisation_id')
-    .leftJoin('ct_users as u', 'u.id', 'a.actor_user_id')
-    .leftJoin('ct_organisations as o', 'o.id', 'a.organisation_id')
-    .whereNotIn('a.action', ['auth.login_failed', 'auth.login_blocked'])
-    .orderBy('a.created_at', 'desc')
-    .orderBy('a.id', 'desc')
-    .limit(limit)
-    // Safe allow-list only: never expose metadata, email, password, or token columns.
-    .select(
-      'a.action',
-      'a.entity_type',
-      'a.entity_id',
-      'a.organisation_id',
-      'o.name as organisation_name',
-      'u.full_name as actor_name',
-      'a.created_at',
-    );
+  // Safe allow-list only: never expose metadata, email, password, or token columns.
+  const rows = await db.query(sql`
+    SELECT a.action, a.entity_type, a.entity_id, a.organisation_id, o.name AS organisation_name,
+           u.full_name AS actor_name, a.created_at
+    FROM ct_audit_log a
+    LEFT JOIN ct_users u ON u.id = a.actor_user_id
+    LEFT JOIN ct_organisations o ON o.id = a.organisation_id
+    WHERE ${orgScope(scope, 'a.organisation_id')}
+      AND a.organisation_id IS NOT NULL
+      AND a.action NOT IN ('auth.login_failed', 'auth.login_blocked')
+    ORDER BY a.created_at DESC, a.id DESC
+    LIMIT ${Number(limit)}`);
   return rows.map((r) => toDto(r, ['action', 'entity_type', 'entity_id', 'organisation_id', 'organisation_name', 'actor_name', 'created_at']));
 }
 
 async function adminDashboard(scope, principal) {
-  const db = getDb();
   const today = todaySql();
   const nearEnd = todaySql(NEARING_COMPLETION_DAYS);
   const now = nowSql();
-
-  const projects = () => projectRepo.visibleProjects(scope, db);
-  const deliverables = () => deliverableService.visibleDeliverables(scope, db).clearSelect();
-  const actionsQuery = () => actionRepo.visibleActions(scope, db).whereIn('ct_actions.status', actionRepo.OPEN_STATUSES);
+  const count = scopedCounters(scope);
+  const notClosed = sql`p.status NOT IN (${join(CLOSED_PROJECT)})`;
 
   const [
     orgCounts,
@@ -116,16 +113,16 @@ async function adminDashboard(scope, principal) {
     training,
     recentActivity,
   ] = await Promise.all([
-    applyOrgScope(db('ct_organisations'), scope, 'id').groupBy('status').select('status').count({ n: '*' }),
-    projects().whereNotIn('status', [...CLOSED_PROJECT, 'on_hold']).count({ n: '*' }).first(),
-    projects().whereNotIn('status', CLOSED_PROJECT).whereBetween('expected_completion_date', [today, nearEnd]).count({ n: '*' }).first(),
-    deliverables().where('ct_deliverables.due_date', '<', today).whereNotIn('ct_deliverables.status', DONE_DELIVERABLE).count({ n: '*' }).first(),
-    deliverables().whereIn('ct_deliverables.status', ['submitted_for_review', 'awaiting_client_feedback']).count({ n: '*' }).first(),
-    deliverables().where('ct_deliverables.status', 'amendments_required').count({ n: '*' }).first(),
+    db.query(sql`SELECT status, COUNT(*) AS n FROM ct_organisations WHERE ${orgScope(scope, 'id')} GROUP BY status`),
+    count.projects(sql`p.status NOT IN (${join([...CLOSED_PROJECT, 'on_hold'])})`),
+    count.projects(notClosed, sql`p.expected_completion_date BETWEEN ${today} AND ${nearEnd}`),
+    count.deliverables(sql`d.due_date < ${today}`, sql`d.status NOT IN (${join(DONE_DELIVERABLE)})`),
+    count.deliverables(sql`d.status IN ('submitted_for_review', 'awaiting_client_feedback')`),
+    count.deliverables(sql`d.status = 'amendments_required'`),
     documentsAwaitingReviewCount(scope),
-    actionsQuery().count({ n: '*' }).first(),
-    actionsQuery().where('ct_actions.due_date', '<', today).count({ n: '*' }).first(),
-    meetingRepo.visibleMeetings(scope, db).where('ct_meetings.status', 'scheduled').where('ct_meetings.starts_at', '>=', now).count({ n: '*' }).first(),
+    count.openActions(),
+    count.openActions(sql`a.due_date < ${today}`),
+    count.upcomingMeetings(now),
     trainingCounts(scope, principal),
     recentActivityRows(scope, RECENT_ACTIVITY_LIMIT),
   ]);
@@ -142,24 +139,24 @@ async function adminDashboard(scope, principal) {
       archived: byStatus.archived || 0,
     },
     projects: {
-      active: n(activeProjects),
-      nearingCompletion: n(nearingCompletion),
+      active: activeProjects,
+      nearingCompletion,
       nearingCompletionDays: NEARING_COMPLETION_DAYS,
     },
     deliverables: {
-      overdue: n(overdue),
-      awaitingClientFeedback: n(awaitingClient),
-      amendmentsRequired: n(amendmentsRequired),
+      overdue,
+      awaitingClientFeedback: awaitingClient,
+      amendmentsRequired,
     },
     documents: {
       awaitingReview: documentsAwaitingReview,
     },
     actions: {
-      outstanding: n(actionsOutstanding),
-      overdue: n(actionsOverdue),
+      outstanding: actionsOutstanding,
+      overdue: actionsOverdue,
     },
     meetings: {
-      upcoming: n(upcomingMeetings),
+      upcoming: upcomingMeetings,
     },
     training,
     recentActivity,
@@ -168,20 +165,14 @@ async function adminDashboard(scope, principal) {
 
 async function workspaceSummary(scope, principal, organisationId) {
   assertOrgInScope(scope, organisationId);
-  const db = getDb();
-  const org = await db('ct_organisations')
-    .where({ id: organisationId })
-    .first('id', 'name', 'account_reference', 'status', 'start_date', 'end_date', 'assigned_consultant_id');
+  const org = await db.findOne('ct_organisations', { id: organisationId });
   if (!org) throw AppError.notFound();
 
-  const orgScope = { all: false, organisationIds: [organisationId] };
+  const wsScope = { all: false, organisationIds: [organisationId] };
   const today = todaySql();
   const nearEnd = todaySql(NEARING_COMPLETION_DAYS);
   const now = nowSql();
-
-  const projects = () => projectRepo.visibleProjects(orgScope, db);
-  const deliverables = () => deliverableService.visibleDeliverables(orgScope, db).clearSelect();
-  const actionsQuery = () => actionRepo.visibleActions(orgScope, db).whereIn('ct_actions.status', actionRepo.OPEN_STATUSES);
+  const count = scopedCounters(wsScope);
 
   const [
     projTotal,
@@ -200,47 +191,47 @@ async function workspaceSummary(scope, principal, organisationId) {
     training,
     recentActivity,
   ] = await Promise.all([
-    projects().count({ n: '*' }).first(),
-    projects().whereNotIn('status', [...CLOSED_PROJECT, 'on_hold']).count({ n: '*' }).first(),
-    projects().where('status', 'completed').count({ n: '*' }).first(),
-    projects().whereNotIn('status', CLOSED_PROJECT).whereBetween('expected_completion_date', [today, nearEnd]).count({ n: '*' }).first(),
-    deliverables().count({ n: '*' }).first(),
-    deliverables().where('ct_deliverables.due_date', '<', today).whereNotIn('ct_deliverables.status', DONE_DELIVERABLE).count({ n: '*' }).first(),
-    deliverables().whereIn('ct_deliverables.status', ['submitted_for_review', 'awaiting_client_feedback']).count({ n: '*' }).first(),
-    deliverables().where('ct_deliverables.status', 'amendments_required').count({ n: '*' }).first(),
-    documentRepo.visibleDocuments(orgScope, db).count({ n: '*' }).first(),
-    documentsAwaitingReviewCount(orgScope),
-    actionsQuery().count({ n: '*' }).first(),
-    actionsQuery().where('ct_actions.due_date', '<', today).count({ n: '*' }).first(),
-    meetingRepo.visibleMeetings(orgScope, db).where('ct_meetings.status', 'scheduled').where('ct_meetings.starts_at', '>=', now).count({ n: '*' }).first(),
-    trainingCounts(orgScope, principal),
-    recentActivityRows(orgScope, 10),
+    count.projects(),
+    count.projects(sql`p.status NOT IN (${join([...CLOSED_PROJECT, 'on_hold'])})`),
+    count.projects(sql`p.status = 'completed'`),
+    count.projects(sql`p.status NOT IN (${join(CLOSED_PROJECT)})`, sql`p.expected_completion_date BETWEEN ${today} AND ${nearEnd}`),
+    count.deliverables(),
+    count.deliverables(sql`d.due_date < ${today}`, sql`d.status NOT IN (${join(DONE_DELIVERABLE)})`),
+    count.deliverables(sql`d.status IN ('submitted_for_review', 'awaiting_client_feedback')`),
+    count.deliverables(sql`d.status = 'amendments_required'`),
+    countWhere(sql`ct_documents d`, documentRepo.visibleDocumentFilter(wsScope)),
+    documentsAwaitingReviewCount(wsScope),
+    count.openActions(),
+    count.openActions(sql`a.due_date < ${today}`),
+    count.upcomingMeetings(now),
+    trainingCounts(wsScope, principal),
+    recentActivityRows(wsScope, 10),
   ]);
 
   return {
     organisation: toDto(org, ['id', 'name', 'account_reference', 'status', 'start_date', 'end_date', 'assigned_consultant_id']),
     projects: {
-      total: n(projTotal),
-      active: n(projActive),
-      completed: n(projCompleted),
-      nearingCompletion: n(projNearing),
+      total: projTotal,
+      active: projActive,
+      completed: projCompleted,
+      nearingCompletion: projNearing,
     },
     deliverables: {
-      total: n(delTotal),
-      overdue: n(delOverdue),
-      awaitingClientFeedback: n(delAwaiting),
-      amendmentsRequired: n(delAmendments),
+      total: delTotal,
+      overdue: delOverdue,
+      awaitingClientFeedback: delAwaiting,
+      amendmentsRequired: delAmendments,
     },
     documents: {
-      total: n(docsTotal),
+      total: docsTotal,
       awaitingReview: docsAwaitingReview,
     },
     actions: {
-      outstanding: n(actionsOutstanding),
-      overdue: n(actionsOverdue),
+      outstanding: actionsOutstanding,
+      overdue: actionsOverdue,
     },
     meetings: {
-      upcoming: n(upcomingMeetings),
+      upcoming: upcomingMeetings,
     },
     training,
     recentActivity,
@@ -248,27 +239,33 @@ async function workspaceSummary(scope, principal, organisationId) {
 }
 
 async function searchClients(scope, principal, { q, status, page, pageSize }) {
-  const db = getDb();
-  const query = applyOrgScope(db('ct_organisations'), scope, 'id').select('id');
-  if (status) query.where('status', status);
+  let searchPart = db.empty;
   if (q) {
-    const pattern = `%${escapeLike(q.toLowerCase())}%`;
-    query.where((w) => w
-      .whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [pattern])
-      .orWhereRaw("LOWER(account_reference) LIKE ? ESCAPE '!'", [pattern]));
+    const pattern = db.likeContains(q.toLowerCase());
+    searchPart = sql`(LOWER(name) LIKE ${pattern} ESCAPE '!' OR LOWER(account_reference) LIKE ${pattern} ESCAPE '!')`;
   }
-  const { rows, meta } = await paginate(query, { page, pageSize }, [{ column: 'name', order: 'asc' }, { column: 'id', order: 'asc' }]);
+  const filter = db.and(orgScope(scope, 'id'), status ? sql`status = ${status}` : db.empty, searchPart);
+  const { rows, meta } = await db.paginate(
+    { select: sql`id`, from: sql`ct_organisations`, filter, orderBy: sql`name ASC, id ASC` },
+    { page, pageSize },
+  );
   const summaries = await Promise.all(rows.map((r) => workspaceSummary(scope, principal, r.id)));
   return { data: summaries, meta };
 }
 
 async function clientDashboard(principal, scope) {
-  const db = getDb();
-  const org = await db('ct_organisations').where({ id: principal.organisationId }).first('id', 'name', 'status', 'logo_document_id');
+  const org = await db.findOne('ct_organisations', { id: principal.organisationId });
   const today = todaySql();
   const now = nowSql();
+  const count = scopedCounters(scope);
 
-  const actionsQuery = () => actionRepo.visibleActions(scope, db).whereIn('ct_actions.status', actionRepo.OPEN_STATUSES);
+  const deliverableList = (...parts) => db.query(sql`
+    SELECT d.id, d.title, d.project_id, dp.title AS project_title, d.status, d.due_date
+    FROM ct_deliverables d
+    JOIN ct_projects dp ON dp.id = d.project_id
+    WHERE ${db.and(deliverableService.visibleDeliverableFilter(scope), ...parts)}
+    ORDER BY d.due_date ASC
+    LIMIT 10`);
 
   const [
     projects,
@@ -280,24 +277,21 @@ async function clientDashboard(principal, scope) {
     upcomingMeetings,
     training,
   ] = await Promise.all([
-    projectRepo.visibleProjects(scope, db)
-      .whereNot('status', 'completed')
-      .orderBy('expected_completion_date', 'asc')
-      .limit(10)
-      .select('id', 'title', 'status', 'progress_percent', 'expected_completion_date'),
-    deliverableService.visibleDeliverables(scope, db)
-      .whereIn('ct_deliverables.status', ['submitted_for_review', 'awaiting_client_feedback'])
-      .orderBy('ct_deliverables.due_date', 'asc')
-      .limit(10),
-    deliverableService.visibleDeliverables(scope, db)
-      .whereBetween('ct_deliverables.due_date', [today, todaySql(UPCOMING_DAYS)])
-      .whereNotIn('ct_deliverables.status', DONE_DELIVERABLE)
-      .orderBy('ct_deliverables.due_date', 'asc')
-      .limit(10),
+    db.query(sql`
+      SELECT p.id, p.title, p.status, p.progress_percent, p.expected_completion_date
+      FROM ct_projects p
+      WHERE ${projectRepo.visibleProjectFilter(scope)} AND p.status <> 'completed'
+      ORDER BY p.expected_completion_date ASC
+      LIMIT 10`),
+    deliverableList(sql`d.status IN ('submitted_for_review', 'awaiting_client_feedback')`),
+    deliverableList(
+      sql`d.due_date BETWEEN ${today} AND ${todaySql(UPCOMING_DAYS)}`,
+      sql`d.status NOT IN (${join(DONE_DELIVERABLE)})`,
+    ),
     documentsAwaitingReviewCount(scope),
-    actionsQuery().count({ n: '*' }).first(),
-    actionsQuery().where('ct_actions.due_date', '<', today).count({ n: '*' }).first(),
-    meetingRepo.visibleMeetings(scope, db).where('ct_meetings.status', 'scheduled').where('ct_meetings.starts_at', '>=', now).count({ n: '*' }).first(),
+    count.openActions(),
+    count.openActions(sql`a.due_date < ${today}`),
+    count.upcomingMeetings(now),
     trainingCounts(scope, principal),
   ]);
 
@@ -310,8 +304,8 @@ async function clientDashboard(principal, scope) {
     upcomingDeadlines: upcoming.map(deliverableDto),
     upcomingDeadlinesDays: UPCOMING_DAYS,
     documents: { awaitingReview: documentsAwaitingReview },
-    actions: { outstanding: n(actionsOutstanding), overdue: n(actionsOverdue) },
-    meetings: { upcoming: n(upcomingMeetings) },
+    actions: { outstanding: actionsOutstanding, overdue: actionsOverdue },
+    meetings: { upcoming: upcomingMeetings },
     training,
     generatedAt: new Date().toISOString(),
   };

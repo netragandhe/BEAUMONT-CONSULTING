@@ -53,7 +53,7 @@ test('settings & user preferences: defaults, validation, audit, privilege bounda
   assert.equal(updRes.body.data.documentUploadLimits.maxFilesPerRequest, 3);
   assert.equal(updRes.body.data.sessionLength.expiresInHours, 12);
 
-  const audits = await ctx.db('ct_audit_log').where({ action: 'settings.updated' });
+  const audits = await ctx.db.findMany('ct_audit_log', { action: 'settings.updated' });
   assert.equal(audits.length, 1);
 
   // Every user (staff & client) can read/update strictly their own preferences.

@@ -32,7 +32,7 @@ before(async () => {
   ctx = await setup();
 
   // Assign existing trainer to Org A.
-  await ctx.db('ct_staff_assignments').insert({
+  await ctx.db.insert('ct_staff_assignments', {
     id: newId(), organisation_id: ctx.orgs.A.id, user_id: ctx.users.trainer.id, created_at: nowSql(),
   });
 
@@ -43,8 +43,8 @@ before(async () => {
     password_hash: ctx.users.trainer.password_hash, user_type: 'staff', staff_role: 'trainer',
     status: 'active', created_at: t, updated_at: t,
   };
-  await ctx.db('ct_users').insert(otherTrainerUser);
-  await ctx.db('ct_staff_assignments').insert({
+  await ctx.db.insert('ct_users', otherTrainerUser);
+  await ctx.db.insert('ct_staff_assignments', {
     id: newId(), organisation_id: ctx.orgs.A.id, user_id: otherTrainerUser.id, created_at: t,
   });
 });

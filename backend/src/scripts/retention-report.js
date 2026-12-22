@@ -16,13 +16,9 @@
 const readline = require('node:readline/promises');
 const { stdin, stdout } = require('node:process');
 const env = require('../config/environment');
-const { getDb, closeDb } = require('../config/database');
+const { closeDb } = require('../config/database');
+const db = require('../database/db');
 const { newId, nowSql } = require('../core/utils');
-
-function supportsRowLock(trx) {
-  const dialect = trx?.client?.config?.client;
-  return dialect === 'mysql' || dialect === 'mysql2';
-}
 
 function isAnonymisedEmail(email) {
   return typeof email === 'string' && /^anonymised-[0-9a-f-]+@deleted\.local$/i.test(email);
@@ -36,14 +32,18 @@ function computeCutoffSql(userDays = env.retentionUserDays, now = new Date()) {
   return nowSql(new Date(now.getTime() - days * 24 * 60 * 60 * 1000));
 }
 
-async function buildRetentionReport(db = getDb(), { userDays = env.retentionUserDays, now = new Date() } = {}) {
+async function buildRetentionReport(tx = null, { userDays = env.retentionUserDays, now = new Date() } = {}) {
   const cutoff = computeCutoffSql(userDays, now);
 
-  const candidateUsers = await db('ct_users')
-    .where({ status: 'deactivated' })
-    .andWhere('updated_at', '<', cutoff)
-    .orderBy('updated_at', 'asc')
-    .select('id', 'email', 'user_type', 'updated_at');
+  const candidateUsers = await db.query(
+    db.sql`
+      SELECT id, email, user_type, updated_at
+      FROM ct_users
+      WHERE status = 'deactivated' AND updated_at < ${cutoff}
+      ORDER BY updated_at ASC
+    `,
+    tx,
+  );
 
   const usersToAnonymise = candidateUsers
     .filter((u) => !isAnonymisedEmail(u.email))
@@ -54,24 +54,25 @@ async function buildRetentionReport(db = getDb(), { userDays = env.retentionUser
       fieldsToAnonymise: ['email', 'full_name', 'job_title', 'phone', 'password_hash', 'mfa_secret_encrypted', 'mfa_enabled_at'],
     }));
 
-  const archivedOrgs = await db('ct_organisations')
-    .where({ status: 'archived' })
-    .orderBy('updated_at', 'asc')
-    .select('id', 'name', 'account_reference', 'updated_at');
+  const archivedOrgs = await db.query(
+    db.sql`
+      SELECT id, name, account_reference, updated_at
+      FROM ct_organisations
+      WHERE status = 'archived'
+      ORDER BY updated_at ASC
+    `,
+    tx,
+  );
 
   const archivedOrganisations = [];
   for (const org of archivedOrgs) {
-    const count = async (table) => {
-      const row = await db(table).where({ organisation_id: org.id }).count({ n: '*' }).first();
-      return Number(row?.n ?? 0);
-    };
     const [memberships, projects, deliverables, documents, actions, meetings] = await Promise.all([
-      count('ct_memberships'),
-      count('ct_projects'),
-      count('ct_deliverables'),
-      count('ct_documents'),
-      count('ct_actions'),
-      count('ct_meetings'),
+      db.count('ct_memberships', { organisation_id: org.id }, tx),
+      db.count('ct_projects', { organisation_id: org.id }, tx),
+      db.count('ct_deliverables', { organisation_id: org.id }, tx),
+      db.count('ct_documents', { organisation_id: org.id }, tx),
+      db.count('ct_actions', { organisation_id: org.id }, tx),
+      db.count('ct_meetings', { organisation_id: org.id }, tx),
     ]);
     archivedOrganisations.push({
       id: org.id,
@@ -93,21 +94,25 @@ async function buildRetentionReport(db = getDb(), { userDays = env.retentionUser
   };
 }
 
-async function applyUserAnonymisation(db = getDb(), { userDays = env.retentionUserDays, now = new Date() } = {}) {
+async function applyUserAnonymisation(_ignored = null, { userDays = env.retentionUserDays, now = new Date() } = {}) {
   const cutoff = computeCutoffSql(userDays, now);
   const nowStr = nowSql(now);
   const anonymisedIds = [];
 
   await db.transaction(async (trx) => {
-    const q = trx('ct_users')
-      .where({ status: 'deactivated' })
-      .andWhere('updated_at', '<', cutoff)
-      .select('id', 'email', 'token_version');
-    if (supportsRowLock(trx)) q.forUpdate();
-    const candidates = (await q).filter((u) => !isAnonymisedEmail(u.email));
+    const rows = await db.query(
+      db.sql`
+        SELECT id, email, token_version
+        FROM ct_users
+        WHERE status = 'deactivated' AND updated_at < ${cutoff}
+        FOR UPDATE
+      `,
+      trx,
+    );
+    const candidates = rows.filter((u) => !isAnonymisedEmail(u.email));
 
     for (const user of candidates) {
-      await trx('ct_users').where({ id: user.id }).update({
+      await db.update('ct_users', { id: user.id }, {
         email: `anonymised-${user.id}@deleted.local`,
         full_name: 'Removed User',
         job_title: null,
@@ -117,10 +122,16 @@ async function applyUserAnonymisation(db = getDb(), { userDays = env.retentionUs
         mfa_enabled_at: null,
         token_version: user.token_version + 1,
         updated_at: nowStr,
-      });
-      await trx('ct_user_tokens').where({ user_id: user.id }).whereNull('used_at').update({ used_at: nowStr });
-      await trx('ct_mfa_recovery_codes').where({ user_id: user.id }).whereNull('used_at').update({ used_at: nowStr });
-      await trx('ct_audit_log').insert({
+      }, trx);
+      await db.execute(
+        db.sql`UPDATE ct_user_tokens SET used_at = ${nowStr} WHERE user_id = ${user.id} AND used_at IS NULL`,
+        trx,
+      );
+      await db.execute(
+        db.sql`UPDATE ct_mfa_recovery_codes SET used_at = ${nowStr} WHERE user_id = ${user.id} AND used_at IS NULL`,
+        trx,
+      );
+      await db.insert('ct_audit_log', {
         id: newId(),
         actor_user_id: null,
         organisation_id: null,
@@ -130,7 +141,7 @@ async function applyUserAnonymisation(db = getDb(), { userDays = env.retentionUs
         metadata: JSON.stringify({ retentionUserDays: Number(userDays), cutoffUtc: cutoff }),
         ip_address: null,
         created_at: nowStr,
-      });
+      }, trx);
       anonymisedIds.push(user.id);
     }
   });
@@ -140,8 +151,7 @@ async function applyUserAnonymisation(db = getDb(), { userDays = env.retentionUs
 
 async function main() {
   const apply = process.argv.includes('--apply');
-  const db = getDb();
-  const report = await buildRetentionReport(db);
+  const report = await buildRetentionReport();
   console.log(JSON.stringify(report, null, 2));
 
   if (!apply) return;
@@ -168,7 +178,7 @@ async function main() {
     rl.close();
   }
 
-  const result = await applyUserAnonymisation(db);
+  const result = await applyUserAnonymisation();
   console.log(JSON.stringify({ mode: 'applied', ...result }, null, 2));
 }
 

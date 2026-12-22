@@ -160,5 +160,5 @@ ETag: "<sha256>"
 ## 6. Dependencies on Developer 1 Middleware & Integration
 - Parent router middleware (`authenticate`, `requireUserType`, `attachScope`) in `modules/consulting/index.js` — **do not duplicate**.
 - Permission additions in `core/middleware/authorize.js`.
-- Existing `applyOrgScope`, `assertOrgInScope`, `validate`, `audit`, `AppError`, `errorHandler`, and `projectRepo.findVisible`.
+- Existing `orgScope` (formerly `applyOrgScope`), `assertOrgInScope`, `validate`, `audit`, `AppError`, `errorHandler`, and `projectRepo.findVisible`.
 - Optional wiring by Dev 1: `logoDocumentId` (`organisations`) and `documentVersionId` (`deliverables` feedback) using `document.repository.js` helpers (`existsInOrg`, `versionExistsInOrg`).

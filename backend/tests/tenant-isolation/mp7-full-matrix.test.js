@@ -182,7 +182,7 @@ test('mp7: performance & reliability smoke — pagination/search across 60 docs 
   assert.equal(searchRes.body.data.length, 1);
 
   // Retention dry-run never deletes active documents
-  const dry = await runRetentionPurge({ db: ctx.db, organisationId: ctx.orgs.A.id });
+  const dry = await runRetentionPurge({ organisationId: ctx.orgs.A.id });
   assert.equal(dry.mode, 'dry_run');
   assert.equal(dry.eligibleCount, 0);
   assert.equal(dry.purgedCount, 0);

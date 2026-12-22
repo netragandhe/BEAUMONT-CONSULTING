@@ -1,6 +1,6 @@
 'use strict';
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const { audit } = require('../../../core/middleware/auditLogger');
 const { nowSql, toIso } = require('../../../core/utils');
 const C = require('../../../core/constants/consulting');
@@ -29,8 +29,8 @@ function safeParseJson(str, fallback) {
   }
 }
 
-async function getSettings(db = getDb()) {
-  const rows = await repo.listSettings(db);
+async function getSettings(c) {
+  const rows = await repo.listSettings(c);
   const result = getDefaults();
   let updatedAt = null;
   let updatedBy = null;
@@ -53,11 +53,10 @@ async function getSettings(db = getDb()) {
 }
 
 async function updateSettings(req, body) {
-  const db = getDb();
   const keys = Object.keys(body);
-  if (!keys.length) return getSettings(db);
+  if (!keys.length) return getSettings();
 
-  const current = await getSettings(db);
+  const current = await getSettings();
   const now = nowSql();
 
   await db.transaction(async (trx) => {
@@ -75,14 +74,13 @@ async function updateSettings(req, body) {
     }, trx);
   });
 
-  return getSettings(db);
+  return getSettings();
 }
 
 async function getUserPreferences(principal) {
-  const db = getDb();
   const [settings, pref] = await Promise.all([
-    getSettings(db),
-    repo.findUserPreferences(principal.id, db),
+    getSettings(),
+    repo.findUserPreferences(principal.id),
   ]);
   const stored = pref ? safeParseJson(pref.notification_email_json, {}) : {};
   return {
@@ -93,8 +91,7 @@ async function getUserPreferences(principal) {
 }
 
 async function updateUserPreferences(req, body) {
-  const db = getDb();
-  const existing = await repo.findUserPreferences(req.principal.id, db);
+  const existing = await repo.findUserPreferences(req.principal.id);
   const stored = existing ? safeParseJson(existing.notification_email_json, {}) : {};
   const merged = { ...stored, ...body.notificationEmail };
   const now = nowSql();

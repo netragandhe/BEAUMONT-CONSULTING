@@ -16,8 +16,8 @@ const { requireUserType, requirePermission, attachScope } = require('../../core/
 const AppError = require('../../core/errors/AppError');
 const { validate } = require('../../core/middleware/validate');
 const { z, uuid, pagination } = require('./common.validation');
-const { getDb } = require('../../config/database');
-const { toDto, paginate } = require('../../core/utils');
+const db = require('../../database/db');
+const { toDto } = require('../../core/utils');
 
 const authRoutes = require('./auth/auth.routes');
 const organisationRoutes = require('./organisations/organisation.routes');
@@ -49,17 +49,16 @@ function notifyOnDocumentVersion(req, res, next) {
   res.json = (payload) => {
     if (res.statusCode === 201 && payload?.data?.id && payload?.data?.organisationId) {
       const doc = payload.data;
-      const db = getDb();
       (async () => {
         const recipients = doc.visibility === 'internal'
-          ? await notificationService.staffRecipientsForOrg(db, doc.organisationId)
+          ? await notificationService.staffRecipientsForOrg(null, doc.organisationId)
           : req.principal.userType === 'staff'
-            ? await notificationService.clientRecipientsForOrg(db, doc.organisationId, {
+            ? await notificationService.clientRecipientsForOrg(null, doc.organisationId, {
               projectId: doc.projectId || null,
               allowManagerOrgWide: true,
             })
-            : await notificationService.staffRecipientsForOrg(db, doc.organisationId);
-        await notificationService.notify(db, {
+            : await notificationService.staffRecipientsForOrg(null, doc.organisationId);
+        await notificationService.notify(null, {
           userIds: recipients,
           organisationId: doc.organisationId,
           type: 'document.version_uploaded',
@@ -136,11 +135,16 @@ admin.use(support.adminRouter);
 const auditQuery = z.object({ ...pagination, organisationId: uuid.optional(), action: z.string().max(100).optional() }).strict();
 admin.get('/audit-logs', requirePermission('audit.read'), validate({ query: auditQuery }), async (req, res) => {
   const { organisationId, action, ...page } = req.valid.query;
-  const q = getDb()('ct_audit_log as a').leftJoin('ct_users as u', 'u.id', 'a.actor_user_id')
-    .select('a.*', 'u.full_name as actor_name', 'u.email as actor_email');
-  if (organisationId) q.where('a.organisation_id', organisationId);
-  if (action) q.where('a.action', action);
-  const { rows, meta } = await paginate(q, page, [{ column: 'a.created_at', order: 'desc' }]);
+  const filter = db.and(
+    organisationId ? db.sql`a.organisation_id = ${organisationId}` : db.empty,
+    action ? db.sql`a.action = ${action}` : db.empty,
+  );
+  const { rows, meta } = await db.paginate({
+    select: db.sql`a.*, u.full_name AS actor_name, u.email AS actor_email`,
+    from: db.sql`ct_audit_log a LEFT JOIN ct_users u ON u.id = a.actor_user_id`,
+    filter,
+    orderBy: db.sql`a.created_at DESC`,
+  }, page);
   res.json({
     data: rows.map((r) => ({
       ...toDto(r, ['id', 'actor_user_id', 'actor_name', 'actor_email', 'organisation_id', 'action', 'entity_type', 'entity_id', 'ip_address', 'created_at']),

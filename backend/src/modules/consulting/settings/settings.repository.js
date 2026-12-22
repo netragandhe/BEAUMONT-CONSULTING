@@ -1,29 +1,33 @@
 'use strict';
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 
+const { sql } = db;
 const SETTINGS = 'ct_settings';
 const USER_PREFS = 'ct_user_preferences';
 
-const listSettings = (db = getDb()) => db(SETTINGS).select('key', 'value_json', 'updated_by', 'updated_at');
+const listSettings = (c) => db.query(sql`SELECT \`key\`, value_json, updated_by, updated_at FROM ct_settings`, c);
 
 async function upsertSetting(trx, key, valueJson, updatedBy, updatedAt) {
-  const existing = await trx(SETTINGS).where({ key }).first('key');
+  const existing = await db.findOne(SETTINGS, { key }, trx);
   if (existing) {
-    await trx(SETTINGS).where({ key }).update({ value_json: valueJson, updated_by: updatedBy, updated_at: updatedAt });
+    await db.update(SETTINGS, { key }, { value_json: valueJson, updated_by: updatedBy, updated_at: updatedAt }, trx);
   } else {
-    await trx(SETTINGS).insert({ key, value_json: valueJson, updated_by: updatedBy, updated_at: updatedAt });
+    await db.insert(SETTINGS, { key, value_json: valueJson, updated_by: updatedBy, updated_at: updatedAt }, trx);
   }
 }
 
-const findUserPreferences = (userId, db = getDb()) => db(USER_PREFS).where({ user_id: userId }).first('user_id', 'notification_email_json', 'updated_at');
+const findUserPreferences = (userId, c) => db.first(
+  sql`SELECT user_id, notification_email_json, updated_at FROM ct_user_preferences WHERE user_id = ${userId} LIMIT 1`,
+  c,
+);
 
 async function upsertUserPreferences(trx, userId, notificationEmailJson, updatedAt) {
-  const existing = await trx(USER_PREFS).where({ user_id: userId }).first('user_id');
+  const existing = await db.findOne(USER_PREFS, { user_id: userId }, trx);
   if (existing) {
-    await trx(USER_PREFS).where({ user_id: userId }).update({ notification_email_json: notificationEmailJson, updated_at: updatedAt });
+    await db.update(USER_PREFS, { user_id: userId }, { notification_email_json: notificationEmailJson, updated_at: updatedAt }, trx);
   } else {
-    await trx(USER_PREFS).insert({ user_id: userId, notification_email_json: notificationEmailJson, updated_at: updatedAt });
+    await db.insert(USER_PREFS, { user_id: userId, notification_email_json: notificationEmailJson, updated_at: updatedAt }, trx);
   }
 }
 

@@ -1,28 +1,33 @@
 'use strict';
 
+const db = require('../../../database/db');
 const { newId, nowSql, randomToken, sha256 } = require('../../../core/utils');
 const env = require('../../../config/environment');
 
 const INVITE_TTL_DAYS = 7;
 const RESET_TTL_MINUTES = 60;
 
+async function createToken(trx, userId, purpose, expires) {
+  const raw = randomToken();
+  // Any earlier unused token of the same purpose for this user stops working.
+  await db.update('ct_user_tokens', { user_id: userId, purpose, used_at: null }, { used_at: nowSql() }, trx);
+  await db.insert('ct_user_tokens', {
+    id: newId(),
+    user_id: userId,
+    purpose,
+    token_hash: sha256(raw),
+    expires_at: nowSql(expires),
+    created_at: nowSql(),
+  }, trx);
+  return { raw, expiresAt: expires.toISOString() };
+}
+
 /**
  * Create a single-use invite token. Only the SHA-256 hash is stored; the raw token is returned once.
  * Any earlier unused invite for the same user is invalidated.
  */
 async function createInviteToken(trx, userId) {
-  const raw = randomToken();
-  const expires = new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000);
-  await trx('ct_user_tokens').where({ user_id: userId, purpose: 'invite' }).whereNull('used_at').update({ used_at: nowSql() });
-  await trx('ct_user_tokens').insert({
-    id: newId(),
-    user_id: userId,
-    purpose: 'invite',
-    token_hash: sha256(raw),
-    expires_at: nowSql(expires),
-    created_at: nowSql(),
-  });
-  return { raw, expiresAt: expires.toISOString() };
+  return createToken(trx, userId, 'invite', new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000));
 }
 
 /**
@@ -30,18 +35,7 @@ async function createInviteToken(trx, userId) {
  * Any earlier unused reset token for the same user is invalidated.
  */
 async function createPasswordResetToken(trx, userId) {
-  const raw = randomToken();
-  const expires = new Date(Date.now() + RESET_TTL_MINUTES * 60 * 1000);
-  await trx('ct_user_tokens').where({ user_id: userId, purpose: 'password_reset' }).whereNull('used_at').update({ used_at: nowSql() });
-  await trx('ct_user_tokens').insert({
-    id: newId(),
-    user_id: userId,
-    purpose: 'password_reset',
-    token_hash: sha256(raw),
-    expires_at: nowSql(expires),
-    created_at: nowSql(),
-  });
-  return { raw, expiresAt: expires.toISOString() };
+  return createToken(trx, userId, 'password_reset', new Date(Date.now() + RESET_TTL_MINUTES * 60 * 1000));
 }
 
 /**

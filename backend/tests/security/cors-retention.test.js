@@ -80,7 +80,7 @@ test('retention: reports deactivated users past cutoff and archived orgs without
 
   const oldUserId = newId();
   const recentUserId = newId();
-  await ctx.db('ct_users').insert([
+  await ctx.db.insert('ct_users', [
     {
       id: oldUserId, email: 'old-deactivated@test.example', full_name: 'Old Person',
       job_title: 'Manager', phone: '0123456789', password_hash: 'hash-value',
@@ -94,32 +94,32 @@ test('retention: reports deactivated users past cutoff and archived orgs without
       token_version: 0, created_at: recentDate, updated_at: recentDate,
     },
   ]);
-  await ctx.db('ct_user_tokens').insert({
+  await ctx.db.insert('ct_user_tokens', {
     id: newId(), user_id: oldUserId, purpose: 'password_reset', token_hash: 'a'.repeat(64),
     expires_at: nowSql(new Date(Date.now() + 3600_000)), created_at: oldDate,
   });
-  await ctx.db('ct_mfa_recovery_codes').insert({
+  await ctx.db.insert('ct_mfa_recovery_codes', {
     id: newId(), user_id: oldUserId, code_hash: 'b'.repeat(64), used_at: null,
   });
 
   // Archive Org B (must be listed for manual deletion, NEVER deleted).
-  await ctx.db('ct_organisations').where({ id: ctx.orgs.B.id }).update({ status: 'archived', updated_at: oldDate });
+  await ctx.db.update('ct_organisations', { id: ctx.orgs.B.id }, { status: 'archived', updated_at: oldDate });
 
-  const report = await buildRetentionReport(ctx.db, { userDays: 365 });
+  const report = await buildRetentionReport(null, { userDays: 365 });
   assert.deepEqual(report.deactivatedUsersEligible.map((u) => u.id), [oldUserId]);
   assert.equal(report.archivedOrganisations.length, 1);
   assert.equal(report.archivedOrganisations[0].id, ctx.orgs.B.id);
   assert.equal(report.archivedOrganisations[0].action, 'manual_review_for_deletion');
 
   // Report-only must NOT mutate data.
-  assert.equal((await ctx.db('ct_users').where({ id: oldUserId }).first()).email, 'old-deactivated@test.example');
+  assert.equal((await ctx.db.findOne('ct_users', { id: oldUserId })).email, 'old-deactivated@test.example');
 
   // Apply anonymisation -> old user anonymised, recent untouched, archived org still exists, audit written.
-  const applied = await applyUserAnonymisation(ctx.db, { userDays: 365 });
+  const applied = await applyUserAnonymisation(null, { userDays: 365 });
   assert.equal(applied.anonymisedCount, 1);
   assert.deepEqual(applied.anonymisedIds, [oldUserId]);
 
-  const oldAfter = await ctx.db('ct_users').where({ id: oldUserId }).first();
+  const oldAfter = await ctx.db.findOne('ct_users', { id: oldUserId });
   assert.equal(oldAfter.email, `anonymised-${oldUserId}@deleted.local`);
   assert.equal(oldAfter.full_name, 'Removed User');
   assert.equal(oldAfter.job_title, null);
@@ -129,16 +129,16 @@ test('retention: reports deactivated users past cutoff and archived orgs without
   assert.equal(oldAfter.mfa_enabled_at, null);
   assert.equal(oldAfter.token_version, 3);
 
-  const openTokens = await ctx.db('ct_user_tokens').where({ user_id: oldUserId }).whereNull('used_at');
-  const openCodes = await ctx.db('ct_mfa_recovery_codes').where({ user_id: oldUserId }).whereNull('used_at');
+  const openTokens = await ctx.db.findMany('ct_user_tokens', { user_id: oldUserId, used_at: null });
+  const openCodes = await ctx.db.findMany('ct_mfa_recovery_codes', { user_id: oldUserId, used_at: null });
   assert.equal(openTokens.length, 0);
   assert.equal(openCodes.length, 0);
 
-  assert.equal((await ctx.db('ct_users').where({ id: recentUserId }).first()).email, 'recent-deactivated@test.example');
-  assert.ok(await ctx.db('ct_organisations').where({ id: ctx.orgs.B.id }).first());
-  assert.ok(await ctx.db('ct_audit_log').where({ action: 'retention.user_anonymised', entity_id: oldUserId }).first());
+  assert.equal((await ctx.db.findOne('ct_users', { id: recentUserId })).email, 'recent-deactivated@test.example');
+  assert.ok(await ctx.db.findOne('ct_organisations', { id: ctx.orgs.B.id }));
+  assert.ok(await ctx.db.findOne('ct_audit_log', { action: 'retention.user_anonymised', entity_id: oldUserId }));
 
   // Re-running report is idempotent (already-anonymised user no longer eligible).
-  const reportAfter = await buildRetentionReport(ctx.db, { userDays: 365 });
+  const reportAfter = await buildRetentionReport(null, { userDays: 365 });
   assert.equal(reportAfter.deactivatedUsersEligible.length, 0);
 });

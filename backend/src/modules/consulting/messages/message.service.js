@@ -1,6 +1,6 @@
 'use strict';
 
-const { getDb } = require('../../../config/database');
+const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
 const { assertOrgInScope } = require('../../../core/middleware/authorize');
 const { audit } = require('../../../core/middleware/auditLogger');
@@ -20,11 +20,7 @@ const MESSAGE_COLS = [
   'id', 'thread_id', 'organisation_id', 'sender_id', 'sender_name', 'sender_type', 'body', 'created_at',
 ];
 
-function isUniqueError(err) {
-  if (!err) return false;
-  if (err.code === 'ER_DUP_ENTRY' || err.errno === 1062) return true;
-  return /UNIQUE constraint failed|PRIMARY KEY constraint failed/i.test(String(err.message || ''));
-}
+const isUniqueError = (err) => db.isDuplicateKeyError(err);
 
 function threadToApi(row) {
   return {
@@ -51,9 +47,8 @@ async function getThread(scope, principal, threadId) {
 
 async function createThread(req, organisationId, body) {
   assertOrgInScope(req.scope, organisationId);
-  const db = getDb();
 
-  const org = await db('ct_organisations').where({ id: organisationId }).first('id');
+  const org = await db.findOne('ct_organisations', { id: organisationId }, null);
   if (!org) throw AppError.notFound();
 
   // client_manager may only create threads linked to one of their member projects.
@@ -62,13 +57,13 @@ async function createThread(req, organisationId, body) {
   }
 
   if (body.projectId) {
-    const project = await projectRepo.findVisible(req.scope, body.projectId, db);
+    const project = await projectRepo.findVisible(req.scope, body.projectId);
     if (!project || project.organisation_id !== organisationId) throw AppError.notFound();
   }
 
   let linkedDocVisibility = null;
   if (body.documentId) {
-    const doc = await documentRepo.findVisible(req.scope, body.documentId, db);
+    const doc = await documentRepo.findVisible(req.scope, body.documentId);
     if (!doc || doc.organisation_id !== organisationId) throw AppError.notFound();
     linkedDocVisibility = doc.visibility;
   }
@@ -132,8 +127,8 @@ async function createThread(req, organisationId, body) {
   });
   await notificationService.dispatchEmails(pendingEmails);
 
-  const created = await repo.findVisibleThread(req.scope, req.principal.id, threadId, db);
-  const firstMessage = await repo.findMessage(messageId, organisationId, db);
+  const created = await repo.findVisibleThread(req.scope, req.principal.id, threadId);
+  const firstMessage = await repo.findMessage(messageId, organisationId);
   return {
     ...threadToApi(created),
     messages: [messageToApi(firstMessage)],
@@ -141,16 +136,14 @@ async function createThread(req, organisationId, body) {
 }
 
 async function listMessages(scope, principal, threadId, query) {
-  const db = getDb();
-  const thread = await repo.findVisibleThread(scope, principal.id, threadId, db);
+  const thread = await repo.findVisibleThread(scope, principal.id, threadId);
   if (!thread) throw AppError.notFound();
-  const { rows, meta } = await repo.listMessages(threadId, thread.organisation_id, query, db);
+  const { rows, meta } = await repo.listMessages(threadId, thread.organisation_id, query);
   return { data: rows.map(messageToApi), meta };
 }
 
 async function sendMessage(req, threadId, body) {
-  const db = getDb();
-  const thread = await repo.findVisibleThread(req.scope, req.principal.id, threadId, db);
+  const thread = await repo.findVisibleThread(req.scope, req.principal.id, threadId);
   if (!thread) throw AppError.notFound();
 
   const messageId = newId();
@@ -178,7 +171,7 @@ async function sendMessage(req, threadId, body) {
 
     let linkedDocVisibility = null;
     if (thread.document_id) {
-      const doc = await trx('ct_documents').where({ id: thread.document_id, organisation_id: thread.organisation_id }).first('visibility');
+      const doc = await db.findOne('ct_documents', { id: thread.document_id, organisation_id: thread.organisation_id }, trx);
       linkedDocVisibility = doc?.visibility || null;
     }
     const recipients = linkedDocVisibility === 'internal'
@@ -202,12 +195,11 @@ async function sendMessage(req, threadId, body) {
   });
   await notificationService.dispatchEmails(pendingEmails);
 
-  return messageToApi(await repo.findMessage(messageId, thread.organisation_id, db));
+  return messageToApi(await repo.findMessage(messageId, thread.organisation_id));
 }
 
 async function markRead(req, threadId) {
-  const db = getDb();
-  const thread = await repo.findVisibleThread(req.scope, req.principal.id, threadId, db);
+  const thread = await repo.findVisibleThread(req.scope, req.principal.id, threadId);
   if (!thread) throw AppError.notFound();
 
   const now = nowSql();
