@@ -8,7 +8,14 @@ Key files:
 - `../../config/storage.js`, `../../config/storage/{index,localDriver,s3Driver}.js`
 - `../../config/antivirus/{index,clamavScanner,mockScanner}.js`
 
+Organisation logo helpers (reusable for Developer 1):
+- `storage.validateLogoUpload(file, opts)` / `storage.getMaxLogoUploadBytes()` / `storage.inspectRasterImage(buffer)`
+- `upload.middleware.js`: `parseLogoUpload({ fieldName = 'file' })` (streaming cap via `MAX_LOGO_UPLOAD_BYTES`, default `5 MB`, hard cap `10 MB`)
+- `document.service.js`: `uploadLogo(req, organisationId, rawFile, body)` and `prepareLogoPreview(req, documentId, { versionId, disposition })`
+- Supported logo raster formats: `png`, `jpg`, `jpeg`, `webp` (max `4096px` / `16 MP`; rejects `svg`, `gif`, `html`, `pdf`, `application/octet-stream`, spoofed MIME/content, corrupt headers)
+
 Documentation:
+- `docs/consulting-portal/DEVELOPER_3_LOGO_UPLOAD_HANDOFF.md`
 - `docs/consulting-portal/STORAGE_ARCHITECTURE.md`
 - `docs/consulting-portal/ANTIVIRUS_SETUP.md`
 - `docs/consulting-portal/RETENTION_AND_PURGE.md`

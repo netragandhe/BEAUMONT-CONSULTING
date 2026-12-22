@@ -314,13 +314,13 @@ async function listVersions(scope, documentId) {
   return versions.map(toVersionDto);
 }
 
-async function upload(req, organisationId, rawFile, body) {
+async function upload(req, organisationId, rawFile, body, { validator = storage.validateUpload } = {}) {
   assertOrgInScope(req.scope, organisationId);
 
   const org = await db.findOne('ct_organisations', { id: organisationId }, null);
   if (!org) throw AppError.notFound();
 
-  const validatedFile = storage.validateUpload(rawFile);
+  const validatedFile = validator(rawFile);
   const links = await resolveLinks(null, req.scope, organisationId, {
     folderId: body.folderId ?? null,
     projectId: body.projectId ?? null,
@@ -590,13 +590,58 @@ async function prepareDownload(req, documentId, versionId = null) {
   };
 }
 
+const LOGO_ALLOWED_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
+/**
+ * Reusable helper for Developer 1: validate, AV-scan (fail closed), and store an
+ * organisation logo privately under ct_documents / ct_document_versions.
+ * Does NOT update ct_organisations.logo_document_id (Developer 1 handles that in organisations/).
+ */
+async function uploadLogo(req, organisationId, rawFile, body = {}) {
+  return upload(
+    req,
+    organisationId,
+    rawFile,
+    {
+      title: body.title || 'Organisation logo',
+      description: body.description ?? null,
+      category: body.category || 'general',
+      visibility: 'shared',
+      folderId: body.folderId ?? null,
+      projectId: null,
+      deliverableId: null,
+      changeNote: body.changeNote ?? 'Organisation logo upload',
+    },
+    { validator: storage.validateLogoUpload },
+  );
+}
+
+/**
+ * Reusable helper for Developer 1: prepare an authorized, tenant-scoped private preview/download
+ * stream for an organisation logo document. Rejects non-image documents and enforces REQUIRE_CLEAN_SCAN.
+ */
+async function prepareLogoPreview(req, documentId, { versionId = null, disposition = 'inline' } = {}) {
+  const file = await prepareDownload(req, documentId, versionId);
+  if (!LOGO_ALLOWED_MIMES.has(String(file.mimeType || '').toLowerCase())) {
+    if (file.stream && !file.stream.destroyed) file.stream.destroy();
+    throw AppError.validation([{ field: 'logoDocumentId', message: 'Referenced document is not a supported logo image' }]);
+  }
+  const safeDisposition = disposition === 'attachment' ? 'attachment' : 'inline';
+  return {
+    ...file,
+    contentDisposition: storage.buildContentDisposition(file.filename, { disposition: safeDisposition }),
+  };
+}
+
 module.exports = {
   list,
   get,
   listVersions,
   upload,
+  uploadLogo,
   uploadVersion,
   update,
   archive,
   prepareDownload,
+  prepareLogoPreview,
 };

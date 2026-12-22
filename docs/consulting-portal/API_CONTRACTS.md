@@ -86,10 +86,14 @@ Consultants and trainers get figures for their assigned organisations only.
 | `GET /admin/organisations?status=&search=&page=&pageSize=` | org.read | `search` matches name or account reference |
 | `POST /admin/organisations` | org.create | 201. `name`, `accountReference` required |
 | `GET /admin/organisations/:orgId` | org.read | |
-| `PATCH /admin/organisations/:orgId` | org.update | any subset of fields |
+| `PATCH /admin/organisations/:orgId` | org.update | any subset of fields, including `logoDocumentId` (`uuid \| null`) |
 | `POST /admin/organisations/:orgId/archive` | org.archive | soft delete; that organisation's users can no longer sign in |
+| `GET /admin/organisations/:orgId/logo` | org.read | streams the organisation logo image inline with `nosniff`, `private, no-store`, and sandbox CSP headers (`404` if none or out of scope) |
+| `PUT /admin/organisations/:orgId/logo` | org.update | JSON `{ "logoDocumentId": "uuid" \| null }` — links an existing active, org-wide `shared` raster image document or clears it; returns `{ data: Organisation }` |
+| `POST /admin/organisations/:orgId/logo` | org.update | `multipart/form-data` with field `file` (PNG/JPG/JPEG/GIF/WebP, max `MAX_LOGO_BYTES` defaulting to 2 MB, rate-limited); uploads as an org-wide `shared` document and sets `logoDocumentId`; returns `{ data: Organisation }` |
+| `DELETE /admin/organisations/:orgId/logo` | org.update | clears `logoDocumentId` (`NULL`); returns `{ data: Organisation }` (underlying document is preserved for audit) |
 
-Organisation fields: `id, name, registeredName, accountReference, addressLine1, addressLine2, town, postcode, contactName, contactEmail, contactPhone, logoDocumentId, contractInfo, servicesPurchased, startDate, endDate, assignedConsultantId, status, createdAt, updatedAt`. Writable: all except `id, logoDocumentId, createdAt, updatedAt`. `accountReference`: letters, digits, `.`, `-`, `_`; unique (409). New organisations default to `onboarding`. Setting `assignedConsultantId` also grants that consultant access.
+Organisation fields: `id, name, registeredName, accountReference, addressLine1, addressLine2, town, postcode, contactName, contactEmail, contactPhone, logoDocumentId, contractInfo, servicesPurchased, startDate, endDate, assignedConsultantId, status, createdAt, updatedAt`. Writable: all except `id, createdAt, updatedAt` (`logoDocumentId` is writable on `PATCH` or via the `/logo` endpoints, never on `POST` create). Allowed logo image types: `png`, `jpg`, `jpeg`, `gif`, `webp` (`image/png`, `image/jpeg`, `image/gif`, `image/webp`; SVG is rejected). `logoDocumentId` must reference an active, non-archived, `shared`, org-wide (`projectId = null`) document belonging to the same organisation (`422` otherwise). `accountReference`: letters, digits, `.`, `-`, `_`; unique (409). New organisations default to `onboarding`. Setting `assignedConsultantId` also grants that consultant access.
 
 ### Organisation users (client users)
 | Method & path | Permission | Body |
@@ -149,6 +153,7 @@ Deliverable: `{ id, organisationId, projectId, projectTitle, title, description,
 |---|---|---|
 | `GET /client/dashboard` | client.dashboard | see below |
 | `GET /client/organisation` | client.org.read | no `contractInfo`, `assignedConsultantId`, timestamps |
+| `GET /client/organisation/logo` | client.org.read | streams the signed-in user's organisation logo image inline with `nosniff`, `private, no-store`, and sandbox CSP headers (`404` if none) |
 | `GET /client/users` | client.users.read | |
 | `POST /client/users` | client.users.manage | same body as admin invite; client roles only |
 | `PATCH /client/users/:userId` | client.users.manage | not yourself; the organisation keeps ≥1 active client_admin |

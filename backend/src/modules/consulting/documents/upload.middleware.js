@@ -170,8 +170,9 @@ function readBoundedStream(req, maxBytes) {
  * Express middleware that parses a single-file multipart/form-data upload into:
  *   req.uploadedFile = { fieldName, originalFilename, mimeType, buffer }
  *   req.body         = { [fieldName]: stringValue }
+ * Pass `maxBytes` (number or getter function) to enforce a tighter limit during streaming.
  */
-function parseSingleFileUpload({ fieldName = 'file' } = {}) {
+function parseSingleFileUpload({ fieldName = 'file', maxBytes = null } = {}) {
   return async (req, res, next) => {
     try {
       const boundary = extractBoundary(req.get('content-type'));
@@ -179,7 +180,10 @@ function parseSingleFileUpload({ fieldName = 'file' } = {}) {
         return next(AppError.badRequest('Expected multipart/form-data request with a valid boundary'));
       }
 
-      const maxFileBytes = storage.getMaxUploadBytes();
+      const resolvedMax = typeof maxBytes === 'function' ? maxBytes() : maxBytes;
+      const maxFileBytes = Number.isFinite(resolvedMax) && resolvedMax > 0
+        ? resolvedMax
+        : storage.getMaxUploadBytes();
       const rawBody = await readBoundedStream(req, maxFileBytes + MULTIPART_OVERHEAD_BYTES);
       const parts = splitParts(rawBody, boundary);
 
@@ -249,4 +253,15 @@ function parseSingleFileUpload({ fieldName = 'file' } = {}) {
   };
 }
 
-module.exports = { parseSingleFileUpload };
+/**
+ * Reusable single-file upload middleware for organisation logos.
+ * Enforces MAX_LOGO_UPLOAD_BYTES (default 5 MB) during streaming before buffering the payload.
+ */
+function parseLogoUpload({ fieldName = 'file' } = {}) {
+  return parseSingleFileUpload({
+    fieldName,
+    maxBytes: () => storage.getMaxLogoUploadBytes(),
+  });
+}
+
+module.exports = { parseSingleFileUpload, parseLogoUpload };
