@@ -237,6 +237,31 @@ export async function apiDownload(path, { token, fallbackFilename = "download", 
   return { filename, sizeBytes: blob.size, contentType: blob.type };
 }
 
+export async function apiFetchBlobUrl(path, { token, signal, timeoutMs = 60000 } = {}) {
+  const { signal: mergedSignal, cleanup } = combineSignals(signal, timeoutMs);
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { method: "GET", headers, signal: mergedSignal });
+  } catch (err) {
+    cleanup();
+    if (err?.name === "AbortError") throw new ApiError(signal?.aborted ? "Request cancelled" : "Request timed out", 0, "ABORTED");
+    throw new ApiError("Unable to reach the server. Check your connection and try again.", 0, "NETWORK_ERROR");
+  }
+  cleanup();
+
+  if (!response.ok) {
+    const payload = await safeParseJson(response);
+    if (response.status === 401 && unauthorizedHandler) unauthorizedHandler(payload);
+    throw new ApiError(friendlyErrorMessage(response.status, payload), response.status, payload?.error?.code || "HTTP_ERROR", payload?.error?.details);
+  }
+
+  const blob = await response.blob();
+  return URL.createObjectURL(blob);
+}
+
 export function initials(name = "") {
   return name
     .trim()
