@@ -701,6 +701,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
             endDate: "",
             servicesPurchased: "",
             contractInfo: "",
+            assignedConsultantId: "",
             status: "onboarding",
           };
         }
@@ -715,6 +716,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
                 ? String(value).slice(0, 10)
                 : String(value);
           }
+          form.assignedConsultantId = organisation.assignedConsultantId || "";
           form.status = organisation.status;
           return form;
         }
@@ -770,6 +772,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
             endDate: form.endDate || null,
             servicesPurchased: nullableText(form.servicesPurchased),
             contractInfo: nullableText(form.contractInfo),
+            assignedConsultantId: form.assignedConsultantId || null,
             status: form.status,
           };
         }
@@ -878,6 +881,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
                 token={token}
                 mode={screen.mode}
                 id={screen.id}
+                canReadStaff={canReadStaff}
                 onCancel={() => onNavigate(screen.id ? `/organisations/${encodeURIComponent(screen.id)}` : "/organisations")}
                 onSaved={() => handleSaved(screen.mode === "create" ? "created" : "updated")}
               />
@@ -1155,14 +1159,30 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
           );
         }
 
-        function OrganisationForm({ token, mode, id, onCancel, onSaved }) {
+        function OrganisationForm({ token, mode, id, canReadStaff, onCancel, onSaved }) {
           const [form, setForm] = useState(emptyOrganisationForm);
+          const [staffOptions, setStaffOptions] = useState([]);
           const [originalStatus, setOriginalStatus] = useState("");
           const [loadState, setLoadState] = useState({ status: mode === "edit" ? "loading" : "ready", error: "" });
           const [loadRetryCount, setLoadRetryCount] = useState(0);
           const [submitError, setSubmitError] = useState("");
           const [fieldErrors, setFieldErrors] = useState({});
           const [submitting, setSubmitting] = useState(false);
+
+          useEffect(() => {
+            if (!canReadStaff) return undefined;
+            const controller = new AbortController();
+            apiRequest("/admin/staff", { token, signal: controller.signal })
+              .then((result) => {
+                if (Array.isArray(result?.data)) {
+                  setStaffOptions(result.data.filter((u) => u.status === "active"));
+                }
+              })
+              .catch(() => {
+                // Non-fatal: dropdown remains optional if staff list fails to load.
+              });
+            return () => controller.abort();
+          }, [canReadStaff, token]);
 
           useEffect(() => {
             if (mode !== "edit") {
@@ -1225,7 +1245,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
               const serverErrors = {};
               for (const detail of Array.isArray(error.details) ? error.details : []) {
                 const fieldName = detail.field?.replace(/^body\./, "");
-                if (ORGANISATION_FORM_FIELDS.some((field) => field.name === fieldName) || fieldName === "status") {
+                if (ORGANISATION_FORM_FIELDS.some((field) => field.name === fieldName) || fieldName === "status" || fieldName === "assignedConsultantId") {
                   serverErrors[fieldName] = detail.message;
                 }
               }
@@ -1306,6 +1326,32 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
                     </select>
                     {fieldErrors.status && <span className="organisation-field-error" id="organisation-status-error">{fieldErrors.status}</span>}
                   </div>
+
+                  {canReadStaff && (
+                    <div className="organisation-form-field">
+                      <label htmlFor="organisation-assignedConsultantId">Lead consultant</label>
+                      <select
+                        id="organisation-assignedConsultantId"
+                        className="organisation-control"
+                        value={form.assignedConsultantId}
+                        aria-invalid={Boolean(fieldErrors.assignedConsultantId)}
+                        aria-describedby={fieldErrors.assignedConsultantId ? "organisation-assignedConsultantId-error" : undefined}
+                        onChange={(event) => changeField("assignedConsultantId", event.target.value)}
+                      >
+                        <option value="">Unassigned</option>
+                        {staffOptions.map((member) => (
+                          <option key={member.id} value={member.id}>
+                            {member.fullName} ({label(member.staffRole)})
+                          </option>
+                        ))}
+                      </select>
+                      {fieldErrors.assignedConsultantId && (
+                        <span className="organisation-field-error" id="organisation-assignedConsultantId-error">
+                          {fieldErrors.assignedConsultantId}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="organisation-form-actions">
