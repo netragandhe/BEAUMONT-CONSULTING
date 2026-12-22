@@ -168,6 +168,10 @@ client.get('/organisation', requirePermission('client.org.read'), async (req, re
   res.json({ data: await organisationService.getForClient(req.scope, req.principal.organisationId) });
 });
 
+client.get('/organisation/logo', requirePermission('client.org.read'), async (req, res, next) => (
+  organisationRoutes.sendLogoDownload(req, res, next, req.principal.organisationId)
+));
+
 client.use('/users', memberships.clientRouter);
 client.use(projects.clientRouter);
 client.use(deliverables.clientRouter);

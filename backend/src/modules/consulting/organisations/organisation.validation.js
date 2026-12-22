@@ -19,19 +19,26 @@ const fields = {
   startDate: isoDate.nullable().optional(),
   endDate: isoDate.nullable().optional(),
   assignedConsultantId: uuid.nullable().optional(),
+  logoDocumentId: uuid.nullable().optional(),
   status: z.enum(C.ORGANISATION_STATUSES).optional(),
 };
 
 const datesInOrder = (v) => !v.startDate || !v.endDate || v.startDate <= v.endDate;
 const datesMessage = { message: 'endDate must be on or after startDate', path: ['endDate'] };
 
-const createOrganisation = z.object(fields).strict().refine(datesInOrder, datesMessage);
+const createFields = { ...fields };
+delete createFields.logoDocumentId;
+const createOrganisation = z.object(createFields).strict().refine(datesInOrder, datesMessage);
 
 const updateOrganisation = z
   .object(Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.optional()])))
   .strict()
   .refine((v) => Object.keys(v).length > 0, 'At least one field is required')
   .refine(datesInOrder, datesMessage);
+
+const setLogo = z.object({
+  logoDocumentId: uuid.nullable(),
+}).strict();
 
 const listOrganisations = z
   .object({
@@ -45,5 +52,6 @@ module.exports = {
   orgIdParam: idParam('orgId'),
   createOrganisation,
   updateOrganisation,
+  setLogo,
   listOrganisations,
 };
