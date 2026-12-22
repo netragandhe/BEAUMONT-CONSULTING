@@ -23,6 +23,10 @@ const AppError = require('../core/errors/AppError');
 const BACKEND_ROOT = path.resolve(__dirname, '../..');
 const DEFAULT_MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
 const ABSOLUTE_MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB hard ceiling
+const DEFAULT_MAX_LOGO_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB default for organisation logos
+const ABSOLUTE_MAX_LOGO_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB hard ceiling for logos
+const MAX_LOGO_DIMENSION_PX = 4096;
+const MAX_LOGO_PIXELS = 16_000_000; // 16 MP decompression-bomb guard
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STORAGE_KEY_RE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([a-z0-9]{1,10})$/i;
@@ -183,10 +187,200 @@ const ALLOWED_FILE_TYPES = Object.freeze({
   }),
 });
 
+/**
+ * Inspect actual raster image bytes (PNG, JPEG, WebP) and extract width/height.
+ * Returns { format, mimeType, width, height } or null when bytes are corrupt/unsupported.
+ */
+function inspectRasterImage(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+
+  // PNG: 8-byte signature + IHDR chunk (length 13, type 'IHDR', width, height)
+  if (startsWith(buf, PNG_MAGIC)) {
+    if (buf.length < 24) return null;
+    if (buf.readUInt32BE(8) !== 13 || buf.subarray(12, 16).toString('ascii') !== 'IHDR') return null;
+    const width = buf.readUInt32BE(16);
+    const height = buf.readUInt32BE(20);
+    if (width <= 0 || height <= 0) return null;
+    return { format: 'png', mimeType: 'image/png', width, height };
+  }
+
+  // JPEG: SOI (FF D8 FF) -> walk markers to SOFn frame header
+  if (startsWith(buf, JPEG_MAGIC)) {
+    let offset = 2;
+    while (offset + 1 < buf.length) {
+      if (buf[offset] !== 0xff) return null;
+      while (offset < buf.length && buf[offset] === 0xff) offset += 1;
+      if (offset >= buf.length) return null;
+      const marker = buf[offset];
+      offset += 1;
+      // Standalone markers without length field
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+      if (marker === 0xd9 || marker === 0xda) return null; // EOI or SOS before SOF
+      if (offset + 2 > buf.length) return null;
+      const segLen = buf.readUInt16BE(offset);
+      if (segLen < 2 || offset + segLen > buf.length) return null;
+      const isSof = (marker >= 0xc0 && marker <= 0xc3)
+        || (marker >= 0xc5 && marker <= 0xc7)
+        || (marker >= 0xc9 && marker <= 0xcb)
+        || (marker >= 0xcd && marker <= 0xcf);
+      if (isSof) {
+        if (segLen < 7) return null;
+        const height = buf.readUInt16BE(offset + 3);
+        const width = buf.readUInt16BE(offset + 5);
+        if (width <= 0 || height <= 0) return null;
+        return { format: 'jpeg', mimeType: 'image/jpeg', width, height };
+      }
+      offset += segLen;
+    }
+    return null;
+  }
+
+  // WebP: RIFF + size + WEBP + VP8 / VP8L / VP8X chunk header
+  if (startsWith(buf, RIFF_MAGIC) && startsWith(buf, WEBP_MAGIC, 8)) {
+    if (buf.length < 21) return null;
+    const riffSize = buf.readUInt32LE(4);
+    if (riffSize < 12 || riffSize + 8 > buf.length + 1) return null;
+    const chunkType = buf.subarray(12, 16).toString('ascii');
+    if (chunkType === 'VP8 ') {
+      if (buf.length < 30) return null;
+      if (buf[23] !== 0x9d || buf[24] !== 0x01 || buf[25] !== 0x2a) return null;
+      const width = buf.readUInt16LE(26) & 0x3fff;
+      const height = buf.readUInt16LE(28) & 0x3fff;
+      if (width <= 0 || height <= 0) return null;
+      return { format: 'webp', mimeType: 'image/webp', width, height };
+    }
+    if (chunkType === 'VP8L') {
+      if (buf.length < 25 || buf[20] !== 0x2f) return null;
+      const bits = buf.readUInt32LE(21);
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >> 14) & 0x3fff) + 1;
+      if (width <= 0 || height <= 0) return null;
+      return { format: 'webp', mimeType: 'image/webp', width, height };
+    }
+    if (chunkType === 'VP8X') {
+      if (buf.length < 30) return null;
+      const width = 1 + buf.readUIntLE(24, 3);
+      const height = 1 + buf.readUIntLE(27, 3);
+      if (width <= 0 || height <= 0) return null;
+      return { format: 'webp', mimeType: 'image/webp', width, height };
+    }
+    return null;
+  }
+
+  return null;
+}
+
+const LOGO_IMAGE_TYPES = Object.freeze({
+  png: Object.freeze({
+    canonicalMime: 'image/png',
+    acceptedMimes: ['image/png'],
+  }),
+  jpg: Object.freeze({
+    canonicalMime: 'image/jpeg',
+    acceptedMimes: ['image/jpeg', 'image/pjpeg'],
+  }),
+  jpeg: Object.freeze({
+    canonicalMime: 'image/jpeg',
+    acceptedMimes: ['image/jpeg', 'image/pjpeg'],
+  }),
+  webp: Object.freeze({
+    canonicalMime: 'image/webp',
+    acceptedMimes: ['image/webp'],
+  }),
+});
+
 function getMaxUploadBytes() {
   const raw = Number(process.env.MAX_UPLOAD_BYTES);
   if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_MAX_UPLOAD_BYTES;
   return Math.min(Math.floor(raw), ABSOLUTE_MAX_UPLOAD_BYTES);
+}
+
+function getMaxLogoUploadBytes() {
+  const raw = Number(process.env.MAX_LOGO_UPLOAD_BYTES);
+  if (!Number.isFinite(raw) || raw <= 0) return DEFAULT_MAX_LOGO_UPLOAD_BYTES;
+  return Math.min(Math.floor(raw), ABSOLUTE_MAX_LOGO_UPLOAD_BYTES);
+}
+
+/**
+ * Strict validator for organisation logo uploads.
+ *  - Only raster formats: png, jpg, jpeg, webp (explicitly rejects gif, svg, html, pdf, executables).
+ *  - Enforces separate MAX_LOGO_UPLOAD_BYTES (default 5 MB, hard cap 10 MB).
+ *  - Rejects generic application/octet-stream MIME and verifies extension == MIME == magic-byte format.
+ *  - Parses actual image headers and enforces dimension & pixel limits (4096px / 16 MP).
+ */
+function validateLogoUpload(file, {
+  maxBytes = getMaxLogoUploadBytes(),
+  maxDimensionPx = MAX_LOGO_DIMENSION_PX,
+  maxPixels = MAX_LOGO_PIXELS,
+} = {}) {
+  if (!file || !Buffer.isBuffer(file.buffer)) {
+    throw AppError.validation([{ field: 'file', message: 'A logo image upload is required' }]);
+  }
+  if (file.buffer.length === 0) {
+    throw AppError.validation([{ field: 'file', message: 'Empty image files are not allowed' }]);
+  }
+  if (file.buffer.length > maxBytes) {
+    throw new AppError(413, 'PAYLOAD_TOO_LARGE', `Logo image exceeds the maximum allowed size of ${maxBytes} bytes`);
+  }
+
+  const originalFilename = sanitizeOriginalFilename(file.originalFilename);
+  const parts = originalFilename.toLowerCase().split('.').filter(Boolean);
+  if (parts.length < 2) {
+    throw AppError.validation([{ field: 'file', message: 'Logo image must have a supported extension (png, jpg, jpeg, webp)' }]);
+  }
+  const extension = parts[parts.length - 1];
+  const middleParts = parts.slice(1, -1);
+  if (middleParts.some((p) => DANGEROUS_EXTENSIONS.has(p))) {
+    throw AppError.validation([{ field: 'file', message: 'Filename contains a disallowed double extension' }]);
+  }
+  const rule = LOGO_IMAGE_TYPES[extension];
+  if (DANGEROUS_EXTENSIONS.has(extension) || !rule) {
+    throw AppError.validation([{
+      field: 'file',
+      message: `Unsupported logo format ".${extension}". Allowed formats: ${Object.keys(LOGO_IMAGE_TYPES).join(', ')}`,
+    }]);
+  }
+
+  const normalizedMime = String(file.mimeType || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (!rule.acceptedMimes.includes(normalizedMime)) {
+    throw AppError.validation([{
+      field: 'file',
+      message: `Logo MIME type "${normalizedMime || 'missing'}" is not allowed for ".${extension}"`,
+    }]);
+  }
+
+  const info = inspectRasterImage(file.buffer);
+  if (!info) {
+    throw AppError.validation([{
+      field: 'file',
+      message: `File content is not a valid or supported ".${extension}" raster image`,
+    }]);
+  }
+  if (info.mimeType !== rule.canonicalMime) {
+    throw AppError.validation([{
+      field: 'file',
+      message: `Image content (${info.mimeType}) does not match declared extension ".${extension}"`,
+    }]);
+  }
+  if (info.width > maxDimensionPx || info.height > maxDimensionPx || info.width * info.height > maxPixels) {
+    throw AppError.validation([{
+      field: 'file',
+      message: `Logo dimensions (${info.width}x${info.height}) exceed allowed limits (max ${maxDimensionPx}px per side, ${maxPixels} pixels total)`,
+    }]);
+  }
+
+  return {
+    originalFilename,
+    extension,
+    mimeType: rule.canonicalMime,
+    sizeBytes: file.buffer.length,
+    width: info.width,
+    height: info.height,
+    buffer: file.buffer,
+  };
 }
 
 /**
@@ -456,25 +650,34 @@ async function removeFile(storageKey, expectedOrganisationId) {
   return getStorageDriver().remove(storageKey, expectedOrganisationId);
 }
 
-/** Build a safe RFC 5987 Content-Disposition header value (always attachment). */
-function buildContentDisposition(filename) {
+/** Build a safe RFC 5987 Content-Disposition header value (defaults to attachment). */
+function buildContentDisposition(filename, { disposition = 'attachment' } = {}) {
+  const safeDisposition = disposition === 'inline' ? 'inline' : 'attachment';
   const asciiFallback = filename
     .replace(/[^\x20-\x7e]/g, '_')
     .replace(/["\\;]/g, '_');
   const utf8Encoded = encodeURIComponent(filename)
     .replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
-  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`;
+  return `${safeDisposition}; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`;
 }
 
 module.exports = {
   ALLOWED_FILE_TYPES,
+  LOGO_IMAGE_TYPES,
   DANGEROUS_EXTENSIONS,
   DEFAULT_MAX_UPLOAD_BYTES,
   ABSOLUTE_MAX_UPLOAD_BYTES,
+  DEFAULT_MAX_LOGO_UPLOAD_BYTES,
+  ABSOLUTE_MAX_LOGO_UPLOAD_BYTES,
+  MAX_LOGO_DIMENSION_PX,
+  MAX_LOGO_PIXELS,
   getMaxUploadBytes,
+  getMaxLogoUploadBytes,
+  inspectRasterImage,
   resolveStorageRoot,
   sanitizeOriginalFilename,
   validateUpload,
+  validateLogoUpload,
   generateStorageKey,
   resolveSafePath,
   getStorageDriver,
