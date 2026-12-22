@@ -162,3 +162,45 @@ test('dashboard: client search and workspace summary endpoints enforce scope', a
   assert.equal((await ctx.as('admin').get(`/admin/organisations/${ctx.orgs.B.id}/workspace-summary`)).status, 200);
   assert.equal((await ctx.as('clientAdminA').get('/admin/clients/search')).status, 403);
 });
+
+test('dashboard: sections the role cannot read are null, never counted (trainer, training coordinator)', async () => {
+  // Assign the trainer to Org A so scope alone would expose Org A's project figures.
+  await ctx.db.insert('ct_staff_assignments', {
+    id: newId(), organisation_id: ctx.orgs.A.id, user_id: ctx.users.trainer.id, created_at: nowSql(),
+  });
+
+  const tRes = await ctx.as('trainer').get('/admin/dashboard');
+  assert.equal(tRes.status, 200);
+  const td = tRes.body.data;
+  assert.equal(td.projects, null);
+  assert.equal(td.deliverables, null);
+  assert.equal(td.actions, null);
+  assert.equal(td.meetings, null);
+  assert.equal(td.clients.total, 1); // org.read: assigned Org A only
+  assert.ok(td.documents && typeof td.documents.awaitingReview === 'number'); // document.read
+  assert.ok(td.training && typeof td.training.bookings === 'number'); // training.session.read
+
+  const tSummary = await ctx.as('trainer').get(`/admin/organisations/${ctx.orgs.A.id}/workspace-summary`);
+  assert.equal(tSummary.status, 200);
+  assert.equal(tSummary.body.data.projects, null);
+  assert.equal(tSummary.body.data.deliverables, null);
+  assert.equal(tSummary.body.data.actions, null);
+  assert.equal(tSummary.body.data.meetings, null);
+
+  // client_training_coordinator: no project/deliverable/action/meeting titles or counts.
+  const cRes = await ctx.as('trainingCoordA').get('/client/dashboard');
+  assert.equal(cRes.status, 200);
+  const cd = cRes.body.data;
+  assert.equal(cd.activeProjects, null);
+  assert.equal(cd.deliverablesAwaitingYourReview, null);
+  assert.equal(cd.upcomingDeadlines, null);
+  assert.equal(cd.actions, null);
+  assert.equal(cd.meetings, null);
+  assert.ok(cd.documents && typeof cd.documents.awaitingReview === 'number');
+  assert.ok(cd.training && typeof cd.training.bookings === 'number');
+
+  // client_admin keeps every section.
+  const aRes = await ctx.as('clientAdminA').get('/client/dashboard');
+  assert.ok(Array.isArray(aRes.body.data.activeProjects));
+  assert.ok(aRes.body.data.actions && aRes.body.data.meetings);
+});

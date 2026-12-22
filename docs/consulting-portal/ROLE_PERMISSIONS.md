@@ -36,7 +36,11 @@ A client account stops working immediately if the user is deactivated, if their 
 | report.activity.read (Client activity report) | ✓ | | ✓ (assigned) | |
 | audit.read | ✓ | ✓ | | |
 
-Trainer permissions for courses, attendance and certificates belong to the training module, which isn't built yet.
+The table lists the core permissions. Training, messages, notifications, reports, settings and support permissions are in `authorize.js` (trainers: course and session read, session manage, attendance, certificates, training reports, documents read).
+
+**Dashboard sections follow permissions.** On `/admin/dashboard`, `/admin/organisations/:orgId/workspace-summary` and `/client/dashboard`, a section whose read permission the role lacks (for example projects, deliverables, actions and meetings for a trainer or client training coordinator) is returned as `null` and is never queried.
+
+**Roles & permissions screen.** `GET/PUT /admin/roles-permissions` and `POST /admin/roles-permissions/reset` need `staff.manage` (super_admin only). Edits are saved in `ct_settings` (`rbac.role_permissions`) and override the defaults in this file for that database; super_admin's core permissions cannot be removed. Overrides are loaded at server start and held in memory, so with more than one server instance the others pick up an edit only after a restart.
 
 ## Client permissions (`/api/consulting/client`)
 

@@ -6,12 +6,15 @@
  * assigned organisations; trainers see only their own training sessions; clients see only their
  * own organisation, and client_manager only their member projects).
  *
+ * Sections are also gated by permission: a section whose read permission the caller's role lacks
+ * (e.g. projects for a trainer) is returned as null and its queries are never run.
+ *
  * All core & extension modules are implemented, so `pendingModules` has been removed.
  */
 
 const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
-const { orgScope, assertOrgInScope } = require('../../../core/middleware/authorize');
+const { orgScope, assertOrgInScope, hasPermission } = require('../../../core/middleware/authorize');
 const { todaySql, nowSql, toDto } = require('../../../core/utils');
 const projectRepo = require('../projects/project.repository');
 const deliverableService = require('../deliverables/deliverable.service');
@@ -27,6 +30,37 @@ const DONE_DELIVERABLE = ['approved', 'completed'];
 const NEARING_COMPLETION_DAYS = 14;
 const UPCOMING_DAYS = 30;
 const RECENT_ACTIVITY_LIMIT = 20;
+
+/** Staff section -> permission(s) needed to see it (any one is enough). */
+const STAFF_SECTION_PERMISSIONS = {
+  clients: ['org.read'],
+  projects: ['project.read'],
+  deliverables: ['deliverable.read'],
+  documents: ['document.read'],
+  actions: ['action.read'],
+  meetings: ['meeting.read'],
+  training: ['training.session.read'],
+};
+
+/** Client section -> permission needed to see it. */
+const CLIENT_SECTION_PERMISSIONS = {
+  projects: ['client.projects.read'],
+  deliverables: ['client.deliverables.read'],
+  documents: ['client.documents.read'],
+  actions: ['client.actions.read'],
+  meetings: ['client.meetings.read'],
+  training: ['client.training.read'],
+};
+
+/** Returns allowed(section) for this principal, reading the live role map. */
+function sectionAccess(principal, map) {
+  return (section) => map[section].some((perm) => hasPermission(principal, perm));
+}
+
+/** Runs fn() only when allowed; otherwise resolves to null without touching the database. */
+function gated(allowed, fn) {
+  return allowed ? fn() : Promise.resolve(null);
+}
 
 /** COUNT(*) FROM `from` WHERE all `parts`. */
 async function countWhere(from, ...parts) {
@@ -98,6 +132,7 @@ async function adminDashboard(scope, principal) {
   const now = nowSql();
   const count = scopedCounters(scope);
   const notClosed = sql`p.status NOT IN (${join(CLOSED_PROJECT)})`;
+  const can = sectionAccess(principal, STAFF_SECTION_PERMISSIONS);
 
   const [
     orgCounts,
@@ -113,51 +148,42 @@ async function adminDashboard(scope, principal) {
     training,
     recentActivity,
   ] = await Promise.all([
-    db.query(sql`SELECT status, COUNT(*) AS n FROM ct_organisations WHERE ${orgScope(scope, 'id')} GROUP BY status`),
-    count.projects(sql`p.status NOT IN (${join([...CLOSED_PROJECT, 'on_hold'])})`),
-    count.projects(notClosed, sql`p.expected_completion_date BETWEEN ${today} AND ${nearEnd}`),
-    count.deliverables(sql`d.due_date < ${today}`, sql`d.status NOT IN (${join(DONE_DELIVERABLE)})`),
-    count.deliverables(sql`d.status IN ('submitted_for_review', 'awaiting_client_feedback')`),
-    count.deliverables(sql`d.status = 'amendments_required'`),
-    documentsAwaitingReviewCount(scope),
-    count.openActions(),
-    count.openActions(sql`a.due_date < ${today}`),
-    count.upcomingMeetings(now),
-    trainingCounts(scope, principal),
+    gated(can('clients'), () => db.query(sql`SELECT status, COUNT(*) AS n FROM ct_organisations WHERE ${orgScope(scope, 'id')} GROUP BY status`)),
+    gated(can('projects'), () => count.projects(sql`p.status NOT IN (${join([...CLOSED_PROJECT, 'on_hold'])})`)),
+    gated(can('projects'), () => count.projects(notClosed, sql`p.expected_completion_date BETWEEN ${today} AND ${nearEnd}`)),
+    gated(can('deliverables'), () => count.deliverables(sql`d.due_date < ${today}`, sql`d.status NOT IN (${join(DONE_DELIVERABLE)})`)),
+    gated(can('deliverables'), () => count.deliverables(sql`d.status IN ('submitted_for_review', 'awaiting_client_feedback')`)),
+    gated(can('deliverables'), () => count.deliverables(sql`d.status = 'amendments_required'`)),
+    gated(can('documents'), () => documentsAwaitingReviewCount(scope)),
+    gated(can('actions'), () => count.openActions()),
+    gated(can('actions'), () => count.openActions(sql`a.due_date < ${today}`)),
+    gated(can('meetings'), () => count.upcomingMeetings(now)),
+    gated(can('training'), () => trainingCounts(scope, principal)),
     recentActivityRows(scope, RECENT_ACTIVITY_LIMIT),
   ]);
 
-  const byStatus = Object.fromEntries(orgCounts.map((r) => [r.status, Number(r.n)]));
+  const byStatus = Object.fromEntries((orgCounts || []).map((r) => [r.status, Number(r.n)]));
 
   return {
-    clients: {
-      total: Object.values(byStatus).reduce((a, b) => a + b, 0),
-      active: byStatus.active || 0,
-      onboarding: byStatus.onboarding || 0,
-      onHold: byStatus.on_hold || 0,
-      completed: byStatus.completed || 0,
-      archived: byStatus.archived || 0,
-    },
-    projects: {
-      active: activeProjects,
-      nearingCompletion,
-      nearingCompletionDays: NEARING_COMPLETION_DAYS,
-    },
-    deliverables: {
-      overdue,
-      awaitingClientFeedback: awaitingClient,
-      amendmentsRequired,
-    },
-    documents: {
-      awaitingReview: documentsAwaitingReview,
-    },
-    actions: {
-      outstanding: actionsOutstanding,
-      overdue: actionsOverdue,
-    },
-    meetings: {
-      upcoming: upcomingMeetings,
-    },
+    clients: can('clients')
+      ? {
+          total: Object.values(byStatus).reduce((a, b) => a + b, 0),
+          active: byStatus.active || 0,
+          onboarding: byStatus.onboarding || 0,
+          onHold: byStatus.on_hold || 0,
+          completed: byStatus.completed || 0,
+          archived: byStatus.archived || 0,
+        }
+      : null,
+    projects: can('projects')
+      ? { active: activeProjects, nearingCompletion, nearingCompletionDays: NEARING_COMPLETION_DAYS }
+      : null,
+    deliverables: can('deliverables')
+      ? { overdue, awaitingClientFeedback: awaitingClient, amendmentsRequired }
+      : null,
+    documents: can('documents') ? { awaitingReview: documentsAwaitingReview } : null,
+    actions: can('actions') ? { outstanding: actionsOutstanding, overdue: actionsOverdue } : null,
+    meetings: can('meetings') ? { upcoming: upcomingMeetings } : null,
     training,
     recentActivity,
   };
@@ -173,6 +199,7 @@ async function workspaceSummary(scope, principal, organisationId) {
   const nearEnd = todaySql(NEARING_COMPLETION_DAYS);
   const now = nowSql();
   const count = scopedCounters(wsScope);
+  const can = sectionAccess(principal, STAFF_SECTION_PERMISSIONS);
 
   const [
     projTotal,
@@ -191,48 +218,34 @@ async function workspaceSummary(scope, principal, organisationId) {
     training,
     recentActivity,
   ] = await Promise.all([
-    count.projects(),
-    count.projects(sql`p.status NOT IN (${join([...CLOSED_PROJECT, 'on_hold'])})`),
-    count.projects(sql`p.status = 'completed'`),
-    count.projects(sql`p.status NOT IN (${join(CLOSED_PROJECT)})`, sql`p.expected_completion_date BETWEEN ${today} AND ${nearEnd}`),
-    count.deliverables(),
-    count.deliverables(sql`d.due_date < ${today}`, sql`d.status NOT IN (${join(DONE_DELIVERABLE)})`),
-    count.deliverables(sql`d.status IN ('submitted_for_review', 'awaiting_client_feedback')`),
-    count.deliverables(sql`d.status = 'amendments_required'`),
-    countWhere(sql`ct_documents d`, documentRepo.visibleDocumentFilter(wsScope)),
-    documentsAwaitingReviewCount(wsScope),
-    count.openActions(),
-    count.openActions(sql`a.due_date < ${today}`),
-    count.upcomingMeetings(now),
-    trainingCounts(wsScope, principal),
+    gated(can('projects'), () => count.projects()),
+    gated(can('projects'), () => count.projects(sql`p.status NOT IN (${join([...CLOSED_PROJECT, 'on_hold'])})`)),
+    gated(can('projects'), () => count.projects(sql`p.status = 'completed'`)),
+    gated(can('projects'), () => count.projects(sql`p.status NOT IN (${join(CLOSED_PROJECT)})`, sql`p.expected_completion_date BETWEEN ${today} AND ${nearEnd}`)),
+    gated(can('deliverables'), () => count.deliverables()),
+    gated(can('deliverables'), () => count.deliverables(sql`d.due_date < ${today}`, sql`d.status NOT IN (${join(DONE_DELIVERABLE)})`)),
+    gated(can('deliverables'), () => count.deliverables(sql`d.status IN ('submitted_for_review', 'awaiting_client_feedback')`)),
+    gated(can('deliverables'), () => count.deliverables(sql`d.status = 'amendments_required'`)),
+    gated(can('documents'), () => countWhere(sql`ct_documents d`, documentRepo.visibleDocumentFilter(wsScope))),
+    gated(can('documents'), () => documentsAwaitingReviewCount(wsScope)),
+    gated(can('actions'), () => count.openActions()),
+    gated(can('actions'), () => count.openActions(sql`a.due_date < ${today}`)),
+    gated(can('meetings'), () => count.upcomingMeetings(now)),
+    gated(can('training'), () => trainingCounts(wsScope, principal)),
     recentActivityRows(wsScope, 10),
   ]);
 
   return {
     organisation: toDto(org, ['id', 'name', 'account_reference', 'status', 'start_date', 'end_date', 'assigned_consultant_id']),
-    projects: {
-      total: projTotal,
-      active: projActive,
-      completed: projCompleted,
-      nearingCompletion: projNearing,
-    },
-    deliverables: {
-      total: delTotal,
-      overdue: delOverdue,
-      awaitingClientFeedback: delAwaiting,
-      amendmentsRequired: delAmendments,
-    },
-    documents: {
-      total: docsTotal,
-      awaitingReview: docsAwaitingReview,
-    },
-    actions: {
-      outstanding: actionsOutstanding,
-      overdue: actionsOverdue,
-    },
-    meetings: {
-      upcoming: upcomingMeetings,
-    },
+    projects: can('projects')
+      ? { total: projTotal, active: projActive, completed: projCompleted, nearingCompletion: projNearing }
+      : null,
+    deliverables: can('deliverables')
+      ? { total: delTotal, overdue: delOverdue, awaitingClientFeedback: delAwaiting, amendmentsRequired: delAmendments }
+      : null,
+    documents: can('documents') ? { total: docsTotal, awaitingReview: docsAwaitingReview } : null,
+    actions: can('actions') ? { outstanding: actionsOutstanding, overdue: actionsOverdue } : null,
+    meetings: can('meetings') ? { upcoming: upcomingMeetings } : null,
     training,
     recentActivity,
   };
@@ -258,6 +271,7 @@ async function clientDashboard(principal, scope) {
   const today = todaySql();
   const now = nowSql();
   const count = scopedCounters(scope);
+  const can = sectionAccess(principal, CLIENT_SECTION_PERMISSIONS);
 
   const deliverableList = (...parts) => db.query(sql`
     SELECT d.id, d.title, d.project_id, dp.title AS project_title, d.status, d.due_date
@@ -277,35 +291,35 @@ async function clientDashboard(principal, scope) {
     upcomingMeetings,
     training,
   ] = await Promise.all([
-    db.query(sql`
+    gated(can('projects'), () => db.query(sql`
       SELECT p.id, p.title, p.status, p.progress_percent, p.expected_completion_date
       FROM ct_projects p
       WHERE ${projectRepo.visibleProjectFilter(scope)} AND p.status <> 'completed'
       ORDER BY p.expected_completion_date ASC
-      LIMIT 10`),
-    deliverableList(sql`d.status IN ('submitted_for_review', 'awaiting_client_feedback')`),
-    deliverableList(
+      LIMIT 10`)),
+    gated(can('deliverables'), () => deliverableList(sql`d.status IN ('submitted_for_review', 'awaiting_client_feedback')`)),
+    gated(can('deliverables'), () => deliverableList(
       sql`d.due_date BETWEEN ${today} AND ${todaySql(UPCOMING_DAYS)}`,
       sql`d.status NOT IN (${join(DONE_DELIVERABLE)})`,
-    ),
-    documentsAwaitingReviewCount(scope),
-    count.openActions(),
-    count.openActions(sql`a.due_date < ${today}`),
-    count.upcomingMeetings(now),
-    trainingCounts(scope, principal),
+    )),
+    gated(can('documents'), () => documentsAwaitingReviewCount(scope)),
+    gated(can('actions'), () => count.openActions()),
+    gated(can('actions'), () => count.openActions(sql`a.due_date < ${today}`)),
+    gated(can('meetings'), () => count.upcomingMeetings(now)),
+    gated(can('training'), () => trainingCounts(scope, principal)),
   ]);
 
   const deliverableDto = (d) => toDto(d, ['id', 'title', 'project_id', 'project_title', 'status', 'due_date']);
   return {
     welcomeName: principal.fullName,
     organisation: org ? { id: org.id, name: org.name, status: org.status, logoDocumentId: org.logo_document_id } : null,
-    activeProjects: projects.map((p) => toDto(p, ['id', 'title', 'status', 'progress_percent', 'expected_completion_date'])),
-    deliverablesAwaitingYourReview: awaitingYou.map(deliverableDto),
-    upcomingDeadlines: upcoming.map(deliverableDto),
+    activeProjects: projects && projects.map((p) => toDto(p, ['id', 'title', 'status', 'progress_percent', 'expected_completion_date'])),
+    deliverablesAwaitingYourReview: awaitingYou && awaitingYou.map(deliverableDto),
+    upcomingDeadlines: upcoming && upcoming.map(deliverableDto),
     upcomingDeadlinesDays: UPCOMING_DAYS,
-    documents: { awaitingReview: documentsAwaitingReview },
-    actions: { outstanding: actionsOutstanding, overdue: actionsOverdue },
-    meetings: { upcoming: upcomingMeetings },
+    documents: can('documents') ? { awaitingReview: documentsAwaitingReview } : null,
+    actions: can('actions') ? { outstanding: actionsOutstanding, overdue: actionsOverdue } : null,
+    meetings: can('meetings') ? { upcoming: upcomingMeetings } : null,
     training,
     generatedAt: new Date().toISOString(),
   };

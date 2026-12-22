@@ -4,10 +4,11 @@ Source of truth: [authorize.js](file:///Users/shivamahirwar/Desktop/BEAUMONT-CON
 
 | Route / Nav Item | `super_admin` | `admin` | `consultant` | `trainer` | `client_admin` | `client_director` | `client_manager` | `client_training_coordinator` |
 |---|---|---|---|---|---|---|---|---|
-| `/overview` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `/overview` | ✓ | ✓ | ✓ | ✓ (no project/deliverable/action/meeting figures) | ✓ | ✓ | ✓ | ✓ (documents + training only) |
 | `/organisations` | ✓ | ✓ | ✓ (read) | ✓ (read) | 403 | 403 | 403 | 403 |
 | `/organisation` | 403 | 403 | 403 | 403 | ✓ | ✓ | ✓ | ✓ |
 | `/staff` | ✓ (manage) | ✓ (read) | 403 | 403 | 403 | 403 | 403 | 403 |
+| `/roles-permissions` | ✓ (view + edit) | 403 | 403 | 403 | 403 | 403 | 403 | 403 |
 | `/projects` | ✓ | ✓ | ✓ | 403 | ✓ | ✓ | ✓ (member) | 403 |
 | `/deliverables` | ✓ | ✓ | ✓ | 403 | ✓ | ✓ | ✓ (no approve) | 403 |
 | `/documents` | ✓ | ✓ | ✓ | ✓ (read) | ✓ | ✓ | ✓ | ✓ (read) |
@@ -17,7 +18,7 @@ Source of truth: [authorize.js](file:///Users/shivamahirwar/Desktop/BEAUMONT-CON
 | `/messages` | ✓ | ✓ | ✓ | 403 | ✓ | ✓ | ✓ | 403 |
 | `/notifications` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `/reports` | All 7 | 6 (no Client activity) | All 7 | Training (2) | Standard+Training (6) | Standard+Training (6) | Standard (4) | Training (2) |
-| `/support` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `/support` | ✓ | ✓ | ✓ | 403 | ✓ | ✓ | ✓ | ✓ |
 | `/settings` | ✓ (global+prefs) | ✓ (global+prefs) | Prefs | Prefs | Prefs | Prefs | Prefs | Prefs |
 | `/audit-logs` | ✓ | ✓ | 403 | 403 | 403 | 403 | 403 | 403 |
 | `/security` (MFA) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |

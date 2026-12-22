@@ -1152,6 +1152,18 @@ code {
   color: var(--text-primary);
   font-weight: 600;
 }
+.breadcrumb-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.breadcrumb-link:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
 
 .breadcrumb-separator {
   color: var(--border-secondary);

@@ -704,7 +704,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
           >
             {menuOpen ? <CloseIcon size={18} /> : <MenuIcon size={19} />}
           </button>
-          <div className="breadcrumbs"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{activePage === "unauthorized" ? "Access restricted" : (currentPage?.title || "Overview")}</strong></div>
+          <div className="breadcrumbs"><button type="button" className="breadcrumb-link" onClick={() => navigate("/overview")}>Workspace</button><span className="breadcrumb-separator">/</span><strong>{activePage === "unauthorized" ? "Access restricted" : (currentPage?.title || "Overview")}</strong></div>
           <div className="topbar-right">
             <div className="topbar-date">{new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" }).format(new Date())}</div>
             {canNotifications && <NotificationBell isStaff={isStaff} token={token} onOpen={() => navigate("/notifications")} />}
