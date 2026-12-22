@@ -21,6 +21,45 @@ import NotificationsPage, { NotificationBell } from "./components/NotificationsP
 import ReportsPage from "./components/ReportsPage";
 import { AuditLogsPage, SettingsPage, SupportPage } from "./components/SettingsSupportPage";
 import { UnauthorizedPanel } from "./components/SharedUI";
+import {
+  ArrowRightIcon,
+  CloseIcon,
+  FileTextIcon,
+  HelpCircleIcon,
+  InboxEmptyIcon,
+  LogoutIcon,
+  MenuIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
+  SparkleIcon,
+  StatCardIcon,
+} from "./components/Icons";
+
+const NAV_GROUPS = [
+  { key: "core", label: "Core", ids: ["dashboard", "organisations", "organisation", "staff"] },
+  { key: "delivery", label: "Delivery", ids: ["projects", "deliverables", "documents", "actions", "meetings", "training"] },
+  { key: "collab", label: "Communication", ids: ["messages", "notifications", "reports"] },
+  { key: "admin", label: "Account & Admin", ids: ["roles", "support", "settings", "audit", "security"] },
+];
+
+function groupNavigationItems(items) {
+  const used = new Set();
+  const groups = [];
+  for (const def of NAV_GROUPS) {
+    const matched = def.ids
+      .map((id) => items.find((item) => item.id === id))
+      .filter(Boolean);
+    if (matched.length) {
+      matched.forEach((m) => used.add(m.id));
+      groups.push({ key: def.key, label: def.label, items: matched });
+    }
+  }
+  const rest = items.filter((item) => !used.has(item.id));
+  if (rest.length) {
+    groups.push({ key: "other", label: "Workspace", items: rest });
+  }
+  return groups;
+}
 
 const ORGANISATION_STATUSES = ["onboarding", "active", "on_hold", "completed", "archived"];
 const ORGANISATION_PAGE_SIZE = 10;
@@ -419,7 +458,7 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
           {notice && (
             <div className="notice" role="status">
               <span>{notice}</span>
-              <button aria-label="Dismiss message" onClick={onDismissNotice}>×</button>
+              <button type="button" aria-label="Dismiss message" onClick={onDismissNotice}><CloseIcon size={15} /></button>
             </div>
           )}
           {error && <div className="alert alert-error" role="alert">{error}</div>}
@@ -443,7 +482,7 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
 
               <button className="button button-primary login-button" disabled={submitting}>
                 {submitting ? "Verifying…" : "Verify & sign in"}
-                {!submitting && <span aria-hidden="true">→</span>}
+                {!submitting && <ArrowRightIcon size={17} />}
               </button>
 
               <button
@@ -509,7 +548,7 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
 
               <button className="button button-primary login-button" disabled={submitting}>
                 {submitting ? "Signing in…" : "Sign in"}
-                {!submitting && <span aria-hidden="true">→</span>}
+                {!submitting && <ArrowRightIcon size={17} />}
               </button>
             </form>
           )}
@@ -551,6 +590,7 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
 
 function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisabled, onLogout }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const mainRef = useRef(null);
   const permissions = useMemo(() => new Set(user.permissions || []), [user.permissions]);
   const isStaff = user.userType === "staff";
@@ -560,6 +600,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
   const navigation = mfaLocked
     ? [{ id: "security", path: "/security", title: "Security & MFA", code: "SC" }]
     : fullNavigation;
+  const navGroups = useMemo(() => groupNavigationItems(navigation), [navigation]);
 
   const fallbackPath = mfaLocked ? "/security" : (navigation[0]?.path || "/overview");
   const rawResolved = resolvePortalRoute(pathname, isStaff, permissions);
@@ -591,26 +632,44 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
   }
 
   return (
-    <div className="portal">
+    <div className={`portal ${sidebarCollapsed ? "portal-collapsed" : ""}`}>
       {menuOpen && <div className="mobile-nav-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
       <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
-        <div className="sidebar-brand">
-          <span className="brand-mark">B</span>
-          <span>Beaumont<span className="brand-subtitle">CONSULTING PORTAL</span></span>
+        <div className="sidebar-top-row">
+          <div className="sidebar-brand">
+            <span className="brand-mark">B</span>
+            <span className="sidebar-brand-text">Beaumont<span className="brand-subtitle">CONSULTING</span></span>
+          </div>
+          <button
+            type="button"
+            className="sidebar-collapse-btn"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {sidebarCollapsed ? <PanelLeftOpenIcon size={16} /> : <PanelLeftCloseIcon size={16} />}
+          </button>
         </div>
 
-        <div className="workspace-label">WORKSPACE</div>
         <nav className="main-nav" aria-label="Main navigation">
-          {navigation.map((item) => (
-            <button
-              key={item.id}
-              className={`nav-item ${activePage === item.id ? "nav-item-active" : ""}`}
-              onClick={() => navigate(item.path)}
-            >
-              <span className="nav-code"><NavIcon id={item.id} code={item.code} /></span>
-              <span>{item.title}</span>
-              {activePage === item.id && <span className="nav-current" />}
-            </button>
+          {navGroups.map((group) => (
+            <div className="nav-group" key={group.key}>
+              <div className="nav-group-label">{group.label}</div>
+              {group.items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`nav-item ${activePage === item.id ? "nav-item-active" : ""}`}
+                  onClick={() => navigate(item.path)}
+                  title={sidebarCollapsed ? item.title : undefined}
+                  aria-current={activePage === item.id ? "page" : undefined}
+                >
+                  {activePage === item.id && <span className="nav-current" aria-hidden="true" />}
+                  <span className="nav-icon-wrap"><NavIcon id={item.id} code={item.code} /></span>
+                  <span className="nav-item-label">{item.title}</span>
+                </button>
+              ))}
+            </div>
           ))}
         </nav>
 
@@ -621,8 +680,14 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
               <strong>{user.fullName}</strong>
               <span>{label(user.staffRole || user.clientRole || user.userType)}</span>
             </div>
-            <button type="button" className="button button-secondary button-small sidebar-logout-btn" onClick={onLogout}>
-              Sign out
+            <button
+              type="button"
+              className="sidebar-logout-icon-btn"
+              onClick={onLogout}
+              aria-label="Sign out"
+              title="Sign out"
+            >
+              <LogoutIcon size={16} />
             </button>
           </div>
         </div>
@@ -631,11 +696,13 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
       <main className="portal-main" ref={mainRef}>
         <header className="topbar">
           <button
+            type="button"
             className="mobile-menu-button"
             onClick={() => setMenuOpen((open) => !open)}
-            aria-label="Toggle navigation"
+            aria-label={menuOpen ? "Close navigation" : "Open navigation"}
+            aria-expanded={menuOpen}
           >
-            ☰
+            {menuOpen ? <CloseIcon size={18} /> : <MenuIcon size={19} />}
           </button>
           <div className="breadcrumbs"><span>Workspace</span><span className="breadcrumb-separator">/</span><strong>{activePage === "unauthorized" ? "Access restricted" : (currentPage?.title || "Overview")}</strong></div>
           <div className="topbar-right">
@@ -1460,12 +1527,12 @@ function ProfileMenu({ user, onLogout }) {
 
 function NavIcon({ id, code }) {
   const props = {
-    width: 13,
-    height: 13,
+    width: 18,
+    height: 18,
     viewBox: "0 0 24 24",
     fill: "none",
     stroke: "currentColor",
-    strokeWidth: "2",
+    strokeWidth: "1.75",
     strokeLinecap: "round",
     strokeLinejoin: "round",
     "aria-hidden": true,
@@ -1654,7 +1721,7 @@ function StaffDashboard({ user, data }) {
     <>
       <PageHeading eyebrow="STAFF WORKSPACE" title={`Good to see you, ${user.fullName.split(" ")[0]}.`} subtitle="Here’s an overview of your consulting work." />
       <StatGrid stats={stats} />
-      <div className="dashboard-grid">
+      <div className={`dashboard-grid ${data.pendingModules?.length ? "" : "dashboard-grid-single"}`}>
         <section className="panel activity-panel">
           <PanelHeading title="Recent activity" subtitle="The latest updates across your organisations." />
           {data.recentActivity?.length ? (
@@ -1717,7 +1784,7 @@ function ClientDashboard({ user, data }) {
             <div className="compact-list">
               {data.deliverablesAwaitingYourReview.slice(0, 5).map((item) => (
                 <div className="compact-row" key={item.id}>
-                  <span className="file-mark">D</span>
+                  <span className="file-mark" aria-hidden="true"><FileTextIcon size={16} /></span>
                   <div><strong>{item.title}</strong><span>{item.projectTitle || "Project"}</span></div>
                   <span className="status-pill status-review">{label(item.status)}</span>
                 </div>
@@ -1838,8 +1905,12 @@ function StatGrid({ stats }) {
     <div className={`stat-grid stat-grid-${stats.length}`}>
       {stats.map((stat) => (
         <article className="stat-card" key={stat.label}>
-          <div className={`stat-icon stat-icon-${stat.tone}`}><span /></div>
-          <span className="stat-label">{stat.label}</span>
+          <div className="stat-card-top">
+            <span className="stat-label">{stat.label}</span>
+            <div className={`stat-icon stat-icon-${stat.tone}`} aria-hidden="true">
+              <StatCardIcon tone={stat.tone} name={stat.label} />
+            </div>
+          </div>
           <strong className="stat-value">{stat.value}</strong>
           <span className="stat-note">{stat.note}</span>
         </article>
@@ -1860,7 +1931,7 @@ function PendingModules({ modules = [] }) {
       <div className="pending-list">
         {modules.map((module) => (
           <div className="pending-item" key={module}>
-            <span className="pending-check">✦</span>
+            <span className="pending-check" aria-hidden="true"><SparkleIcon size={14} /></span>
             <span>{label(module)}</span>
             <span className="coming-soon">COMING SOON</span>
           </div>
@@ -1876,7 +1947,7 @@ function ProgressBar({ value = 0 }) {
 }
 
 function EmptyState({ title, detail }) {
-  return <div className="empty-state"><span className="empty-mark">—</span><strong>{title}</strong><p>{detail}</p></div>;
+  return <div className="empty-state"><span className="empty-mark" aria-hidden="true"><InboxEmptyIcon size={20} /></span><strong>{title}</strong><p>{detail}</p></div>;
 }
 
 function PageLoading({ compact = false }) {

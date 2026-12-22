@@ -274,6 +274,7 @@ export function initials(name = "") {
 export function label(value = "") {
   return String(value)
     .replaceAll("_", " ")
+    .replaceAll(".", " ")
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 

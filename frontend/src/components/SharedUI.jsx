@@ -1,4 +1,5 @@
 import { label } from "../api";
+import { CloseIcon, InboxEmptyIcon, StatCardIcon } from "./Icons";
 
 export function PageHeading({ eyebrow, title, subtitle, actions }) {
   return (
@@ -18,8 +19,12 @@ export function StatGrid({ stats }) {
     <div className={`stat-grid stat-grid-${stats.length}`}>
       {stats.map((stat) => (
         <article className="stat-card" key={stat.label}>
-          <div className={`stat-icon stat-icon-${stat.tone || "blue"}`}><span /></div>
-          <span className="stat-label">{stat.label}</span>
+          <div className="stat-card-top">
+            <span className="stat-label">{stat.label}</span>
+            <div className={`stat-icon stat-icon-${stat.tone || "blue"}`} aria-hidden="true">
+              <StatCardIcon tone={stat.tone} name={stat.label} />
+            </div>
+          </div>
           <strong className="stat-value">{stat.value}</strong>
           <span className="stat-note">{stat.note}</span>
         </article>
@@ -57,7 +62,7 @@ export function StatusPill({ status, children }) {
 export function EmptyState({ title, detail, action }) {
   return (
     <div className="empty-state">
-      <span className="empty-mark" aria-hidden="true">—</span>
+      <span className="empty-mark" aria-hidden="true"><InboxEmptyIcon size={20} /></span>
       <strong>{title}</strong>
       <p>{detail}</p>
       {action && <div className="empty-state-action">{action}</div>}
@@ -93,7 +98,7 @@ export function NoticeBanner({ message, onDismiss }) {
     <div className="notice module-notice" role="status">
       <span>{message}</span>
       {onDismiss && (
-        <button type="button" aria-label="Dismiss message" onClick={onDismiss}>×</button>
+        <button type="button" aria-label="Dismiss message" onClick={onDismiss}><CloseIcon size={15} /></button>
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { apiRequest } from "../api";
+import { ArrowRightIcon } from "./Icons";
 
 export default function ForgotPasswordPage({ onGoToLogin }) {
   const [email, setEmail] = useState("");
@@ -81,7 +82,7 @@ export default function ForgotPasswordPage({ onGoToLogin }) {
                 onClick={onGoToLogin}
               >
                 Back to sign in
-                <span aria-hidden="true">→</span>
+                <ArrowRightIcon size={17} />
               </button>
             </div>
           ) : (
@@ -110,7 +111,7 @@ export default function ForgotPasswordPage({ onGoToLogin }) {
                 disabled={submitting}
               >
                 {submitting ? "Sending reset link…" : "Send reset link"}
-                {!submitting && <span aria-hidden="true">→</span>}
+                {!submitting && <ArrowRightIcon size={17} />}
               </button>
 
               <button

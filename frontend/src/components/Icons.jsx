@@ -1,0 +1,193 @@
+/**
+ * Uniform Lucide-style inline SVG icon set (zero external dependencies).
+ * Consistent 24x24 viewBox, rounded caps/joins, 1.75px stroke weight.
+ */
+function Svg({ size = 18, strokeWidth = 1.75, className = "", children }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className || undefined}
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+export function ArrowRightIcon({ size = 17 }) {
+  return (
+    <Svg size={size}>
+      <path d="M5 12h14" />
+      <path d="m13 6 6 6-6 6" />
+    </Svg>
+  );
+}
+
+export function MenuIcon({ size = 20 }) {
+  return (
+    <Svg size={size}>
+      <line x1="4" y1="7" x2="20" y2="7" />
+      <line x1="4" y1="12" x2="20" y2="12" />
+      <line x1="4" y1="17" x2="20" y2="17" />
+    </Svg>
+  );
+}
+
+export function CloseIcon({ size = 18 }) {
+  return (
+    <Svg size={size}>
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </Svg>
+  );
+}
+
+export function PanelLeftCloseIcon({ size = 17 }) {
+  return (
+    <Svg size={size}>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M9 3v18" />
+      <path d="m16 15-3-3 3-3" />
+    </Svg>
+  );
+}
+
+export function PanelLeftOpenIcon({ size = 17 }) {
+  return (
+    <Svg size={size}>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M9 3v18" />
+      <path d="m14 9 3 3-3 3" />
+    </Svg>
+  );
+}
+
+export function LogoutIcon({ size = 16 }) {
+  return (
+    <Svg size={size}>
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <polyline points="16 17 21 12 16 7" />
+      <line x1="21" y1="12" x2="9" y2="12" />
+    </Svg>
+  );
+}
+
+export function HelpCircleIcon({ size = 16 }) {
+  return (
+    <Svg size={size}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+      <path d="M12 17h.01" />
+    </Svg>
+  );
+}
+
+export function SparkleIcon({ size = 14 }) {
+  return (
+    <Svg size={size}>
+      <path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2L12 3z" />
+    </Svg>
+  );
+}
+
+export function InboxEmptyIcon({ size = 20 }) {
+  return (
+    <Svg size={size} strokeWidth={1.6}>
+      <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+    </Svg>
+  );
+}
+
+export function FileTextIcon({ size = 15 }) {
+  return (
+    <Svg size={size}>
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+      <path d="M14 2v6h6" />
+      <path d="M8 13h8" />
+      <path d="M8 17h5" />
+    </Svg>
+  );
+}
+
+export function StatCardIcon({ tone = "blue", name = "" }) {
+  const key = String(name || "").toLowerCase();
+  if (key.includes("organisation")) {
+    return (
+      <Svg size={18}>
+        <path d="M3 21h18" />
+        <path d="M5 21V7l7-4 7 4v14" />
+        <path d="M9 10h2" />
+        <path d="M13 10h2" />
+        <path d="M9 14h2" />
+        <path d="M13 14h2" />
+      </Svg>
+    );
+  }
+  if (key.includes("project")) {
+    return (
+      <Svg size={18}>
+        <path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7-4H4a2 2 0 0 0-2 2Z" />
+        <path d="M8 13h8" />
+        <path d="M8 17h5" />
+      </Svg>
+    );
+  }
+  if (key.includes("overdue") || key.includes("deadline")) {
+    return (
+      <Svg size={18}>
+        <circle cx="12" cy="12" r="9" />
+        <polyline points="12 7 12 12 15.5 14" />
+      </Svg>
+    );
+  }
+  if (key.includes("review") || key.includes("ready")) {
+    return (
+      <Svg size={18}>
+        <path d="M9 11l3 3L22 4" />
+        <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+      </Svg>
+    );
+  }
+  if (tone === "amber") {
+    return (
+      <Svg size={18}>
+        <circle cx="12" cy="12" r="9" />
+        <line x1="12" y1="8" x2="12" y2="12" />
+        <line x1="12" y1="16" x2="12.01" y2="16" />
+      </Svg>
+    );
+  }
+  if (tone === "green") {
+    return (
+      <Svg size={18}>
+        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+        <polyline points="22 4 12 14.01 9 11.01" />
+      </Svg>
+    );
+  }
+  if (tone === "violet") {
+    return (
+      <Svg size={18}>
+        <polygon points="12 2 2 7 12 12 22 7 12 2" />
+        <polyline points="2 17 12 22 22 17" />
+        <polyline points="2 12 12 17 22 12" />
+      </Svg>
+    );
+  }
+  return (
+    <Svg size={18}>
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+    </Svg>
+  );
+}

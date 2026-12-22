@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { apiRequest } from "../api";
+import { ArrowRightIcon } from "./Icons";
 
 export default function AcceptInvitePage({ initialToken, onGoToLogin }) {
   const [token, setToken] = useState(() => (initialToken || "").trim());
@@ -109,7 +110,7 @@ export default function AcceptInvitePage({ initialToken, onGoToLogin }) {
                 onClick={onGoToLogin}
               >
                 Continue to sign in
-                <span aria-hidden="true">→</span>
+                <ArrowRightIcon size={17} />
               </button>
             </div>
           ) : (
@@ -180,7 +181,7 @@ export default function AcceptInvitePage({ initialToken, onGoToLogin }) {
                 disabled={submitting || (!hasToken && Boolean(initialToken))}
               >
                 {submitting ? "Activating account…" : "Activate account"}
-                {!submitting && <span aria-hidden="true">→</span>}
+                {!submitting && <ArrowRightIcon size={17} />}
               </button>
 
               <button

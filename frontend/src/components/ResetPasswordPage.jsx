@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { apiRequest } from "../api";
+import { ArrowRightIcon } from "./Icons";
 
 export default function ResetPasswordPage({ token, onGoToLogin, onGoToForgotPassword }) {
   const [password, setPassword] = useState("");
@@ -107,7 +108,7 @@ export default function ResetPasswordPage({ token, onGoToLogin, onGoToForgotPass
                 onClick={onGoToLogin}
               >
                 Continue to sign in
-                <span aria-hidden="true">→</span>
+                <ArrowRightIcon size={17} />
               </button>
             </div>
           ) : tokenMissingOrMalformed ? (
@@ -121,7 +122,7 @@ export default function ResetPasswordPage({ token, onGoToLogin, onGoToForgotPass
                 onClick={onGoToForgotPassword}
               >
                 Request a new reset link
-                <span aria-hidden="true">→</span>
+                <ArrowRightIcon size={17} />
               </button>
               <button
                 type="button"
@@ -175,7 +176,7 @@ export default function ResetPasswordPage({ token, onGoToLogin, onGoToForgotPass
                 disabled={submitting}
               >
                 {submitting ? "Resetting password…" : "Reset password"}
-                {!submitting && <span aria-hidden="true">→</span>}
+                {!submitting && <ArrowRightIcon size={17} />}
               </button>
 
               <button
