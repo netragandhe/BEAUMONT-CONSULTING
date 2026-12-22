@@ -35,7 +35,7 @@ export function PanelHeading({ title, subtitle, actions }) {
         <h2>{title}</h2>
         {subtitle && <p>{subtitle}</p>}
       </div>
-      {actions || <span className="panel-dots" aria-hidden="true">···</span>}
+      {actions || null}
     </div>
   );
 }
