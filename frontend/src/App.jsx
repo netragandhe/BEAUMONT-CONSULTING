@@ -1760,7 +1760,7 @@ function Avatar({ name, small = false }) {
           }
 
           function PanelHeading({ title, subtitle }) {
-            return <div className="panel-heading"><div><h2>{title}</h2><p>{subtitle}</p></div><span className="panel-dots">···</span></div>;
+            return <div className="panel-heading"><div><h2>{title}</h2><p>{subtitle}</p></div></div>;
           }
 
           function PendingModules({ modules = [] }) {

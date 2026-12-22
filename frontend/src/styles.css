@@ -201,16 +201,17 @@ button { cursor: pointer; }
 .status-on_hold, .status-amendments_required, .status-overdue { color: #b04b4b; background: #fff0ef; }
 .status-archived, .status-invited, .status-awaiting_beaumont_review, .status-awaiting_client_approval { color: #77718d; background: #f2effa; }
 .status-completed { color: #287c64; background: #e9f7f1; }
-.empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 140px; padding: 14px; text-align: center; }
-.empty-mark { display: grid; place-items: center; width: 29px; height: 29px; margin-bottom: 9px; border-radius: 9px; color: #8391ac; background: #f3f5fa; }
-.empty-state strong { color: #56627a; font-size: 10px; }
-.empty-state p { margin: 5px 0 0; color: #a0a8b6; font-size: 9px; }
+.empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 150px; padding: 20px; text-align: center; }
+.empty-mark { display: grid; place-items: center; width: 36px; height: 36px; margin-bottom: 10px; border-radius: 10px; color: #8391ac; background: #f3f5fa; font-size: 14px; }
+.empty-state strong { color: #39465f; font-size: 14px; }
+.empty-state p { margin: 6px 0 0; color: #8993a6; font-size: 12.5px; }
 .page-loading { display: flex; align-items: center; justify-content: center; gap: 11px; min-height: 260px; color: #8792a5; font-size: 11px; }
 .page-loading-compact { min-height: 175px; }
 .loading-indicator { display: inline-block; width: 19px; height: 19px; border: 2px solid #e3e8f5; border-top-color: #6079e6; border-radius: 50%; animation: spin .75s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .resource-error { margin: 20px; }
 .table-panel { overflow: hidden; }
+.table-panel > .panel-heading { padding: 18px 20px 14px; margin-bottom: 0; border-bottom: 1px solid #f0f2f6; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th { padding: 14px 17px; border-bottom: 1px solid #e2e8f2; color: #27344e; background: #f3f6fc; font-size: 12px; font-weight: 700; white-space: nowrap; }
