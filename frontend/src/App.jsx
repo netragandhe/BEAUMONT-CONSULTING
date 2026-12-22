@@ -9,6 +9,7 @@ import OrganisationUsersSection from "./components/OrganisationUsersSection";
 import ResetPasswordPage from "./components/ResetPasswordPage";
 import StaffAssignmentsSection from "./components/StaffAssignmentsSection";
 import StaffManagement from "./components/StaffManagement";
+import RolesPermissionsPage from "./components/RolesPermissionsPage";
 import DocumentsPage from "./components/DocumentsPage";
 import ProjectsPage from "./components/ProjectsPage";
 import DeliverablesPage from "./components/DeliverablesPage";
@@ -26,7 +27,9 @@ const ORGANISATION_PAGE_SIZE = 10;
 
 const DEMO_ACCOUNTS = [
   { label: "Super Admin", role: "Staff", email: "superadmin@demo.beaumont.test", password: "DemoPassword123" },
-  { label: "Client Admin", role: "Client", email: "admin@abc-care.demo.test", password: "DemoPassword123" },
+  { label: "Admin", role: "Staff", email: "admin@demo.beaumont.test", password: "DemoPassword123" },
+  { label: "Consultant", role: "Staff", email: "consultant@demo.beaumont.test", password: "DemoPassword123" },
+  { label: "Trainer", role: "Staff", email: "trainer@demo.beaumont.test", password: "DemoPassword123" },
 ];
 
 function readPublicAuthRoute() {
@@ -612,10 +615,6 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
         </nav>
 
         <div className="sidebar-bottom">
-          <div className="sidebar-support">
-            <span className="support-icon">?</span>
-            <div><strong>Need a hand?</strong><span>Talk to your Beaumont contact.</span></div>
-          </div>
           <div className="sidebar-user">
             <Avatar name={user.fullName} />
             <div className="sidebar-user-copy">
@@ -675,6 +674,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
               canManage={permissions.has("staff.manage")}
             />
           )}
+          {activePage === "roles" && <RolesPermissionsPage token={token} />}
           {activePage === "organisation" && <ClientOrganisation token={token} />}
           {activePage === "projects" && (
             <ProjectsPage user={user} token={token} permissions={permissions} projectId={resolvedRoute.projectId} onNavigate={onNavigate} />
@@ -1499,6 +1499,13 @@ function NavIcon({ id, code }) {
           <circle cx="9" cy="7" r="4" />
           <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
           <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      );
+    case "roles":
+      return (
+        <svg {...props}>
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+          <path d="m9 12 2 2 4-4" />
         </svg>
       );
     case "projects":

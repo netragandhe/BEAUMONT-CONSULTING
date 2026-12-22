@@ -33,6 +33,7 @@ A client account stops working immediately if the user is deactivated, if their 
 | staff.manage (create/edit staff accounts) | ✓ | | | |
 | project.read / project.write | ✓ | ✓ | ✓ (assigned) | |
 | deliverable.read / deliverable.write | ✓ | ✓ | ✓ (assigned) | |
+| report.activity.read (Client activity report) | ✓ | | ✓ (assigned) | |
 | audit.read | ✓ | ✓ | | |
 
 Trainer permissions for courses, attendance and certificates belong to the training module, which isn't built yet.

@@ -3,12 +3,14 @@
 const env = require('./config/environment');
 const { createApp } = require('./app');
 const { getPrisma, closeDb } = require('./config/database');
+const { loadRolePermissionsFromDb } = require('./core/middleware/authorize');
 
 let server;
 
 async function start() {
   try {
     await getPrisma().$queryRaw`SELECT 1`;
+    await loadRolePermissionsFromDb();
     console.log(`Database connected: ${env.db.database} (${env.db.host}:${env.db.port})`);
   } catch (err) {
     console.error(`Database connection failed (${env.db.host}:${env.db.port}/${env.db.database}): ${err.message}`);

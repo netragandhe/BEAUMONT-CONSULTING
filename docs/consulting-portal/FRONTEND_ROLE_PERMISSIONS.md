@@ -16,7 +16,7 @@ Source of truth: [authorize.js](file:///Users/shivamahirwar/Desktop/BEAUMONT-CON
 | `/training` | ✓ | ✓ | ✓ (read) | ✓ (manage) | ✓ (book) | ✓ (book) | ✓ (read) | ✓ (book) |
 | `/messages` | ✓ | ✓ | ✓ | 403 | ✓ | ✓ | ✓ | 403 |
 | `/notifications` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `/reports` | All 7 | All 7 | All 7 | Training (2) | Standard+Training (6) | Standard+Training (6) | Standard (4) | Training (2) |
+| `/reports` | All 7 | 6 (no Client activity) | All 7 | Training (2) | Standard+Training (6) | Standard+Training (6) | Standard (4) | Training (2) |
 | `/support` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `/settings` | ✓ (global+prefs) | ✓ (global+prefs) | Prefs | Prefs | Prefs | Prefs | Prefs | Prefs |
 | `/audit-logs` | ✓ | ✓ | 403 | 403 | 403 | 403 | 403 | 403 |

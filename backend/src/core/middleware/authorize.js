@@ -38,7 +38,7 @@ const STAFF_PERMISSIONS = {
     'training.session.manage', 'training.attendance.manage', 'training.certificate.issue',
     'message.read', 'message.write',
     'notification.read',
-    'report.read', 'report.training.read', 'report.activity.read',
+    'report.read', 'report.training.read',
     'settings.read', 'settings.write', 'preferences.manage',
     'support.read', 'support.write',
     'audit.read',
@@ -105,6 +105,65 @@ const CLIENT_PERMISSIONS = {
     'client.preferences.manage', 'client.support.read', 'client.support.write',
   ],
 };
+
+const ROLE_PERMISSIONS_SETTING_KEY = 'rbac.role_permissions';
+const LOCKED_SUPER_ADMIN_PERMISSIONS = ['dashboard.admin', 'staff.read', 'staff.manage', 'settings.read', 'settings.write'];
+
+const DEFAULT_STAFF_PERMISSIONS = Object.freeze(
+  Object.fromEntries(Object.entries(STAFF_PERMISSIONS).map(([role, list]) => [role, Object.freeze([...list])])),
+);
+const DEFAULT_CLIENT_PERMISSIONS = Object.freeze(
+  Object.fromEntries(Object.entries(CLIENT_PERMISSIONS).map(([role, list]) => [role, Object.freeze([...list])])),
+);
+
+const ALL_STAFF_PERMISSION_KEYS = new Set(Object.values(DEFAULT_STAFF_PERMISSIONS).flat());
+const ALL_CLIENT_PERMISSION_KEYS = new Set(Object.values(DEFAULT_CLIENT_PERMISSIONS).flat());
+
+function sanitizePermissionList(roleType, roleKey, list) {
+  const allowed = roleType === 'staff' ? ALL_STAFF_PERMISSION_KEYS : ALL_CLIENT_PERMISSION_KEYS;
+  const set = new Set((Array.isArray(list) ? list : []).filter((p) => allowed.has(p)));
+  if (roleType === 'staff' && roleKey === 'super_admin') {
+    for (const locked of LOCKED_SUPER_ADMIN_PERMISSIONS) set.add(locked);
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b));
+}
+
+function applyRolePermissionsOverride(override) {
+  for (const [role, defaults] of Object.entries(DEFAULT_STAFF_PERMISSIONS)) {
+    const next = override?.staff && Array.isArray(override.staff[role])
+      ? sanitizePermissionList('staff', role, override.staff[role])
+      : [...defaults];
+    STAFF_PERMISSIONS[role] = next;
+  }
+  for (const [role, defaults] of Object.entries(DEFAULT_CLIENT_PERMISSIONS)) {
+    const next = override?.client && Array.isArray(override.client[role])
+      ? sanitizePermissionList('client', role, override.client[role])
+      : [...defaults];
+    CLIENT_PERMISSIONS[role] = next;
+  }
+}
+
+function getRolePermissionsSnapshot() {
+  return {
+    staff: Object.fromEntries(Object.entries(STAFF_PERMISSIONS).map(([role, list]) => [role, [...list]])),
+    client: Object.fromEntries(Object.entries(CLIENT_PERMISSIONS).map(([role, list]) => [role, [...list]])),
+  };
+}
+
+async function loadRolePermissionsFromDb() {
+  try {
+    const row = await db.findOne('ct_settings', { key: ROLE_PERMISSIONS_SETTING_KEY });
+    if (!row?.value_json) {
+      applyRolePermissionsOverride(null);
+      return;
+    }
+    const parsed = JSON.parse(row.value_json);
+    applyRolePermissionsOverride(parsed);
+  } catch (err) {
+    console.warn('[rbac] failed to load role permission overrides; using defaults:', err.message);
+    applyRolePermissionsOverride(null);
+  }
+}
 
 function permissionsFor(principal) {
   if (!principal) return [];
@@ -183,6 +242,14 @@ function orgScope(scope, column = 'organisation_id') {
 module.exports = {
   STAFF_PERMISSIONS,
   CLIENT_PERMISSIONS,
+  DEFAULT_STAFF_PERMISSIONS,
+  DEFAULT_CLIENT_PERMISSIONS,
+  ROLE_PERMISSIONS_SETTING_KEY,
+  LOCKED_SUPER_ADMIN_PERMISSIONS,
+  sanitizePermissionList,
+  applyRolePermissionsOverride,
+  getRolePermissionsSnapshot,
+  loadRolePermissionsFromDb,
   permissionsFor,
   hasPermission,
   requirePermission,

@@ -12,7 +12,21 @@
 
 const express = require('express');
 const { authenticate, isStaffMfaRequired } = require('../../core/middleware/authenticate');
-const { requireUserType, requirePermission, attachScope } = require('../../core/middleware/authorize');
+const {
+  requireUserType,
+  requirePermission,
+  hasPermission,
+  attachScope,
+  STAFF_PERMISSIONS,
+  CLIENT_PERMISSIONS,
+  ROLE_PERMISSIONS_SETTING_KEY,
+  LOCKED_SUPER_ADMIN_PERMISSIONS,
+  sanitizePermissionList,
+  applyRolePermissionsOverride,
+  getRolePermissionsSnapshot,
+} = require('../../core/middleware/authorize');
+const { audit } = require('../../core/middleware/auditLogger');
+const { nowSql } = require('../../core/utils');
 const AppError = require('../../core/errors/AppError');
 const { validate } = require('../../core/middleware/validate');
 const { z, uuid, pagination } = require('./common.validation');
@@ -117,6 +131,89 @@ admin.use('/organisations/:orgId/users', memberships.adminRouter);
 admin.use('/organisations/:orgId/staff-assignments', assignmentRouter);
 admin.use('/organisations', organisationRoutes);
 admin.use('/staff', staffRouter);
+
+function buildRolesPermissionsPayload(principal) {
+  return {
+    canEdit: hasPermission(principal, 'staff.manage'),
+    lockedSuperAdminPermissions: LOCKED_SUPER_ADMIN_PERMISSIONS,
+    staffRoles: [
+      { key: 'super_admin', label: 'Super Admin', scope: 'All organisations', permissions: STAFF_PERMISSIONS.super_admin },
+      { key: 'admin', label: 'Admin', scope: 'All organisations', permissions: STAFF_PERMISSIONS.admin },
+      { key: 'consultant', label: 'Consultant', scope: 'Assigned organisations only', permissions: STAFF_PERMISSIONS.consultant },
+      { key: 'trainer', label: 'Trainer', scope: 'Assigned organisations only', permissions: STAFF_PERMISSIONS.trainer },
+    ],
+    clientRoles: [
+      { key: 'client_admin', label: 'Client Admin', scope: 'Own organisation (full)', permissions: CLIENT_PERMISSIONS.client_admin },
+      { key: 'client_director', label: 'Client Director', scope: 'Own organisation (full)', permissions: CLIENT_PERMISSIONS.client_director },
+      { key: 'client_manager', label: 'Client Manager', scope: 'Assigned projects + org-wide shared docs', permissions: CLIENT_PERMISSIONS.client_manager },
+      { key: 'client_training_coordinator', label: 'Client Training Coordinator', scope: 'Own organisation (training focus)', permissions: CLIENT_PERMISSIONS.client_training_coordinator },
+    ],
+  };
+}
+
+const updateRolePermissionsBody = z.object({
+  roleType: z.enum(['staff', 'client']),
+  roleKey: z.string().min(1).max(60),
+  permissions: z.array(z.string().min(1).max(80)).max(200),
+}).strict();
+
+admin.get('/roles-permissions', requirePermission('staff.manage'), (req, res) => {
+  res.json({ data: buildRolesPermissionsPayload(req.principal) });
+});
+
+admin.put('/roles-permissions', requirePermission('staff.manage'), validate({ body: updateRolePermissionsBody }), async (req, res) => {
+  const { roleType, roleKey, permissions } = req.valid.body;
+  const targetMap = roleType === 'staff' ? STAFF_PERMISSIONS : CLIENT_PERMISSIONS;
+  if (!Object.prototype.hasOwnProperty.call(targetMap, roleKey)) {
+    throw AppError.validation([{ field: 'body.roleKey', message: `Unknown ${roleType} role: ${roleKey}` }]);
+  }
+
+  const nextList = sanitizePermissionList(roleType, roleKey, permissions);
+  const snapshot = getRolePermissionsSnapshot();
+  snapshot[roleType][roleKey] = nextList;
+  const valueJson = JSON.stringify(snapshot);
+  const now = nowSql();
+
+  await db.transaction(async (trx) => {
+    const existing = await db.findOne('ct_settings', { key: ROLE_PERMISSIONS_SETTING_KEY }, trx);
+    if (existing) {
+      await db.update('ct_settings', { key: ROLE_PERMISSIONS_SETTING_KEY }, {
+        value_json: valueJson,
+        updated_by: req.principal.id,
+        updated_at: now,
+      }, trx);
+    } else {
+      await db.insert('ct_settings', {
+        key: ROLE_PERMISSIONS_SETTING_KEY,
+        value_json: valueJson,
+        updated_by: req.principal.id,
+        updated_at: now,
+      }, trx);
+    }
+    await audit(req, {
+      action: 'roles_permissions.updated',
+      entityType: 'settings',
+      entityId: null,
+      metadata: { roleType, roleKey, permissionCount: nextList.length },
+    }, trx);
+  });
+
+  applyRolePermissionsOverride(snapshot);
+  res.json({ data: buildRolesPermissionsPayload(req.principal) });
+});
+
+admin.post('/roles-permissions/reset', requirePermission('staff.manage'), async (req, res) => {
+  await db.transaction(async (trx) => {
+    await db.remove('ct_settings', { key: ROLE_PERMISSIONS_SETTING_KEY }, trx);
+    await audit(req, {
+      action: 'roles_permissions.reset',
+      entityType: 'settings',
+      entityId: null,
+    }, trx);
+  });
+  applyRolePermissionsOverride(null);
+  res.json({ data: buildRolesPermissionsPayload(req.principal) });
+});
 admin.use(projects.adminRouter);
 admin.use(deliverables.adminRouter);
 admin.use(folders.adminRouter);

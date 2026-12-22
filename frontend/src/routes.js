@@ -20,6 +20,7 @@ export function buildNavigation(isStaff, permissions) {
       ? [
           { id: "organisations", path: "/organisations", title: "Organisations", code: "OR", allowed: permissions.has("org.read") },
           { id: "staff", path: "/staff", title: "Staff", code: "ST", allowed: permissions.has("staff.read") },
+          { id: "roles", path: "/roles-permissions", title: "Roles & permissions", code: "RL", allowed: permissions.has("staff.manage") },
         ]
       : [{ id: "organisation", path: "/organisation", title: "My organisation", code: "OR", allowed: permissions.has("client.org.read") }]),
     { id: "projects", path: "/projects", title: "Projects", code: "PR", allowed: permissions.has(isStaff ? "project.read" : "client.projects.read") },
@@ -85,6 +86,11 @@ export function resolvePortalRoute(pathname, isStaff, permissions) {
   if (path === "/staff") {
     return isStaff && permissions.has("staff.read")
       ? { page: "staff", path }
+      : { page: "unauthorized", path };
+  }
+  if (path === "/roles-permissions") {
+    return isStaff && permissions.has("staff.manage")
+      ? { page: "roles", path }
       : { page: "unauthorized", path };
   }
   if (path === "/projects") {

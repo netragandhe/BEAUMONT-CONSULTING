@@ -111,10 +111,10 @@ test('reports: unauthenticated 401 and all 7 reports return JSON, XLSX, PDF, and
   // Invalid date range rejected with 422.
   assert.equal((await ctx.as('admin').get('/admin/reports/project-progress?from=2026-12-30&to=2026-12-01')).status, 422);
 
-  const adminToken = await ctx.token('admin');
+  const adminToken = await ctx.token('superAdmin');
 
   for (const type of ALL_TYPES) {
-    const jsonRes = await ctx.as('admin').get(`/admin/reports/${type}?format=json`);
+    const jsonRes = await ctx.as('superAdmin').get(`/admin/reports/${type}?format=json`);
     assert.equal(jsonRes.status, 200, `JSON failed for ${type}`);
     assert.ok(Array.isArray(jsonRes.body.data));
     assert.ok(jsonRes.body.meta && jsonRes.body.report);
@@ -211,6 +211,10 @@ test('reports: tenant isolation, consultant/manager/trainer scoping, and staff-o
   // trainer: 403 on non-training reports; sees ONLY own session rows on training reports.
   assert.equal((await ctx.as('trainer').get('/admin/reports/project-progress')).status, 403);
   assert.equal((await ctx.as('trainer').get('/admin/reports/client-activity')).status, 403);
+
+  // admin: client-activity is reserved for super_admin; other reports stay available.
+  assert.equal((await ctx.as('admin').get('/admin/reports/client-activity')).status, 403);
+  assert.equal((await ctx.as('admin').get('/admin/reports/project-progress')).status, 200);
   const tAtt = await ctx.as('trainer').get('/admin/reports/training-attendance');
   assert.equal(tAtt.status, 200);
   assert.equal(tAtt.body.data.length, 1);
