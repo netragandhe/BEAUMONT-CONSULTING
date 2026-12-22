@@ -617,7 +617,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
                   <div className="topbar-right">
                     <div className="topbar-date">{new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" }).format(new Date())}</div>
                     {canNotifications && <NotificationBell isStaff={isStaff} token={token} onOpen={() => navigate("/notifications")} />}
-                    <ProfileMenu user={user} onOpenSecurity={() => navigate("/security")} onLogout={onLogout} />
+                    <ProfileMenu user={user} onLogout={onLogout} />
                   </div>
                 </header>
 
@@ -1319,7 +1319,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
           );
         }
 
-function ProfileMenu({ user, onOpenSecurity, onLogout }) {
+function ProfileMenu({ user, onLogout }) {
             const [open, setOpen] = useState(false);
             const menuRef = useRef(null);
 
@@ -1364,17 +1364,6 @@ function ProfileMenu({ user, onOpenSecurity, onLogout }) {
                         {user.organisation?.name ? ` · ${user.organisation.name}` : ""}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      className="profile-menu-item"
-                      role="menuitem"
-                      onClick={() => {
-                        setOpen(false);
-                        onOpenSecurity();
-                      }}
-                    >
-                      Security &amp; MFA
-                    </button>
                     <button
                       type="button"
                       className="profile-logout-item"

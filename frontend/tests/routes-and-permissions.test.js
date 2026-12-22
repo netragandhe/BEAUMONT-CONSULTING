@@ -11,7 +11,7 @@ test("staff navigation and route guards match backend permissions for all 4 staf
   // super_admin sees full staff workspace including audit logs and settings
   const sa = new Set(STAFF_PERMISSIONS.super_admin);
   const saNav = buildNavigation(true, sa).map((i) => i.id);
-  for (const id of ["dashboard", "organisations", "staff", "projects", "deliverables", "documents", "actions", "meetings", "training", "messages", "notifications", "reports", "support", "settings", "audit", "security"]) {
+  for (const id of ["dashboard", "organisations", "staff", "projects", "deliverables", "documents", "actions", "meetings", "training", "messages", "notifications", "reports", "support", "settings", "audit"]) {
     assert.ok(saNav.includes(id), `super_admin should see ${id}`);
   }
   assert.equal(resolvePortalRoute("/documents/abc-123", true, sa).page, "documents");

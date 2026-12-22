@@ -36,7 +36,6 @@ export function buildNavigation(isStaff, permissions) {
     ...(isStaff
       ? [{ id: "audit", path: "/audit-logs", title: "Audit logs", code: "AU", allowed: permissions.has("audit.read") }]
       : []),
-    { id: "security", path: "/security", title: "Security & MFA", code: "MF", allowed: true },
   ];
   return items.filter((item) => item.allowed);
 }
