@@ -246,6 +246,34 @@ export function UserIcon({ size = 15 }) {
   );
 }
 
+export function EditIcon({ size = 14 }) {
+  return (
+    <Svg size={size}>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+    </Svg>
+  );
+}
+
+export function ShieldCheckIcon({ size = 16 }) {
+  return (
+    <Svg size={size}>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <polyline points="9 12 11 14 15 10" />
+    </Svg>
+  );
+}
+
+export function BarChartIcon({ size = 15 }) {
+  return (
+    <Svg size={size}>
+      <line x1="12" y1="20" x2="12" y2="10" />
+      <line x1="18" y1="20" x2="18" y2="4" />
+      <line x1="6" y1="20" x2="6" y2="16" />
+    </Svg>
+  );
+}
+
 export function StatCardIcon({ tone = "blue", name = "" }) {
   const key = String(name || "").toLowerCase();
   if (key.includes("organisation")) {

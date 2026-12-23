@@ -3997,3 +3997,61 @@ tbody tr:hover {
     margin: var(--space-3) var(--space-4) var(--space-4);
   }
 }
+
+/* D2-MP5 Manager Training Dashboard & Course Editing (token-only) */
+.course-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: auto;
+}
+
+.course-edit-dialog {
+  width: min(100%, 620px);
+}
+
+.course-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.course-edit-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.training-session-edit-wrap {
+  padding-bottom: var(--space-4);
+  margin-bottom: var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.training-session-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.compliance-perm-tag {
+  margin-top: auto;
+  padding-top: var(--space-2);
+}
+
+.compliance-perm-tag code {
+  display: inline-block;
+  font-size: var(--text-xs);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border-primary);
+  color: var(--text-secondary);
+}
+
+@media (max-width: 640px) {
+  .course-edit-row {
+    grid-template-columns: 1fr;
+  }
+}

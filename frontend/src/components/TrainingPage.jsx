@@ -15,12 +15,21 @@ import {
   ChevronLeftIcon,
   ClockIcon,
   DownloadIcon,
+  EditIcon,
   FileTextIcon,
   LockIcon,
   MapPinIcon,
   SearchIcon,
   UserIcon,
 } from "./Icons";
+import {
+  ComplianceDependenciesPanel,
+  CourseEditModal,
+  ManagerAttendanceProgressPanel,
+  ManagerCertificatesPanel,
+  ManagerOverviewPanel,
+  SessionEditForm,
+} from "./ManagerTrainingViews";
 import {
   EmptyState,
   NoticeBanner,
@@ -88,15 +97,21 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
   const canIssueCert = isStaff && permissions.has("training.certificate.issue");
   const canBookClient = !isStaff && permissions.has("client.training.book");
   const canDownloadDocs = permissions.has(isStaff ? "document.read" : "client.documents.read");
+  const hasTrainingReport = permissions.has(isStaff ? "report.training.read" : "client.reports.training.read");
 
-  const [tab, setTab] = useState(isStaff ? "sessions" : "overview");
+  const [tab, setTab] = useState("overview");
   const [courses, setCourses] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [certificates, setCertificates] = useState([]);
   const [dashboardTraining, setDashboardTraining] = useState(null);
+  const [staffDashboard, setStaffDashboard] = useState(null);
+  const [reportAttendanceRows, setReportAttendanceRows] = useState([]);
+  const [reportCertificateRows, setReportCertificateRows] = useState([]);
   const [orgs, setOrgs] = useState([]);
   const [selectedSession, setSelectedSession] = useState(null);
   const [sessionLoading, setSessionLoading] = useState(false);
+  const [editingCourse, setEditingCourse] = useState(null);
+  const [editingSession, setEditingSession] = useState(false);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState("");
@@ -149,10 +164,19 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
       calls.push(apiRequest("/client/dashboard", { token, signal: controller.signal }).catch(() => ({ data: null })));
     } else {
       calls.push(apiRequest("/admin/organisations?page=1&pageSize=100", { token, signal: controller.signal }).catch(() => ({ data: [] })));
+      calls.push(
+        permissions.has("dashboard.admin")
+          ? apiRequest("/admin/dashboard", { token, signal: controller.signal }).catch(() => ({ data: null }))
+          : Promise.resolve({ data: null }),
+      );
+      if (hasTrainingReport) {
+        calls.push(apiRequest("/admin/reports/training-attendance?format=json&page=1&pageSize=100", { token, signal: controller.signal }).catch(() => ({ data: [] })));
+        calls.push(apiRequest("/admin/reports/training-certificates?format=json&page=1&pageSize=100", { token, signal: controller.signal }).catch(() => ({ data: [] })));
+      }
     }
 
     Promise.all(calls)
-      .then(([cRes, sRes, third, fourth]) => {
+      .then(([cRes, sRes, third, fourth, fifth, sixth]) => {
         if (controller.signal.aborted) return;
         const cRows = cRes?.data || [];
         setCourses(cRows);
@@ -160,6 +184,11 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
         if (isStaff) {
           const oRows = third?.data || [];
           setOrgs(oRows);
+          setStaffDashboard(fourth?.data || null);
+          if (hasTrainingReport) {
+            setReportAttendanceRows(Array.isArray(fifth?.data) ? fifth.data : []);
+            setReportCertificateRows(Array.isArray(sixth?.data) ? sixth.data : []);
+          }
           setSessionForm((f) => ({
             ...f,
             organisationId: f.organisationId || oRows[0]?.id || "",
@@ -179,7 +208,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
       });
 
     return () => controller.abort();
-  }, [isStaff, reload, token]);
+  }, [hasTrainingReport, isStaff, permissions, reload, token]);
 
   // Sync deep-linked /training/sessions/:sessionId route.
   useEffect(() => {
@@ -510,14 +539,21 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
 
   const tabs = isStaff
     ? [
+        { id: "overview", label: "Overview" },
         { id: "sessions", label: "Sessions" },
         { id: "courses", label: "Courses" },
+        ...(hasTrainingReport ? [
+          { id: "progress", label: "Attendance & progress" },
+          { id: "certificates", label: "Certificates" },
+        ] : []),
+        { id: "compliance", label: "Compliance & assignments" },
       ]
     : [
         { id: "overview", label: "Overview" },
         { id: "courses", label: "My courses" },
         { id: "sessions", label: "Sessions" },
         { id: "records", label: "Training records" },
+        ...(hasTrainingReport ? [{ id: "progress", label: "Team progress" }] : []),
         { id: "certificates", label: "Certificates" },
         { id: "lms", label: "Modules & quizzes" },
       ];
@@ -542,9 +578,20 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
               : "Retrieving session details, materials, and bookings."
           }
           actions={
-            <button type="button" className="button button-secondary button-small" onClick={closeSession}>
-              <ChevronLeftIcon size={15} /> Back to training
-            </button>
+            <div className="button-row">
+              {canManageSession && selectedSession && (
+                <button
+                  type="button"
+                  className="button button-secondary button-small"
+                  onClick={() => setEditingSession((v) => !v)}
+                >
+                  <EditIcon size={14} /> {editingSession ? "Close editor" : "Edit session"}
+                </button>
+              )}
+              <button type="button" className="button button-secondary button-small" onClick={() => { setEditingSession(false); closeSession(); }}>
+                <ChevronLeftIcon size={15} /> Back to training
+              </button>
+            </div>
           }
         />
         <NoticeBanner message={notice} onDismiss={() => setNotice("")} />
@@ -553,6 +600,22 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
           <PageLoading compact />
         ) : selectedSession ? (
           <section className="panel module-panel">
+            {editingSession && canManageSession && (
+              <div className="training-session-edit-wrap">
+                <SessionEditForm
+                  session={selectedSession}
+                  token={token}
+                  onSaved={(updated) => {
+                    if (updated) setSelectedSession(updated);
+                    else refreshSession(selectedSession.id);
+                    setEditingSession(false);
+                    setNotice("Training session updated.");
+                    setReload((r) => r + 1);
+                  }}
+                  onCancel={() => setEditingSession(false)}
+                />
+              </div>
+            )}
             <div className="session-detail-meta">
               <div className="session-meta-item">
                 <CalendarIcon size={15} />
@@ -764,6 +827,19 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
       </div>
 
       {loading && <PageLoading compact />}
+
+      {!loading && tab === "overview" && isStaff && (
+        <ManagerOverviewPanel
+          courses={courses}
+          sessions={sessions}
+          dashboardData={staffDashboard}
+          attendanceRows={reportAttendanceRows}
+          certificateRows={reportCertificateRows}
+          hasTrainingReport={hasTrainingReport}
+          onOpenSession={openSession}
+          onSwitchTab={setTab}
+        />
+      )}
 
       {!loading && tab === "overview" && !isStaff && (
         <>
@@ -1110,13 +1186,24 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
                         {isExpanded && <p className="course-objectives-text">{c.learningObjectives}</p>}
                       </div>
                     )}
-                    <button
-                      type="button"
-                      className="button button-secondary button-small course-card-action"
-                      onClick={() => viewCourseSessions(c.id)}
-                    >
-                      View sessions
-                    </button>
+                    <div className="course-card-actions">
+                      <button
+                        type="button"
+                        className="button button-secondary button-small"
+                        onClick={() => viewCourseSessions(c.id)}
+                      >
+                        View sessions
+                      </button>
+                      {canManageCourses && (
+                        <button
+                          type="button"
+                          className="button button-secondary button-small"
+                          onClick={() => setEditingCourse(c)}
+                        >
+                          <EditIcon size={14} /> Edit
+                        </button>
+                      )}
+                    </div>
                   </article>
                 );
               })}
@@ -1275,6 +1362,33 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
         </section>
       )}
 
+      {!loading && tab === "progress" && hasTrainingReport && (
+        <ManagerAttendanceProgressPanel
+          token={token}
+          isStaff={isStaff}
+          orgs={orgs}
+          courses={courses}
+          certificateRows={isStaff ? reportCertificateRows : certificates}
+          onError={setError}
+          onNotice={setNotice}
+        />
+      )}
+
+      {!loading && tab === "certificates" && isStaff && hasTrainingReport && (
+        <ManagerCertificatesPanel
+          token={token}
+          isStaff={isStaff}
+          orgs={orgs}
+          courses={courses}
+          onError={setError}
+          onNotice={setNotice}
+        />
+      )}
+
+      {!loading && tab === "compliance" && isStaff && (
+        <ComplianceDependenciesPanel />
+      )}
+
       {!loading && tab === "lms" && !isStaff && (
         <section className="panel module-panel">
           <PanelHeading
@@ -1294,6 +1408,19 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
             ))}
           </div>
         </section>
+      )}
+
+      {editingCourse && canManageCourses && (
+        <CourseEditModal
+          course={editingCourse}
+          token={token}
+          onSaved={() => {
+            setEditingCourse(null);
+            setNotice("Course updated.");
+            setReload((r) => r + 1);
+          }}
+          onClose={() => setEditingCourse(null)}
+        />
       )}
     </>
   );
