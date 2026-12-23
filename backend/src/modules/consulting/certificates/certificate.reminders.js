@@ -11,6 +11,8 @@
  *  - Work is bounded by CERTIFICATE_REMINDER_BATCH_SIZE per offset, so the table is never scanned whole.
  *  - Emails are sent only through the existing notification/mail modules and recorded with their outcome.
  *    The email outcome is recorded as "sent" only when the mail transport resolved without error.
+ *  - D1-MP10: a recipient who explicitly turned this email type off in their preferences gets the
+ *    in-app notification only; the row records email_status 'opted_out'.
  */
 
 const db = require('../../../database/db');
@@ -60,12 +62,15 @@ async function deliverRow(row, { req = null, summary, today }) {
       linkPath: CERT_LINK,
       dedupeDate: today,
       deferEmail: true,
+      respectEmailPreferences: true,
     });
 
     let emailStatus;
     const pending = res.pendingEmails || [];
     if (!notificationService.isEmailEnabledForType(type)) {
       emailStatus = 'not_enabled';
+    } else if ((res.emailOptedOutUserIds || []).includes(row.recipient_user_id)) {
+      emailStatus = 'opted_out';
     } else if (!pending.length) {
       emailStatus = 'no_address';
     } else {
@@ -99,6 +104,7 @@ async function deliverRow(row, { req = null, summary, today }) {
     if (emailStatus === 'sent') summary.emailSent += 1;
     else if (emailStatus === 'failed') summary.emailFailed += 1;
     else if (emailStatus === 'no_address') summary.emailNoAddress += 1;
+    else if (emailStatus === 'opted_out') summary.emailOptedOut += 1;
     return 'sent';
   } catch (err) {
     const code = String(err?.code || 'REMINDER_ERROR').slice(0, 200);
@@ -242,6 +248,7 @@ async function runCertificateReminders({ config = lifecycle.readReminderConfig(p
     emailSent: 0,
     emailFailed: 0,
     emailNoAddress: 0,
+    emailOptedOut: 0,
     failed: 0,
     skipped: 0,
     retried: 0,

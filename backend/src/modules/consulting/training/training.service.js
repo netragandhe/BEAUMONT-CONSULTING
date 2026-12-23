@@ -12,6 +12,7 @@ const repo = require('./training.repository');
 const lmsService = require('./training.lms.service');
 const certificateService = require('../certificates/certificate.service');
 const certificateLifecycle = require('../certificates/certificate.lifecycle');
+const assignmentProgress = require('../training-assignments/assignment.progress');
 
 const COURSE_COLS = [
   'id', 'code', 'title', 'description', 'learning_objectives', 'category', 'category_id', 'category_name',
@@ -466,6 +467,8 @@ async function createBooking(req, sessionId, body) {
     }, trx);
   });
 
+  // D1-MP10: booking a session counts as training activity for the learner (best effort).
+  if (body.userId) await assignmentProgress.afterLearnerActivity({ userId: body.userId, courseId: session.course_id, req });
   const bookings = await repo.listBookingsForSession(sessionId);
   return bookingToApi(bookings.find((b) => b.id === id));
 }
@@ -505,6 +508,11 @@ async function recordAttendance(req, bookingId, attended) {
     }, trx);
   });
 
+  // D1-MP10: attendance may complete a session-based assignment (best effort).
+  if (booking.user_id) {
+    const session = await db.findOne('ct_training_sessions', { id: booking.session_id });
+    if (session) await assignmentProgress.afterLearnerActivity({ userId: booking.user_id, courseId: session.course_id, req });
+  }
   const bookings = await repo.listBookingsForSession(booking.session_id);
   return bookingToApi(bookings.find((b) => b.id === bookingId));
 }
@@ -543,6 +551,11 @@ async function issueCertificate(req, bookingId, body) {
         pendingEmails = issued.pendingEmails;
       });
       await notificationService.dispatchEmails(pendingEmails);
+      // D1-MP10: a session certificate completes the learner's open assignment (best effort).
+      if (booking.user_id) {
+        const session = await db.findOne('ct_training_sessions', { id: booking.session_id });
+        if (session) await assignmentProgress.afterLearnerActivity({ userId: booking.user_id, courseId: session.course_id, req });
+      }
       const bookings = await repo.listBookingsForSession(booking.session_id);
       return bookingToApi(bookings.find((b) => b.id === bookingId));
     } catch (err) {

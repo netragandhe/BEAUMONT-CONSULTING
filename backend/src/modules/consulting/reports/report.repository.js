@@ -16,6 +16,8 @@ const actionRepo = require('../actions/action.repository');
 const trainingRepo = require('../training/training.repository');
 const lifecycle = require('../certificates/certificate.lifecycle');
 const { STATUS_CASE } = require('../certificates/certificate.service');
+const { EFFECTIVE_STATUS } = require('../training-assignments/assignment.service');
+const compliance = require('../training-assignments/assignment.compliance');
 
 const DONE_DELIVERABLE = ['approved', 'completed'];
 const PENDING_DELIVERABLE = ['submitted_for_review', 'awaiting_client_feedback'];
@@ -40,6 +42,8 @@ const STATUS_ALLOWLIST = Object.freeze({
   'training-attendance': ['booked', 'cancelled'],
   'training-assessments': ['in_progress', 'submitted', 'pending_manual_review', 'expired'],
   'certificate-compliance': ['active', 'expiring_soon', 'expired', 'revoked', 'superseded'],
+  'training-assignments': ['not_started', 'in_progress', 'overdue', 'completed', 'cancelled'],
+  'training-compliance': ['completed', 'expired', 'overdue', 'in_progress', 'not_started'],
 });
 
 const startUtc = (d) => `${d} 00:00:00.000`;
@@ -695,6 +699,131 @@ function buildReportQuery(type, scope, principal, filters = {}) {
             session: Number(agg?.session_count ?? 0),
             elearning: Number(agg?.elearning_count ?? 0),
           },
+        };
+      },
+    };
+  }
+
+  if (type === 'training-assignments') {
+    const effective = EFFECTIVE_STATUS(today);
+    let overduePart = empty;
+    if (overdue === true) overduePart = sql`${effective} = 'overdue'`;
+    else if (overdue === false) overduePart = sql`${effective} <> 'overdue'`;
+    const filter = db.and(
+      orgScope(scope, 'a.organisation_id'),
+      organisationId ? sql`a.organisation_id = ${organisationId}` : empty,
+      courseId ? sql`a.course_id = ${courseId}` : empty,
+      userId ? sql`a.user_id = ${userId}` : empty,
+      status ? sql`${effective} = ${status}` : empty,
+      overduePart,
+      range('a.assignment_date', from, to),
+    );
+    const statement = sql`
+      SELECT a.id, a.organisation_id, o.name AS organisation_name, a.user_id, u.full_name AS learner_name,
+             u.email AS learner_email, a.course_id, co.title AS course_title, a.assignment_type, a.priority,
+             a.assignment_date, a.due_date, ${effective} AS status,
+             CASE WHEN a.status = 'completed' THEN 100 ELSE a.progress_percent END AS progress_percent,
+             a.completed_at, a.completion_source, ab.full_name AS assigned_by_name, a.cancelled_at, a.assigned_at
+      FROM ct_training_assignments a
+      JOIN ct_organisations o ON o.id = a.organisation_id
+      JOIN ct_courses co ON co.id = a.course_id
+      JOIN ct_users u ON u.id = a.user_id
+      LEFT JOIN ct_users ab ON ab.id = a.assigned_by
+      WHERE ${filter}`;
+    return {
+      statement,
+      orderBy: sql`due_date IS NULL, due_date ASC, assigned_at DESC, id ASC`,
+      mapRow: (r) => ({
+        organisationId: r.organisation_id,
+        organisationName: r.organisation_name,
+        learnerId: r.user_id,
+        learnerName: r.learner_name || '',
+        learnerEmail: r.learner_email || '',
+        courseId: r.course_id,
+        courseTitle: r.course_title || '',
+        assignmentType: r.assignment_type,
+        priority: r.priority,
+        assignmentDate: r.assignment_date || '',
+        dueDate: r.due_date || '',
+        status: r.status,
+        progressPercent: r.progress_percent === null || r.progress_percent === undefined ? null : Number(r.progress_percent),
+        completedAt: toIso(r.completed_at) || '',
+        completionSource: r.completion_source || '',
+        assignedByName: r.assigned_by_name || '',
+        cancelledAt: toIso(r.cancelled_at) || '',
+      }),
+      summarize: async () => {
+        const agg = await db.first(sql`SELECT COUNT(*) AS total,
+            SUM(CASE WHEN status = 'not_started' THEN 1 ELSE 0 END) AS not_started,
+            SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) AS in_progress,
+            SUM(CASE WHEN status = 'overdue' THEN 1 ELSE 0 END) AS overdue,
+            SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
+            SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
+            SUM(CASE WHEN assignment_type = 'mandatory' THEN 1 ELSE 0 END) AS mandatory,
+            SUM(CASE WHEN assignment_type = 'optional' THEN 1 ELSE 0 END) AS optional_count,
+            COUNT(DISTINCT user_id) AS learners
+          FROM (${statement}) report_sum`);
+        const n = (v) => Number(v ?? 0);
+        return {
+          total: n(agg?.total),
+          notStarted: n(agg?.not_started),
+          inProgress: n(agg?.in_progress),
+          overdue: n(agg?.overdue),
+          completed: n(agg?.completed),
+          cancelled: n(agg?.cancelled),
+          mandatory: n(agg?.mandatory),
+          optional: n(agg?.optional_count),
+          distinctLearners: n(agg?.learners),
+          asOf: today,
+        };
+      },
+    };
+  }
+
+  if (type === 'training-compliance') {
+    const applicable = compliance.applicableMandatorySql(scope, { organisationId, courseId, userId }, today);
+    const statement = sql`
+      SELECT x.id, x.organisation_id, o.name AS organisation_name, x.user_id, u.full_name AS learner_name,
+             u.email AS learner_email, x.course_id, co.title AS course_title, x.assignment_date, x.due_date,
+             x.compliance_state, x.completed_at, x.valid_until_date, x.cert_expiry_date, x.assigned_at
+      FROM (${applicable}) x
+      JOIN ct_organisations o ON o.id = x.organisation_id
+      JOIN ct_courses co ON co.id = x.course_id
+      JOIN ct_users u ON u.id = x.user_id
+      WHERE ${db.and(
+        status ? sql`x.compliance_state = ${status}` : empty,
+        range('x.assignment_date', from, to),
+      )}`;
+    return {
+      statement,
+      orderBy: sql`FIELD(compliance_state, 'overdue', 'expired', 'not_started', 'in_progress', 'completed'), due_date IS NULL, due_date ASC, id ASC`,
+      mapRow: (r) => ({
+        organisationId: r.organisation_id,
+        organisationName: r.organisation_name,
+        learnerId: r.user_id,
+        learnerName: r.learner_name || '',
+        learnerEmail: r.learner_email || '',
+        courseId: r.course_id,
+        courseTitle: r.course_title || '',
+        assignmentDate: r.assignment_date || '',
+        dueDate: r.due_date || '',
+        complianceState: r.compliance_state,
+        completedAt: toIso(r.completed_at) || '',
+        validUntil: r.valid_until_date || '',
+        certificateExpiresOn: r.cert_expiry_date || '',
+      }),
+      summarize: async () => {
+        const agg = await db.first(sql`SELECT ${compliance.AGGREGATE_COLUMNS} FROM (${statement}) report_sum`);
+        const learners = await db.first(sql`SELECT COUNT(*) AS learners,
+            SUM(CASE WHEN outstanding = 0 THEN 1 ELSE 0 END) AS compliant
+          FROM (SELECT user_id, SUM(CASE WHEN compliance_state = 'completed' THEN 0 ELSE 1 END) AS outstanding
+                FROM (${statement}) report_learners GROUP BY user_id) report_sum`);
+        return {
+          ...compliance.totalsFromAggregate(agg),
+          learners: Number(learners?.learners ?? 0),
+          learnersFullyCompliant: Number(learners?.compliant ?? 0),
+          learnersOutstanding: Number(learners?.learners ?? 0) - Number(learners?.compliant ?? 0),
+          asOf: today,
         };
       },
     };

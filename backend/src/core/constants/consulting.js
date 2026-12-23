@@ -82,6 +82,14 @@ const NOTIFICATION_TYPES = Object.freeze([
   'training.certificate_expiring',
   'training.certificate_expired',
   'training.renewal_overdue',
+  // D1-MP10 training assignments, deadline reminders and overdue escalation.
+  'training.assignment_created',
+  'training.assignment_updated',
+  'training.assignment_cancelled',
+  'training.assignment_due_soon',
+  'training.assignment_due',
+  'training.assignment_overdue',
+  'training.assignment_overdue_escalation',
 ]);
 
 const SUPPORT_STATUSES = Object.freeze(['open', 'in_progress', 'resolved', 'closed']);
