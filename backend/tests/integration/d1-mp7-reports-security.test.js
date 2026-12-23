@@ -441,13 +441,15 @@ test('D1-MP7 organisation-compliance & dashboard consistency (incl. client_manag
 
 test('D1-MP7 filters: projectId, courseId, userId, status, overdue, assigneeType, passed, and invalid filter 422s', async () => {
   // Deliverables overdue=true / overdue=false / status / projectId
+  // Note: setup.js also seeds Deliverable A1overdue (in_progress, due -2) and Deliverable A2review.
   const delOver = await ctx.as('admin').get(`/admin/reports/deliverables?organisationId=${ctx.orgs.A.id}&overdue=true`);
   assert.equal(delOver.status, 200);
-  assert.equal(delOver.body.data.length, 1);
-  assert.equal(delOver.body.data[0].deliverableTitle, 'Overdue Policy A1');
+  assert.equal(delOver.body.data.length, 2);
+  assert.equal(delOver.body.data.every((r) => r.isOverdue), true);
+  assert.ok(delOver.body.data.some((r) => r.deliverableTitle === 'Overdue Policy A1'));
   const delNotOver = await ctx.as('admin').get(`/admin/reports/deliverables?organisationId=${ctx.orgs.A.id}&overdue=false`);
   assert.equal(delNotOver.body.data.every((r) => !r.isOverdue), true);
-  const delProj = await ctx.as('admin').get(`/admin/reports/deliverables?projectId=${ctx.projects.A2.id}`);
+  const delProj = await ctx.as('admin').get(`/admin/reports/deliverables?projectId=${ctx.projects.A2.id}&status=completed`);
   assert.equal(delProj.body.data.length, 1);
   assert.equal(delProj.body.data[0].status, 'completed');
 
@@ -604,6 +606,16 @@ test('D1-MP7 exports: CSP, truncation headers, empty PDF/CSV/XLSX, and tab/CR/eq
     .parse(binaryParser);
   assert.equal(certDl.status, 200);
   assert.equal(certDl.headers['content-security-policy'], "default-src 'none'; sandbox");
+
+  // Truncation detection (limit + 1 probe) verified directly via repository helper.
+  const reportRepo = require('../../src/modules/consulting/reports/report.repository');
+  const spec = reportRepo.buildReportQuery('certificate-compliance', { all: true }, ctx.users.admin, { organisationId: ctx.orgs.A.id });
+  const capped = await reportRepo.fetchAllForExport(spec, 2);
+  assert.equal(capped.rows.length, 2);
+  assert.equal(capped.truncated, true);
+  assert.equal(capped.limit, 2);
+  const uncapped = await reportRepo.fetchAllForExport(spec, 100);
+  assert.equal(uncapped.truncated, false);
 });
 
 test('D1-MP7 reminders: client_manager excluded from org-wide certificate reminders (policy documented)', async () => {

@@ -429,3 +429,40 @@ Permissions use existing roles only (no change to `ROLE_PERMISSIONS.md` permissi
 - *Renewal:* when the learner's current certificate is expiring soon or expired and they pass again (or a new session certificate is issued), the new certificate supersedes the old one. The old row stays as history, and its pending reminders are cancelled.
 
 **Reminder job:** `node src/scripts/certificate-reminders.js` (daily cron). Recipients: the learner (`recipientRole: learner`) and organisation client admins, directors and training coordinators (`manager`). Notification types: `training.certificate_expiring` (before expiry), `training.certificate_expired` (on expiry day), `training.renewal_overdue` (follow-up after expiry), `training.certificate_issued`, `training.certificate_renewed`, `training.certificate_revoked`. In-app first, then email through the existing mail module when `NOTIFICATION_EMAIL_TYPES` enables the type. Email is recorded as `sent` only if the transport resolved. Duplicate prevention: unique `(certificate, recipient, offset, expiry date)`.
+
+## Manager Reports, Compliance & Security Hardening (D1-MP7)
+
+Reuses existing endpoints `GET /admin/reports/:type` and `GET /client/reports/:type` with existing permissions (`ROLE_PERMISSIONS.md` unchanged). Formats: `json` (default), `csv`, `xlsx`, `pdf`.
+
+**New report types (additive; existing 7 reports preserved verbatim):**
+
+| Type | Staff permission | Client permission | Notes |
+|---|---|---|---|
+| `organisation-compliance` | `report.read` | `client.reports.read` | Org status + project/deliverable/action totals; training & certificate counts included **only** when caller also holds `report.training.read` / `client.reports.training.read` and is not project-restricted (`client_manager` gets `null` training/cert fields and `trainingIncluded: false`). |
+| `training-assessments` | `report.training.read` | `client.reports.training.read` | Real D1-MP5 LMS quiz attempt records (`ct_quiz_attempts` / `ct_quizzes` / `ct_courses`). No invented lesson-completion or enrolment data. Excludes answer keys, `questionOrderJson`, `idempotencyKey`, and learner emails. |
+| `certificate-compliance` | `report.training.read` | `client.reports.training.read` | Unified D1-MP6 lifecycle report covering both `session` and `elearning` certificates with derived `status` (`active|expiring_soon|expired|revoked|superseded`), `source`, `isCurrent`, `expiresOn`, `daysUntilExpiry`, `revokedAt`, `supersededAt`. Excludes `verificationCode`, `revokeReason`, internal storage paths, and learner emails. Trainers see own session certificates plus assigned-org e-learning certificates (never another trainer's session certs or unassigned orgs). |
+
+**Existing report compatibility:**
+- `training-certificates` intentionally retains its legacy **session-only** semantics (`summary.scope: "session_only"`); use `certificate-compliance` for unified `session` + `elearning` reporting.
+- `client-activity` remains restricted to `super_admin` and `consultant` (`report.activity.read`); `admin`, `trainer`, and all client roles receive `403`.
+- `outstanding-actions` adds `assigneeType` (`staff|client|""`) to each row.
+- JSON responses add a `summary` object computed from the exact same scoped filter (`data`, `meta`, `summary`, `report`).
+
+**Optional validated filters (all validated per report type; unsupported combinations return `422`):**
+- `organisationId` (UUID — staff only; rejected with `422` on `/client/reports/*` via `.strict()`, `404` when out of scope for consultant/trainer)
+- `from`, `to` (`YYYY-MM-DD`, `from <= to`, UTC day bounds)
+- `projectId` (UUID — `project-progress`, `deliverables`, `outstanding-actions`)
+- `courseId` (UUID — `training-attendance`, `training-certificates`, `training-assessments`, `certificate-compliance`)
+- `userId` (UUID — `project-progress`, `outstanding-actions`, `training-attendance`, `training-certificates`, `training-assessments`, `certificate-compliance`)
+- `status` (enum validated per report type)
+- `source` (`session|elearning` — `certificate-compliance` only)
+- `overdue` (`true|false` — `deliverables`, `outstanding-actions`)
+- `assigneeType` (`staff|client` — `outstanding-actions` only)
+- `expiringWithinDays` (`0..365` — `certificate-compliance` only; current non-revoked/non-superseded certs expiring between today and today + N UTC days)
+- `passed` (`true|false` — `training-assessments` only)
+
+**Export & attachment security headers:**
+- `csv`, `xlsx`, and `pdf` exports stream directly with `Cache-Control: no-store`, `Pragma: no-cache`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `X-Export-Truncated: true|false`, and `X-Export-Limit: 10000`.
+- `csv` and `xlsx` prefix values starting with `=`, `+`, `-`, `@`, `\t`, or `\r` with `'`.
+- `GET /client/training/certificates/:certificateId/download` now also sets `Content-Security-Policy: default-src 'none'; sandbox`.
+
