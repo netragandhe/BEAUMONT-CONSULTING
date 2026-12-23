@@ -18,8 +18,8 @@
 const db = require('../../../database/db');
 const { audit } = require('../../../core/middleware/auditLogger');
 const { newId, nowSql, todaySql } = require('../../../core/utils');
-const mail = require('../../../core/mail');
 const notificationService = require('../notifications/notification.service');
+const emailDelivery = require('../notifications/email-delivery.service');
 const lifecycle = require('./certificate.lifecycle');
 const { NOTIFY_TYPE } = require('./certificate.service');
 
@@ -65,23 +65,59 @@ async function deliverRow(row, { req = null, summary, today }) {
       respectEmailPreferences: true,
     });
 
+    // D1-MP11: load certificate metadata for branded HTML/text reminder template & tracked delivery.
+    const meta = await db.first(sql`
+      SELECT c.certificate_number, c.course_id, co.title AS course_title, o.name AS organisation_name,
+             u.full_name AS recipient_name, u.email AS recipient_email
+      FROM ct_certificates c
+      LEFT JOIN ct_courses co ON co.id = c.course_id
+      LEFT JOIN ct_organisations o ON o.id = c.organisation_id
+      LEFT JOIN ct_users u ON u.id = ${row.recipient_user_id}
+      WHERE c.id = ${row.certificate_id}
+      LIMIT 1`, null);
+
+    const delivery = await emailDelivery.enqueueAndAttemptDelivery({
+      organisationId: row.organisation_id,
+      notificationType: type,
+      recipientUserId: row.recipient_user_id,
+      recipientEmail: meta?.recipient_email || null,
+      recipientRole: row.recipient_role,
+      entityType: 'certificate_reminder',
+      entityId: row.id,
+      certificateId: row.certificate_id,
+      courseId: meta?.course_id || null,
+      idempotencyKey: `cert_reminder:${row.id}`,
+      scheduledFor: new Date(),
+      templateKind: type === NOTIFY_TYPE.overdue ? 'training_renewal' : 'certificate_expiry',
+      linkPath: CERT_LINK,
+      title: TITLE[type],
+      respectEmailPreferences: true,
+      attemptImmediately: true,
+      req,
+      templateData: {
+        recipientName: meta?.recipient_name || null,
+        recipientRole: row.recipient_role,
+        organisationName: meta?.organisation_name || null,
+        courseTitle: meta?.course_title || 'Training Course',
+        certificateNumber: meta?.certificate_number || null,
+        expiresOn: row.expiry_date,
+        offsetDays: row.offset_days,
+      },
+    });
+
     let emailStatus;
-    const pending = res.pendingEmails || [];
-    if (!notificationService.isEmailEnabledForType(type)) {
-      emailStatus = 'not_enabled';
-    } else if ((res.emailOptedOutUserIds || []).includes(row.recipient_user_id)) {
-      emailStatus = 'opted_out';
-    } else if (!pending.length) {
-      emailStatus = 'no_address';
+    if (delivery.outcome === 'sent') {
+      emailStatus = 'sent';
+    } else if (delivery.outcome === 'skipped') {
+      emailStatus = ['not_enabled', 'opted_out', 'no_address'].includes(delivery.emailStatus)
+        ? delivery.emailStatus
+        : 'not_enabled';
     } else {
-      try {
-        await mail.sendNotificationEmail(pending[0]);
-        emailStatus = 'sent';
-      } catch (err) {
-        emailStatus = 'failed';
-        console.error('[certificate-reminders] email_send_failed', { code: err?.code || 'MAIL_ERROR' });
-      }
+      emailStatus = 'failed';
     }
+    // Preserve D1-MP6 contract: when the in-app reminder row succeeds, status stays 'sent';
+    // failed emails are tracked and retried independently by ct_email_deliveries / email_delivery_retry.
+    void res;
 
     await db.update('ct_certificate_reminders', { id: row.id }, {
       status: 'sent',
@@ -237,9 +273,16 @@ async function processCandidate(cert, { offsetDays, expiryDate, today, now, summ
  * One reminder run. `config` comes from readReminderConfig(); `today` defaults to the UTC date.
  * Returns a summary object (no personal data) for logging.
  */
-async function runCertificateReminders({ config = lifecycle.readReminderConfig(process.env), today = todaySql(), now = new Date(), req = null } = {}) {
+async function runCertificateReminders({
+  config = lifecycle.readReminderConfig(process.env),
+  today = todaySql(),
+  now = new Date(),
+  req = null,
+  mode = 'all',
+} = {}) {
   const summary = {
     today,
+    mode,
     offsets: config.offsets,
     overdueFollowupDays: config.overdueFollowupDays,
     cancelled: 0,
@@ -267,8 +310,13 @@ async function runCertificateReminders({ config = lifecycle.readReminderConfig(p
     ORDER BY r.updated_at ASC
     LIMIT ${Number(config.batchSize)}`, null);
 
-  const targets = config.offsets.map((offset) => ({ offsetDays: offset, expiryDate: lifecycle.addDaysUtc(today, offset) }));
-  if (config.overdueFollowupDays > 0) {
+  const targets = [];
+  if (mode === 'all' || mode === 'expiry') {
+    for (const offset of config.offsets) {
+      targets.push({ offsetDays: offset, expiryDate: lifecycle.addDaysUtc(today, offset) });
+    }
+  }
+  if ((mode === 'all' || mode === 'renewal') && config.overdueFollowupDays > 0) {
     const days = -config.overdueFollowupDays;
     targets.push({ offsetDays: days, expiryDate: lifecycle.addDaysUtc(today, days) });
   }
@@ -300,8 +348,122 @@ async function runCertificateReminders({ config = lifecycle.readReminderConfig(p
   return summary;
 }
 
+/**
+ * D1-MP11 org-scoped manager compliance deadline digest.
+ * Sends at most one summary email per manager per organisation per UTC day (idempotency key),
+ * strictly isolating every organisation's data.
+ */
+async function runManagerComplianceDigest({
+  today = todaySql(),
+  now = new Date(),
+  windowDays = 30,
+  req = null,
+} = {}) {
+  const soonEnd = lifecycle.addDaysUtc(today, windowDays);
+  const summary = {
+    today,
+    windowDays,
+    organisationsChecked: 0,
+    digestsSent: 0,
+    digestsSkipped: 0,
+    digestsFailed: 0,
+  };
+
+  const orgs = await db.query(sql`
+    SELECT id, name FROM ct_organisations WHERE status <> 'archived' ORDER BY id ASC`, null);
+
+  for (const org of orgs) {
+    summary.organisationsChecked += 1;
+    const [certAgg, assignAgg] = await Promise.all([
+      db.first(sql`
+        SELECT
+          SUM(CASE WHEN expiry_date >= ${today} AND expiry_date <= ${soonEnd} THEN 1 ELSE 0 END) AS expiring_count,
+          SUM(CASE WHEN expiry_date < ${today} THEN 1 ELSE 0 END) AS expired_count
+        FROM ct_certificates
+        WHERE organisation_id = ${org.id}
+          AND revoked_at IS NULL
+          AND superseded_by_certificate_id IS NULL
+          AND expiry_date IS NOT NULL`, null),
+      db.first(sql`
+        SELECT COUNT(*) AS overdue_count
+        FROM ct_training_assignments a
+        JOIN ct_users u ON u.id = a.user_id AND u.status = 'active'
+        WHERE a.organisation_id = ${org.id}
+          AND a.assignment_type = 'mandatory'
+          AND a.status IN ('not_started', 'in_progress')
+          AND a.due_date IS NOT NULL
+          AND a.due_date < ${today}`, null),
+    ]);
+
+    const expiringCertificates = Number(certAgg?.expiring_count || 0);
+    const expiredCertificates = Number(certAgg?.expired_count || 0);
+    const overdueAssignments = Number(assignAgg?.overdue_count || 0);
+    if (!expiringCertificates && !expiredCertificates && !overdueAssignments) continue;
+
+    const managerIds = await notificationService.clientRecipientsForOrg(null, org.id, {
+      projectId: null,
+      allowManagerOrgWide: false,
+      includeTrainingCoord: true,
+    });
+    if (!managerIds.length) continue;
+
+    const managerUsers = await db.findMany('ct_users', { id: managerIds, status: 'active' }, null, {
+      columns: ['id', 'full_name', 'email'],
+    });
+    const notificationType = overdueAssignments > 0 ? 'training.assignment_overdue_escalation' : NOTIFY_TYPE.expiring;
+
+    const highlights = [];
+    if (overdueAssignments > 0) {
+      highlights.push(`${overdueAssignments} mandatory training assignment${overdueAssignments === 1 ? '' : 's'} past due date.`);
+    }
+    if (expiredCertificates > 0) {
+      highlights.push(`${expiredCertificates} certificate${expiredCertificates === 1 ? '' : 's'} expired and awaiting renewal.`);
+    }
+    if (expiringCertificates > 0) {
+      highlights.push(`${expiringCertificates} certificate${expiringCertificates === 1 ? '' : 's'} expiring within ${windowDays} days.`);
+    }
+
+    for (const mgr of managerUsers) {
+      const res = await emailDelivery.enqueueAndAttemptDelivery({
+        organisationId: org.id,
+        notificationType,
+        recipientUserId: mgr.id,
+        recipientEmail: mgr.email,
+        recipientRole: 'manager',
+        entityType: 'manager_digest',
+        entityId: org.id,
+        idempotencyKey: `mgr_digest:${org.id}:${mgr.id}:${today}`,
+        scheduledFor: now,
+        templateKind: 'manager_compliance',
+        linkPath: CERT_LINK,
+        respectEmailPreferences: true,
+        attemptImmediately: true,
+        req,
+        now,
+        templateData: {
+          kind: 'digest',
+          organisationName: org.name,
+          recipientName: mgr.full_name,
+          overdueAssignments,
+          expiringCertificates,
+          expiredCertificates,
+          windowDays,
+          asOf: today,
+          highlights,
+        },
+      });
+      if (res.outcome === 'sent') summary.digestsSent += 1;
+      else if (res.outcome === 'skipped' || res.duplicate) summary.digestsSkipped += 1;
+      else summary.digestsFailed += 1;
+    }
+  }
+
+  return summary;
+}
+
 module.exports = {
   runCertificateReminders,
+  runManagerComplianceDigest,
   typeForOffset,
   TITLE,
 };

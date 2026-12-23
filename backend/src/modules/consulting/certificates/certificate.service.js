@@ -10,14 +10,15 @@
  * Both write the same ct_certificates row; the derived status is never stored.
  */
 
-const PDFDocument = require('pdfkit');
 const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
 const { audit } = require('../../../core/middleware/auditLogger');
 const { newId, nowSql, todaySql, randomToken, toIso } = require('../../../core/utils');
 const { orgScope } = require('../../../core/middleware/authorize');
 const notificationService = require('../notifications/notification.service');
+const emailDelivery = require('../notifications/email-delivery.service');
 const lifecycle = require('./certificate.lifecycle');
+const certificatePdf = require('./certificate.pdf');
 
 const { sql } = db;
 
@@ -75,6 +76,7 @@ function certificateToApi(row, today, expiringSoonDays, { includeVerification = 
     organisationId: row.organisation_id,
     organisationName: row.organisation_name ?? null,
     holderName: row.user_full_name || row.attendee_name || null,
+    issuerName: row.trainer_name || row.issuer_name || certificatePdf.DEFAULT_ISSUER_NAME,
     source: row.source || 'session',
     status,
     issuedAt: toIso(row.issued_at),
@@ -84,6 +86,10 @@ function certificateToApi(row, today, expiringSoonDays, { includeVerification = 
     isCurrent: lifecycle.isCurrent(row),
     supersededByCertificateId: row.superseded_by_certificate_id ?? null,
     revokedAt: toIso(row.revoked_at),
+    pdfStatus: row.pdf_status || 'pending',
+    pdfAvailable: row.pdf_status === 'generated',
+    pdfGeneratedAt: toIso(row.pdf_generated_at),
+    pdfAttempts: Number(row.pdf_attempts || 0),
   };
   if (includeRevokeReason) dto.revokeReason = row.revoke_reason ?? null;
   if (includeVerification) dto.verificationCode = row.verification_code ?? null;
@@ -92,15 +98,18 @@ function certificateToApi(row, today, expiringSoonDays, { includeVerification = 
 
 const CERT_SELECT = sql`c.id, c.organisation_id, c.booking_id, c.certificate_number, c.issued_at, c.completed_at,
   c.expiry_date, c.user_id, c.course_id, c.source, c.verification_code, c.revoked_at, c.revoked_by, c.revoke_reason,
-  c.superseded_by_certificate_id, c.superseded_at, co.title AS course_title, o.name AS organisation_name,
-  u.full_name AS user_full_name, b.attendee_name, s.id AS session_id`;
+  c.superseded_by_certificate_id, c.superseded_at, c.issuer_name,
+  c.pdf_status, c.pdf_generated_at, c.pdf_attempts, c.pdf_last_error, c.pdf_next_retry_at,
+  co.title AS course_title, o.name AS organisation_name,
+  u.full_name AS user_full_name, b.attendee_name, s.id AS session_id, tr.full_name AS trainer_name`;
 
 const CERT_FROM = sql`ct_certificates c
   LEFT JOIN ct_courses co ON co.id = c.course_id
   LEFT JOIN ct_organisations o ON o.id = c.organisation_id
   LEFT JOIN ct_users u ON u.id = c.user_id
   LEFT JOIN ct_training_bookings b ON b.id = c.booking_id
-  LEFT JOIN ct_training_sessions s ON s.id = b.session_id`;
+  LEFT JOIN ct_training_sessions s ON s.id = b.session_id
+  LEFT JOIN ct_users tr ON tr.id = s.trainer_id`;
 
 // ---- Reminder cancellation ----------------------------------------------------------------------
 
@@ -158,20 +167,23 @@ async function alreadyCertified(trx, userId, courseId, today, expiringSoonDays) 
  */
 async function insertCertificate(trx, req, {
   organisationId, bookingId = null, userId, courseId, source, sourceAttemptId = null,
-  completedAt, validityMonths, courseTitle, documentId = null, renewal = false,
+  completedAt, validityMonths, courseTitle, documentId = null, renewal = false, issuerName = null,
 }) {
   const today = todaySql();
   const year = Number(today.slice(0, 4));
   const id = newId();
   const certificateNumber = await nextCertificateNumber(trx, year);
+  const issuedAt = nowSql();
   const issuedOn = today;
   const expiryDate = lifecycle.computeExpiryDate(issuedOn, validityMonths);
+  const verificationCode = randomToken();
+  const resolvedIssuer = issuerName ? String(issuerName).trim().slice(0, 150) : null;
   await db.insert('ct_certificates', {
     id,
     organisation_id: organisationId,
     booking_id: bookingId,
     certificate_number: certificateNumber,
-    issued_at: nowSql(),
+    issued_at: issuedAt,
     document_id: documentId,
     user_id: userId,
     course_id: courseId,
@@ -179,7 +191,10 @@ async function insertCertificate(trx, req, {
     source_attempt_id: sourceAttemptId,
     completed_at: completedAt,
     expiry_date: expiryDate,
-    verification_code: randomToken(),
+    verification_code: verificationCode,
+    issuer_name: resolvedIssuer,
+    pdf_status: 'pending',
+    pdf_attempts: 0,
   }, trx);
   await audit(req, {
     action: 'training.certificate_issued',
@@ -198,8 +213,10 @@ async function insertCertificate(trx, req, {
     }, trx);
   }
   let pendingEmails = [];
+  let emailEvents = [];
   if (userId) {
     const type = renewal ? NOTIFY_TYPE.renewed : NOTIFY_TYPE.issued;
+    const learner = await db.findOne('ct_users', { id: userId }, trx, { columns: ['id', 'full_name', 'email'] });
     const res = await notificationService.notify(trx, {
       userIds: [userId],
       organisationId,
@@ -210,8 +227,63 @@ async function insertCertificate(trx, req, {
       deferEmail: true,
     });
     pendingEmails = res.pendingEmails || [];
+    emailEvents.push({
+      organisationId,
+      notificationType: type,
+      recipientUserId: userId,
+      recipientEmail: learner?.email || null,
+      recipientRole: 'learner',
+      entityType: 'certificate',
+      entityId: id,
+      certificateId: id,
+      courseId,
+      idempotencyKey: `cert:${id}:${type}:${userId}`,
+      templateKind: renewal ? 'certificate_renewed' : 'certificate_issued',
+      linkPath: CERT_LINK,
+      title: PUBLIC_TITLE[type],
+      templateData: {
+        recipientName: learner?.full_name || null,
+        courseTitle: courseTitle || 'Training Course',
+        certificateNumber,
+        issuedAt,
+        expiresOn: expiryDate,
+        verificationReference: verificationCode.slice(0, 12),
+        renewed: Boolean(renewal),
+      },
+    });
   }
-  return { id, certificateNumber, expiryDate, pendingEmails, courseTitle };
+  return { id, certificateNumber, expiryDate, pendingEmails, emailEvents, courseTitle };
+}
+
+/**
+ * Post-commit finalisation for an issued or renewed certificate:
+ *  1. Automatically generates & stores the branded PDF privately (best-effort; failures enter retry queue).
+ *  2. Dispatches tracked branded issuance/renewal email(s) via ct_email_deliveries (idempotent).
+ */
+async function finalizeIssuedCertificate(issuance, { req = null } = {}) {
+  if (!issuance) return { pdf: null, emails: [] };
+  let pdfResult = null;
+  if (issuance.certificateId && certificatePdf.readPdfConfig(process.env).autoGenerate) {
+    try {
+      pdfResult = await certificatePdf.generateAndStoreCertificatePdf(issuance.certificateId, { req });
+    } catch {
+      pdfResult = { status: 'failed' };
+    }
+  }
+  const events = issuance.emailEvents || [];
+  const emailResults = [];
+  if (events.length) {
+    for (const ev of events) {
+      try {
+        emailResults.push(await emailDelivery.enqueueAndAttemptDelivery({ ...ev, req }));
+      } catch (err) {
+        console.error('[certificates] issuance_email_failed', { code: err?.code || 'EMAIL_ERROR' });
+      }
+    }
+  } else if (issuance.pendingEmails?.length) {
+    await notificationService.dispatchEmails(issuance.pendingEmails);
+  }
+  return { pdf: pdfResult, emails: emailResults };
 }
 
 /**
@@ -219,7 +291,7 @@ async function insertCertificate(trx, req, {
  * submit transaction. Idempotent: one certificate per attempt (unique source_attempt_id), and no
  * new certificate while the learner's current one is still active and not due for renewal.
  */
-async function issueFromPassedAttempt(trx, req, { attempt, quiz, course }) {
+async function issueFromPassedAttempt(trx, req, { attempt, quiz, course, issuerName = null }) {
   if (!attempt.passed) return { issued: false, reason: 'not_passed' };
   if (quiz.lesson_id) return { issued: false, reason: 'not_course_assessment' };
   if (course.status !== 'active') return { issued: false, reason: 'course_not_active' };
@@ -245,20 +317,27 @@ async function issueFromPassedAttempt(trx, req, { attempt, quiz, course }) {
     validityMonths: course.certificate_validity_months,
     courseTitle: course.title,
     renewal: Boolean(current),
+    issuerName: issuerName || certificatePdf.DEFAULT_ISSUER_NAME,
   });
   if (current) {
     await supersedeCurrent(trx, {
       userId: attempt.user_id, courseId: course.id, newCertificateId: issued.id, today, req,
     });
   }
-  return { issued: true, reason: current ? 'renewed' : 'issued', certificateId: issued.id, pendingEmails: issued.pendingEmails };
+  return {
+    issued: true,
+    reason: current ? 'renewed' : 'issued',
+    certificateId: issued.id,
+    pendingEmails: issued.pendingEmails,
+    emailEvents: issued.emailEvents,
+  };
 }
 
 /**
  * Session certificates: called from training.service.issueCertificate inside its transaction.
  * Adds learner, course, completion and expiry to the existing row; does not change the booking rules.
  */
-async function issueSessionCertificate(trx, req, { booking, session, course, documentId }) {
+async function issueSessionCertificate(trx, req, { booking, session, course, documentId, issuerName = null }) {
   const today = todaySql();
   const userId = booking.user_id || null;
   let current = null;
@@ -278,13 +357,21 @@ async function issueSessionCertificate(trx, req, { booking, session, course, doc
     courseTitle: course?.title ?? null,
     documentId,
     renewal: Boolean(current),
+    issuerName,
   });
   if (current && userId) {
     await supersedeCurrent(trx, {
       userId, courseId: session.course_id, newCertificateId: issued.id, today, req,
     });
   }
-  return { id: issued.id, certificateNumber: issued.certificateNumber, expiryDate: issued.expiryDate, pendingEmails: issued.pendingEmails };
+  return {
+    id: issued.id,
+    certificateId: issued.id,
+    certificateNumber: issued.certificateNumber,
+    expiryDate: issued.expiryDate,
+    pendingEmails: issued.pendingEmails,
+    emailEvents: issued.emailEvents,
+  };
 }
 
 // ---- Revocation ---------------------------------------------------------------------------------
@@ -304,6 +391,17 @@ async function revokeCertificate(req, certificateId, reason) {
       revoke_reason: reason,
     }, trx);
     await cancelPendingReminders(trx, certificateId);
+    // Cancel pending/retry-scheduled expiry or renewal emails for this certificate.
+    await db.update('ct_email_deliveries', {
+      certificate_id: certificateId,
+      status: ['pending', 'retry_scheduled'],
+    }, {
+      status: 'cancelled',
+      skip_reason: 'revoked',
+      next_retry_at: null,
+      locked_until: null,
+      updated_at: now,
+    }, trx);
     await audit(req, {
       action: 'training.certificate_revoked',
       organisationId: cert.organisation_id,
@@ -312,7 +410,12 @@ async function revokeCertificate(req, certificateId, reason) {
       metadata: { certificateNumber: cert.certificate_number },
     }, trx);
     let pendingEmails = [];
+    let emailEvents = [];
     if (cert.user_id) {
+      const [learner, course] = await Promise.all([
+        db.findOne('ct_users', { id: cert.user_id }, trx, { columns: ['id', 'full_name', 'email'] }),
+        cert.course_id ? db.findOne('ct_courses', { id: cert.course_id }, trx, { columns: ['title'] }) : null,
+      ]);
       const res = await notificationService.notify(trx, {
         userIds: [cert.user_id],
         organisationId: cert.organisation_id,
@@ -323,10 +426,36 @@ async function revokeCertificate(req, certificateId, reason) {
         deferEmail: true,
       });
       pendingEmails = res.pendingEmails || [];
+      emailEvents.push({
+        organisationId: cert.organisation_id,
+        notificationType: NOTIFY_TYPE.revoked,
+        recipientUserId: cert.user_id,
+        recipientEmail: learner?.email || null,
+        recipientRole: 'learner',
+        entityType: 'certificate',
+        entityId: certificateId,
+        certificateId,
+        courseId: cert.course_id || null,
+        idempotencyKey: `cert:${certificateId}:${NOTIFY_TYPE.revoked}:${cert.user_id}`,
+        templateKind: 'certificate_revoked',
+        linkPath: CERT_LINK,
+        title: PUBLIC_TITLE[NOTIFY_TYPE.revoked],
+        templateData: {
+          recipientName: learner?.full_name || null,
+          courseTitle: course?.title || 'Training Course',
+          certificateNumber: cert.certificate_number,
+        },
+      });
     }
-    result = { pendingEmails };
+    result = { pendingEmails, emailEvents };
   });
-  await notificationService.dispatchEmails(result.pendingEmails);
+  for (const ev of (result.emailEvents || [])) {
+    try {
+      await emailDelivery.enqueueAndAttemptDelivery({ ...ev, req });
+    } catch (err) {
+      console.error('[certificates] revoke_email_failed', { code: err?.code || 'EMAIL_ERROR' });
+    }
+  }
   return getStaffCertificate(req.scope, certificateId);
 }
 
@@ -381,49 +510,67 @@ async function learnerCourseHistory(principal, courseId) {
   return rows.map((r) => certificateToApi(r, today, window));
 }
 
-/** Learner PDF. Built in memory on each request: no file is stored and no storage path is exposed. */
+/** Secure authenticated learner PDF download (stored privately, audited, blocks revoked). */
+async function downloadLearnerPdf(req, certificateId) {
+  const row = await findLearnerCertificate(req.principal, certificateId);
+  return certificatePdf.prepareCertificateDownload(row, { req });
+}
+
+/** Secure authenticated staff PDF download (org-scoped, stored privately, audited, blocks revoked). */
+async function downloadStaffPdf(req, certificateId) {
+  const row = await db.first(sql`SELECT c.id, c.organisation_id, c.certificate_number, c.document_id, c.revoked_at
+    FROM ct_certificates c
+    WHERE c.id = ${certificateId} AND ${orgScope(req.scope, 'c.organisation_id')} LIMIT 1`);
+  if (!row) throw AppError.notFound();
+  return certificatePdf.prepareCertificateDownload(row, { req });
+}
+
+/** Safe PDF generation status DTO (never exposes documentId, storageKey or paths). */
+function pdfStatusDto(row) {
+  return {
+    certificateId: row.id,
+    certificateNumber: row.certificate_number,
+    pdfStatus: row.pdf_status || 'pending',
+    pdfAvailable: row.pdf_status === 'generated' && !row.revoked_at,
+    pdfGeneratedAt: toIso(row.pdf_generated_at),
+    pdfAttempts: Number(row.pdf_attempts || 0),
+    pdfNextRetryAt: toIso(row.pdf_next_retry_at),
+    revoked: Boolean(row.revoked_at),
+  };
+}
+
+async function getLearnerPdfStatus(principal, certificateId) {
+  const row = await findLearnerCertificate(principal, certificateId);
+  return pdfStatusDto(row);
+}
+
+async function getStaffPdfStatus(scope, certificateId) {
+  const row = await db.first(sql`SELECT c.id, c.certificate_number, c.pdf_status, c.pdf_generated_at,
+      c.pdf_attempts, c.pdf_last_error, c.pdf_next_retry_at, c.revoked_at
+    FROM ct_certificates c
+    WHERE c.id = ${certificateId} AND ${orgScope(scope, 'c.organisation_id')} LIMIT 1`);
+  if (!row) throw AppError.notFound();
+  return { ...pdfStatusDto(row), pdfLastError: row.pdf_last_error ?? null };
+}
+
+async function retryStaffCertificatePdf(req, certificateId, { force = true } = {}) {
+  const existing = await db.first(sql`SELECT c.id, c.organisation_id, c.certificate_number, c.revoked_at
+    FROM ct_certificates c
+    WHERE c.id = ${certificateId} AND ${orgScope(req.scope, 'c.organisation_id')} LIMIT 1`);
+  if (!existing) throw AppError.notFound();
+  if (existing.revoked_at) throw AppError.conflict('Cannot generate a PDF for a revoked certificate');
+  await certificatePdf.generateAndStoreCertificatePdf(certificateId, { force, req });
+  return getStaffPdfStatus(req.scope, certificateId);
+}
+
+/** Legacy helper returning a branded PDF buffer in memory. */
 async function renderLearnerPdf(principal, certificateId) {
   const cert = await getLearnerCertificate(principal, certificateId);
   if (cert.status === 'revoked') throw AppError.conflict('A revoked certificate cannot be downloaded');
-  return { buffer: await buildCertificatePdf(cert), certificateNumber: cert.certificateNumber };
+  return { buffer: await certificatePdf.buildCertificatePdf(cert), certificateNumber: cert.certificateNumber };
 }
 
-function buildCertificatePdf(cert) {
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 56 });
-    const chunks = [];
-    doc.on('data', (c) => chunks.push(c));
-    doc.on('error', reject);
-    doc.on('end', () => resolve(Buffer.concat(chunks)));
-
-    doc.font('Helvetica-Bold').fontSize(12).fillColor('#555555').text('BEAUMONT CONSULTING & TRAINING', { align: 'center' });
-    doc.moveDown(0.8);
-    doc.font('Helvetica-Bold').fontSize(26).fillColor('#111111').text('Certificate of Completion', { align: 'center' });
-    doc.moveDown(0.8);
-    doc.font('Helvetica').fontSize(13).fillColor('#333333').text('This certifies that', { align: 'center' });
-    doc.moveDown(0.4);
-    doc.font('Helvetica-Bold').fontSize(20).text(cert.holderName || 'Learner', { align: 'center' });
-    doc.moveDown(0.4);
-    doc.font('Helvetica').fontSize(13).text('has successfully completed', { align: 'center' });
-    doc.moveDown(0.4);
-    doc.font('Helvetica-Bold').fontSize(17).text(cert.courseTitle || 'Training course', { align: 'center' });
-    doc.moveDown(1.2);
-
-    const expiry = cert.expiresOn ? `Valid until ${cert.expiresOn}` : 'Does not expire';
-    const statusLine = cert.status === 'expired' ? 'Status: EXPIRED - renewal required'
-      : cert.status === 'expiring_soon' ? 'Status: Expiring soon - renewal due'
-        : cert.status === 'superseded' ? 'Status: Superseded by a later certificate'
-          : 'Status: Valid';
-    doc.font('Helvetica').fontSize(11).fillColor('#333333');
-    doc.text(`Certificate number: ${cert.certificateNumber}`, { align: 'center' });
-    doc.text(`Issued: ${cert.issuedAt ? cert.issuedAt.slice(0, 10) : '-'}   |   Completed: ${cert.completedAt ? cert.completedAt.slice(0, 10) : '-'}`, { align: 'center' });
-    doc.text(`${expiry}   |   ${statusLine}`, { align: 'center' });
-    doc.moveDown(1);
-    doc.fontSize(9).fillColor('#666666').text(`Verification code: ${cert.verificationCode}`, { align: 'center' });
-    doc.text('Verify this certificate on the Beaumont portal using the verification code above.', { align: 'center' });
-    doc.end();
-  });
-}
+const buildCertificatePdf = certificatePdf.buildCertificatePdf;
 
 // ---- Public verification ------------------------------------------------------------------------
 
@@ -531,12 +678,19 @@ module.exports = {
   nextCertificateNumber,
   issueFromPassedAttempt,
   issueSessionCertificate,
+  finalizeIssuedCertificate,
   revokeCertificate,
   listForLearner,
   getLearnerCertificate,
   getLearnerVerification,
   learnerCourseHistory,
+  downloadLearnerPdf,
+  downloadStaffPdf,
+  getLearnerPdfStatus,
+  getStaffPdfStatus,
+  retryStaffCertificatePdf,
   renderLearnerPdf,
+  buildCertificatePdf,
   verifyByCode,
   getStaffCertificate,
   listCompliance,

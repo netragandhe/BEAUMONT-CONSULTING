@@ -529,7 +529,7 @@ async function issueCertificate(req, bookingId, body) {
   }
 
   let lastErr;
-  let pendingEmails = [];
+  let issuedResult = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       await db.transaction(async (trx) => {
@@ -545,12 +545,15 @@ async function issueCertificate(req, bookingId, body) {
 
         const session = await db.findOne('ct_training_sessions', { id: booking.session_id }, trx);
         const course = session ? await db.findOne('ct_courses', { id: session.course_id }, trx) : null;
-        const issued = await certificateService.issueSessionCertificate(trx, req, {
-          booking: locked, session, course, documentId: body.documentId ?? null,
+        const trainer = session?.trainer_id
+          ? await db.findOne('ct_users', { id: session.trainer_id }, trx, { columns: ['full_name'] })
+          : null;
+        const issuerName = trainer?.full_name || req.principal?.fullName || null;
+        issuedResult = await certificateService.issueSessionCertificate(trx, req, {
+          booking: locked, session, course, documentId: body.documentId ?? null, issuerName,
         });
-        pendingEmails = issued.pendingEmails;
       });
-      await notificationService.dispatchEmails(pendingEmails);
+      await certificateService.finalizeIssuedCertificate(issuedResult, { req });
       // D1-MP10: a session certificate completes the learner's open assignment (best effort).
       if (booking.user_id) {
         const session = await db.findOne('ct_training_sessions', { id: booking.session_id });

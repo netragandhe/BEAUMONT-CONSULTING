@@ -135,6 +135,30 @@ enum CertificateReminderEmailStatus {
   opted_out
 }
 
+enum CertificatePdfStatus {
+  pending
+  processing
+  generated
+  failed
+}
+
+enum EmailDeliveryStatus {
+  pending
+  processing
+  sent
+  failed
+  retry_scheduled
+  cancelled
+  skipped
+}
+
+enum JobRunStatus {
+  running
+  succeeded
+  failed
+  skipped_locked
+}
+
 enum TrainingSessionStatus {
   scheduled
   completed
@@ -300,6 +324,8 @@ model User {
   cancelledTrainingAssignments TrainingAssignment[]         @relation("TrainingAssignmentCanceller")
   trainingAssignmentEvents     TrainingAssignmentEvent[]    @relation("TrainingAssignmentEventActor")
   trainingAssignmentReminders  TrainingAssignmentReminder[] @relation("TrainingAssignmentReminderRecipient")
+  emailDeliveries              EmailDelivery[]              @relation("EmailDeliveryRecipient")
+  triggeredJobRuns             JobRun[]                     @relation("JobRunTriggeredBy")
   lessonProgress               LessonProgress[]
   trainedSessions         TrainingSession[]     @relation("SessionTrainer")
   createdTrainingSessions TrainingSession[]     @relation("SessionCreator")
@@ -376,6 +402,7 @@ model Organisation {
   trainingAssignments         TrainingAssignment[]
   trainingAssignmentEvents    TrainingAssignmentEvent[]
   trainingAssignmentReminders TrainingAssignmentReminder[]
+  emailDeliveries             EmailDelivery[]
   lessonProgress              LessonProgress[]
 
   @@index([status])
@@ -873,6 +900,7 @@ model Course {
   quizAttempts       QuizAttempt[]
   certificates       Certificate[]
   trainingAssignments TrainingAssignment[]
+  emailDeliveries    EmailDelivery[]
   lessonProgress      LessonProgress[]
 
   @@index([status, category])
@@ -1181,8 +1209,15 @@ model Certificate {
   revokedAt                 DateTime?         @map("revoked_at") @db.DateTime(3)
   revokedBy                 String?           @map("revoked_by") @db.VarChar(36)
   revokeReason              String?           @map("revoke_reason") @db.VarChar(500)
-  supersededByCertificateId String?           @map("superseded_by_certificate_id") @db.VarChar(36)
-  supersededAt              DateTime?         @map("superseded_at") @db.DateTime(3)
+  supersededByCertificateId String?              @map("superseded_by_certificate_id") @db.VarChar(36)
+  supersededAt              DateTime?            @map("superseded_at") @db.DateTime(3)
+  issuerName                String?              @map("issuer_name") @db.VarChar(150)
+  pdfStatus                 CertificatePdfStatus @default(pending) @map("pdf_status")
+  pdfGeneratedAt            DateTime?            @map("pdf_generated_at") @db.DateTime(3)
+  pdfAttempts               Int                  @default(0) @map("pdf_attempts")
+  pdfLastError              String?              @map("pdf_last_error") @db.VarChar(255)
+  pdfNextRetryAt            DateTime?            @map("pdf_next_retry_at") @db.DateTime(3)
+  pdfLockedUntil            DateTime?            @map("pdf_locked_until") @db.DateTime(3)
 
   organisation Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   booking       TrainingBooking?      @relation(fields: [bookingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
@@ -1194,6 +1229,7 @@ model Certificate {
   supersededBy  Certificate?          @relation("CertificateSupersession", fields: [supersededByCertificateId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   supersedes    Certificate[]         @relation("CertificateSupersession")
   reminders     CertificateReminder[]
+  emailDeliveries EmailDelivery[]
   completedAssignments TrainingAssignment[]
 
   @@index([organisationId])
@@ -1202,6 +1238,7 @@ model Certificate {
   @@index([organisationId, expiryDate])
   @@index([revokedBy])
   @@index([supersededByCertificateId])
+  @@index([pdfStatus, pdfNextRetryAt])
   @@map("ct_certificates")
 }
 
@@ -1277,6 +1314,7 @@ model TrainingAssignment {
   completionCertificate Certificate?                 @relation(fields: [completionCertificateId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   events                TrainingAssignmentEvent[]
   reminders             TrainingAssignmentReminder[]
+  emailDeliveries       EmailDelivery[]
 
   @@unique([userId, courseId, activeKey])
   @@index([organisationId, status, dueDate])
@@ -1509,4 +1547,91 @@ model SupportReply {
   @@index([requestId, createdAt], map: "ct_support_replies_req_created_idx")
   @@index([organisationId], map: "ct_support_replies_organisation_id_idx")
   @@map("ct_support_replies")
+}
+
+/// D1-MP11: authoritative email delivery tracking, retry scheduling and idempotency ledger.
+/// `idempotency_key` guarantees retries and concurrent workers never send duplicate emails.
+model EmailDelivery {
+  id                String              @id @db.VarChar(36)
+  organisationId    String              @map("organisation_id") @db.VarChar(36)
+  notificationType  String              @map("notification_type") @db.VarChar(60)
+  recipientUserId   String?             @map("recipient_user_id") @db.VarChar(36)
+  recipientEmail    String?             @map("recipient_email") @db.VarChar(254)
+  recipientRole     String              @map("recipient_role") @db.VarChar(30)
+  subject           String              @db.VarChar(255)
+  entityType        String              @map("entity_type") @db.VarChar(50)
+  entityId          String              @map("entity_id") @db.VarChar(36)
+  certificateId     String?             @map("certificate_id") @db.VarChar(36)
+  assignmentId      String?             @map("assignment_id") @db.VarChar(36)
+  courseId          String?             @map("course_id") @db.VarChar(36)
+  idempotencyKey    String              @unique @map("idempotency_key") @db.VarChar(160)
+  scheduledFor      DateTime            @map("scheduled_for") @db.DateTime(3)
+  status            EmailDeliveryStatus @default(pending)
+  skipReason        String?             @map("skip_reason") @db.VarChar(50)
+  attemptCount      Int                 @default(0) @map("attempt_count")
+  maxAttempts       Int                 @default(5) @map("max_attempts")
+  lastAttemptAt     DateTime?           @map("last_attempt_at") @db.DateTime(3)
+  nextRetryAt       DateTime?           @map("next_retry_at") @db.DateTime(3)
+  failureReason     String?             @map("failure_reason") @db.VarChar(500)
+  providerMessageId String?             @map("provider_message_id") @db.VarChar(255)
+  sentAt            DateTime?           @map("sent_at") @db.DateTime(3)
+  lockedUntil       DateTime?           @map("locked_until") @db.DateTime(3)
+  payloadJson       String?             @map("payload_json") @db.Text
+  createdAt         DateTime            @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime            @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation        @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recipient    User?               @relation("EmailDeliveryRecipient", fields: [recipientUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  certificate  Certificate?        @relation(fields: [certificateId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignment   TrainingAssignment? @relation(fields: [assignmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  course       Course?             @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([status, nextRetryAt, scheduledFor])
+  @@index([status, lockedUntil])
+  @@index([organisationId, createdAt])
+  @@index([certificateId])
+  @@index([assignmentId])
+  @@index([courseId])
+  @@index([recipientUserId])
+  @@index([notificationType, status])
+  @@map("ct_email_deliveries")
+}
+
+/// D1-MP11: DB-backed distributed lease preventing overlapping scheduled job executions across
+/// restarts and multiple server instances.
+model JobLock {
+  jobName     String        @id @map("job_name") @db.VarChar(80)
+  ownerId     String        @map("owner_id") @db.VarChar(100)
+  lockedUntil DateTime      @map("locked_until") @db.DateTime(3)
+  lastRunId   String?       @map("last_run_id") @db.VarChar(36)
+  lastRunAt   DateTime?     @map("last_run_at") @db.DateTime(3)
+  lastStatus  JobRunStatus? @map("last_status")
+  updatedAt   DateTime      @map("updated_at") @db.DateTime(3)
+
+  @@map("ct_job_locks")
+}
+
+/// D1-MP11: execution history of scheduled and manually triggered background jobs (no PII).
+model JobRun {
+  id                String       @id @db.VarChar(36)
+  jobName           String       @map("job_name") @db.VarChar(80)
+  triggerSource     String       @map("trigger_source") @db.VarChar(30)
+  triggeredByUserId String?      @map("triggered_by_user_id") @db.VarChar(36)
+  instanceId        String       @map("instance_id") @db.VarChar(100)
+  timezone          String       @db.VarChar(64)
+  runDate           DateTime     @map("run_date") @db.Date
+  status            JobRunStatus @default(running)
+  startedAt         DateTime     @map("started_at") @db.DateTime(3)
+  finishedAt        DateTime?    @map("finished_at") @db.DateTime(3)
+  durationMs        Int?         @map("duration_ms")
+  summaryJson       String?      @map("summary_json") @db.Text
+  errorCode         String?      @map("error_code") @db.VarChar(100)
+  errorMessage      String?      @map("error_message") @db.VarChar(500)
+
+  triggeredBy User? @relation("JobRunTriggeredBy", fields: [triggeredByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([jobName, startedAt])
+  @@index([status, startedAt])
+  @@index([triggeredByUserId])
+  @@map("ct_job_runs")
 }

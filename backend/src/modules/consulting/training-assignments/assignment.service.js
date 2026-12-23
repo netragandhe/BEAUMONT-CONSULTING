@@ -15,6 +15,7 @@ const { audit } = require('../../../core/middleware/auditLogger');
 const { orgScope, assertOrgInScope, CLIENT_PERMISSIONS } = require('../../../core/middleware/authorize');
 const { newId, nowSql, todaySql, toIso } = require('../../../core/utils');
 const notificationService = require('../notifications/notification.service');
+const emailDelivery = require('../notifications/email-delivery.service');
 const lifecycle = require('../certificates/certificate.lifecycle');
 const progress = require('./assignment.progress');
 
@@ -236,12 +237,21 @@ async function learnersWithEvidence(c, courseId, userIds) {
   return new Set(rows.map((r) => r.user_id));
 }
 
-function dispatchAfterCommit(pendingEmails) {
-  if (!pendingEmails.length) return Promise.resolve();
-  if (pendingEmails.length <= SYNC_EMAIL_LIMIT) return notificationService.dispatchEmails(pendingEmails);
+function dispatchAfterCommit(emailEvents, req = null) {
+  if (!emailEvents.length) return Promise.resolve();
+  const run = async () => {
+    for (const ev of emailEvents) {
+      try {
+        await emailDelivery.enqueueAndAttemptDelivery({ ...ev, req });
+      } catch (err) {
+        console.error('[training-assignments] email_delivery_failed', { code: err?.code || 'EMAIL_ERROR' });
+      }
+    }
+  };
+  if (emailEvents.length <= SYNC_EMAIL_LIMIT) return run();
   // Large bulk assignments: do not hold the request open while every email is sent.
   setImmediate(() => {
-    notificationService.dispatchEmails(pendingEmails).catch(() => {});
+    run().catch(() => {});
   });
   return Promise.resolve();
 }
@@ -284,7 +294,7 @@ async function createAssignments(req, organisationId, body) {
   const bulk = !requestedIds || requestedIds.length > 1;
 
   const createdIds = [];
-  let pendingEmails = [];
+  const emailEvents = [];
   const now = nowSql();
   await db.transaction(async (trx) => {
     // One lock per course serialises concurrent requests, so two managers can never both create an
@@ -344,7 +354,7 @@ async function createAssignments(req, organisationId, body) {
         entityId: id,
         metadata: { courseId: course.id, assignmentType: row.assignment_type, dueDate: row.due_date, bulk },
       }, trx);
-      const res = await notificationService.notify(trx, {
+      await notificationService.notify(trx, {
         userIds: [learner.id],
         organisationId,
         type: NOTIFY.created,
@@ -355,12 +365,37 @@ async function createAssignments(req, organisationId, body) {
         deferEmail: true,
         respectEmailPreferences: true,
       });
-      pendingEmails = pendingEmails.concat(res.pendingEmails || []);
+      if (learner.id !== req.principal.id) {
+        emailEvents.push({
+          organisationId,
+          notificationType: NOTIFY.created,
+          recipientUserId: learner.id,
+          recipientEmail: learner.email,
+          recipientRole: 'learner',
+          entityType: 'training_assignment',
+          entityId: id,
+          assignmentId: id,
+          courseId: course.id,
+          idempotencyKey: `assignment:${id}:${NOTIFY.created}:${learner.id}`,
+          templateKind: 'mandatory_training',
+          linkPath: TRAINING_LINK,
+          title: TITLES[NOTIFY.created],
+          respectEmailPreferences: true,
+          templateData: {
+            eventKind: 'assigned',
+            recipientName: learner.full_name,
+            courseTitle: course.title,
+            assignmentType: row.assignment_type,
+            priority: row.priority,
+            dueDate: row.due_date,
+          },
+        });
+      }
       createdIds.push({ id, needsEvaluation: hasEvidence });
     }
   });
 
-  await dispatchAfterCommit(pendingEmails);
+  await dispatchAfterCommit(emailEvents, req);
   // Credit existing evidence (for example a valid certificate) straight away; best effort, the
   // reconciliation job repeats it if this fails.
   for (const item of createdIds) {
@@ -498,7 +533,7 @@ function cancelPendingReminders(trx, assignmentId, { dueDate } = {}) {
 
 async function updateAssignment(req, assignmentId, body) {
   const today = todaySql();
-  let pendingEmails = [];
+  const emailEvents = [];
   await db.transaction(async (trx) => {
     const a = await findAssignmentInScope(req.scope, assignmentId, trx, { forUpdate: true });
     if (!a) throw AppError.notFound();
@@ -555,7 +590,7 @@ async function updateAssignment(req, assignmentId, body) {
       metadata: { fields: Object.keys(changes) },
     }, trx);
     if (changes.dueDate) {
-      const res = await notificationService.notify(trx, {
+      await notificationService.notify(trx, {
         userIds: [a.user_id],
         organisationId: a.organisation_id,
         type: NOTIFY.updated,
@@ -566,15 +601,44 @@ async function updateAssignment(req, assignmentId, body) {
         deferEmail: true,
         respectEmailPreferences: true,
       });
-      pendingEmails = res.pendingEmails || [];
+      if (a.user_id !== req.principal.id) {
+        const [learner, course] = await Promise.all([
+          db.findOne('ct_users', { id: a.user_id }, trx, { columns: ['full_name', 'email'] }),
+          db.findOne('ct_courses', { id: a.course_id }, trx, { columns: ['title'] }),
+        ]);
+        emailEvents.push({
+          organisationId: a.organisation_id,
+          notificationType: NOTIFY.updated,
+          recipientUserId: a.user_id,
+          recipientEmail: learner?.email || null,
+          recipientRole: 'learner',
+          entityType: 'training_assignment',
+          entityId: a.id,
+          assignmentId: a.id,
+          courseId: a.course_id,
+          idempotencyKey: `assignment:${a.id}:${NOTIFY.updated}:${a.user_id}:${nextDueDate || 'none'}`,
+          templateKind: 'mandatory_training',
+          linkPath: TRAINING_LINK,
+          title: TITLES[NOTIFY.updated],
+          respectEmailPreferences: true,
+          templateData: {
+            eventKind: 'updated',
+            recipientName: learner?.full_name || null,
+            courseTitle: course?.title || 'Training Course',
+            assignmentType: patch.assignment_type || a.assignment_type,
+            priority: patch.priority || a.priority,
+            dueDate: nextDueDate,
+          },
+        });
+      }
     }
   });
-  await notificationService.dispatchEmails(pendingEmails);
+  await dispatchAfterCommit(emailEvents, req);
   return getAssignmentDetail(req.scope, assignmentId);
 }
 
 async function cancelAssignment(req, assignmentId, reason) {
-  let pendingEmails = [];
+  const emailEvents = [];
   await db.transaction(async (trx) => {
     const a = await findAssignmentInScope(req.scope, assignmentId, trx, { forUpdate: true });
     if (!a) throw AppError.notFound();
@@ -590,6 +654,16 @@ async function cancelAssignment(req, assignmentId, reason) {
       updated_at: now,
     }, trx);
     await cancelPendingReminders(trx, a.id);
+    await db.update('ct_email_deliveries', {
+      assignment_id: a.id,
+      status: ['pending', 'retry_scheduled'],
+    }, {
+      status: 'cancelled',
+      skip_reason: 'cancelled',
+      next_retry_at: null,
+      locked_until: null,
+      updated_at: now,
+    }, trx);
     await progress.recordEvent(trx, {
       assignment: a,
       eventType: 'cancelled',
@@ -606,7 +680,7 @@ async function cancelAssignment(req, assignmentId, reason) {
       entityId: a.id,
       metadata: { courseId: a.course_id, fromStatus: a.status },
     }, trx);
-    const res = await notificationService.notify(trx, {
+    await notificationService.notify(trx, {
       userIds: [a.user_id],
       organisationId: a.organisation_id,
       type: NOTIFY.cancelled,
@@ -617,9 +691,38 @@ async function cancelAssignment(req, assignmentId, reason) {
       deferEmail: true,
       respectEmailPreferences: true,
     });
-    pendingEmails = res.pendingEmails || [];
+    if (a.user_id !== req.principal.id) {
+      const [learner, course] = await Promise.all([
+        db.findOne('ct_users', { id: a.user_id }, trx, { columns: ['full_name', 'email'] }),
+        db.findOne('ct_courses', { id: a.course_id }, trx, { columns: ['title'] }),
+      ]);
+      emailEvents.push({
+        organisationId: a.organisation_id,
+        notificationType: NOTIFY.cancelled,
+        recipientUserId: a.user_id,
+        recipientEmail: learner?.email || null,
+        recipientRole: 'learner',
+        entityType: 'training_assignment',
+        entityId: a.id,
+        assignmentId: a.id,
+        courseId: a.course_id,
+        idempotencyKey: `assignment:${a.id}:${NOTIFY.cancelled}:${a.user_id}`,
+        templateKind: 'mandatory_training',
+        linkPath: TRAINING_LINK,
+        title: TITLES[NOTIFY.cancelled],
+        respectEmailPreferences: true,
+        templateData: {
+          eventKind: 'cancelled',
+          recipientName: learner?.full_name || null,
+          courseTitle: course?.title || 'Training Course',
+          assignmentType: a.assignment_type,
+          priority: a.priority,
+          dueDate: a.due_date,
+        },
+      });
+    }
   });
-  await notificationService.dispatchEmails(pendingEmails);
+  await dispatchAfterCommit(emailEvents, req);
   return getAssignmentDetail(req.scope, assignmentId);
 }
 

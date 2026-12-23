@@ -3,17 +3,42 @@
 const express = require('express');
 const { validate } = require('../../../core/middleware/validate');
 const { requirePermission } = require('../../../core/middleware/authorize');
+const { verifyLimiter, certificateDownloadLimiter, manualRetryLimiter } = require('../../../core/middleware/rateLimiter');
+const storage = require('../../../config/storage');
 const AppError = require('../../../core/errors/AppError');
 const service = require('./certificate.service');
 const v = require('./certificate.validation');
 
-function sendPdf(res, certificateNumber, buffer) {
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `attachment; filename="certificate-${certificateNumber}.pdf"`);
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-  res.send(buffer);
+function sendPdfDownload(res, next, file) {
+  const safeFilename = String(file.filename || 'certificate.pdf').replace(/[^A-Za-z0-9._-]/g, '_');
+  const headers = {
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': storage.buildContentDisposition(safeFilename),
+    'Cache-Control': 'private, no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+  };
+  if (file.sizeBytes != null) headers['Content-Length'] = String(file.sizeBytes);
+  if (file.sha256Checksum) headers.ETag = `"${file.sha256Checksum}"`;
+  res.set(headers);
+
+  if (file.stream) {
+    const cleanupStream = () => {
+      if (file.stream && !file.stream.destroyed) file.stream.destroy();
+    };
+    res.once('close', () => {
+      if (!res.writableEnded) cleanupStream();
+    });
+    res.once('error', cleanupStream);
+    file.stream.once('error', (err) => {
+      cleanupStream();
+      if (!res.headersSent) return next(err);
+      if (!res.destroyed) res.destroy();
+      return undefined;
+    });
+    return file.stream.pipe(res);
+  }
+  return res.send(file.buffer);
 }
 
 // ---- Staff: mounted at /api/consulting/admin ----------------------------------------------------
@@ -43,6 +68,42 @@ adminRouter.get(
   validate({ params: v.certificateIdParam }),
   async (req, res) => {
     res.json({ data: await service.getStaffCertificate(req.scope, req.valid.params.certificateId) });
+  },
+);
+
+adminRouter.get(
+  '/certificates/:certificateId/download',
+  requirePermission('training.compliance.read'),
+  certificateDownloadLimiter,
+  validate({ params: v.certificateIdParam }),
+  async (req, res, next) => {
+    let file;
+    try {
+      file = await service.downloadStaffPdf(req, req.valid.params.certificateId);
+      return sendPdfDownload(res, next, file);
+    } catch (err) {
+      if (file?.stream && !file.stream.destroyed) file.stream.destroy();
+      return next(err);
+    }
+  },
+);
+
+adminRouter.get(
+  '/certificates/:certificateId/pdf-status',
+  requirePermission('training.compliance.read'),
+  validate({ params: v.certificateIdParam }),
+  async (req, res) => {
+    res.json({ data: await service.getStaffPdfStatus(req.scope, req.valid.params.certificateId) });
+  },
+);
+
+adminRouter.post(
+  '/certificates/:certificateId/pdf/retry',
+  requirePermission('training.certificate.issue'),
+  manualRetryLimiter,
+  validate({ params: v.certificateIdParam }),
+  async (req, res) => {
+    res.json({ data: await service.retryStaffCertificatePdf(req, req.valid.params.certificateId, { force: true }) });
   },
 );
 
@@ -86,15 +147,27 @@ clientRouter.get(
 );
 
 clientRouter.get(
-  '/training/certificates/:certificateId/download',
+  '/training/certificates/:certificateId/pdf-status',
   requirePermission('client.training.certificates.self.read'),
   validate({ params: v.certificateIdParam }),
+  async (req, res) => {
+    res.json({ data: await service.getLearnerPdfStatus(req.principal, req.valid.params.certificateId) });
+  },
+);
+
+clientRouter.get(
+  '/training/certificates/:certificateId/download',
+  requirePermission('client.training.certificates.self.read'),
+  certificateDownloadLimiter,
+  validate({ params: v.certificateIdParam }),
   async (req, res, next) => {
+    let file;
     try {
-      const { buffer, certificateNumber } = await service.renderLearnerPdf(req.principal, req.valid.params.certificateId);
-      sendPdf(res, certificateNumber, buffer);
+      file = await service.downloadLearnerPdf(req, req.valid.params.certificateId);
+      return sendPdfDownload(res, next, file);
     } catch (err) {
-      next(err);
+      if (file?.stream && !file.stream.destroyed) file.stream.destroy();
+      return next(err);
     }
   },
 );
@@ -137,11 +210,12 @@ clientRouter.get(
   },
 );
 
-// ---- Public verification: mounted at /api/consulting/verify (no login; global API rate limit) ---
+// ---- Public verification: mounted at /api/consulting/verify (rate-limited, no login) -----------
 const publicRouter = express.Router();
 
 publicRouter.get(
   '/certificates/:code',
+  verifyLimiter,
   validate({ params: v.verificationCodeParam }),
   async (req, res) => {
     res.json({ data: await service.verifyByCode(req.valid.params.code) });

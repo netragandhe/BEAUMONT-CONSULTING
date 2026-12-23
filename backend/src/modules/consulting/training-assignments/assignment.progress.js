@@ -45,8 +45,12 @@ function latestTs(values) {
   return values.filter(Boolean).reduce((max, v) => (max === null || v > max ? v : max), null);
 }
 
-/** True when a timestamp exists and is inside the evidence window (no window = any time). */
-const inWindow = (ts, windowStart) => Boolean(ts) && (!windowStart || ts >= windowStart);
+/**
+ * True when a timestamp exists and is inside the evidence window (no window = any time). Strictly AFTER the
+ * window start: the evidence behind the previous certificate (submitted at or before its issue time, possibly
+ * in the same millisecond) must never count again as renewal evidence.
+ */
+const inWindow = (ts, windowStart) => Boolean(ts) && (!windowStart || ts > windowStart);
 
 function validityMonthsOf(course) {
   const months = Number(course?.certificate_validity_months);

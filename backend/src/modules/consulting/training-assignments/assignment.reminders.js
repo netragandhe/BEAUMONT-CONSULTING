@@ -24,8 +24,8 @@
 const db = require('../../../database/db');
 const { audit } = require('../../../core/middleware/auditLogger');
 const { newId, nowSql, todaySql } = require('../../../core/utils');
-const mail = require('../../../core/mail');
 const notificationService = require('../notifications/notification.service');
+const emailDelivery = require('../notifications/email-delivery.service');
 const lifecycle = require('../certificates/certificate.lifecycle');
 const progress = require('./assignment.progress');
 
@@ -165,20 +165,64 @@ async function cancelStaleReminders(now) {
   return Number(changed) || 0;
 }
 
-async function sendEmail(row) {
+async function sendEmail(row, assignment = null) {
   const type = row.notification_type;
-  if (!notificationService.isEmailEnabledForType(type)) return 'not_enabled';
-  const optedOut = await notificationService.emailOptedOutUserIds(null, [row.recipient_user_id], type);
-  if (optedOut.has(row.recipient_user_id)) return 'opted_out';
-  const user = await db.findOne('ct_users', { id: row.recipient_user_id });
-  if (!user || user.status !== 'active' || !user.email) return 'no_address';
-  try {
-    await mail.sendNotificationEmail({ to: user.email, title: TITLE[type], linkPath: LINK });
-    return 'sent';
-  } catch (err) {
-    console.error('[assignment-reminders] email_send_failed', { code: err?.code || 'MAIL_ERROR' });
-    return 'failed';
+  const meta = await db.first(sql`
+    SELECT co.title AS course_title, o.name AS organisation_name,
+           u.full_name AS recipient_name, u.email AS recipient_email
+    FROM ct_training_assignments a
+    LEFT JOIN ct_courses co ON co.id = a.course_id
+    LEFT JOIN ct_organisations o ON o.id = a.organisation_id
+    LEFT JOIN ct_users u ON u.id = ${row.recipient_user_id}
+    WHERE a.id = ${row.assignment_id}
+    LIMIT 1`, null);
+
+  const isEscalation = type === TYPE.escalation;
+  const eventKind = type === TYPE.due ? 'due' : (type === TYPE.overdue ? 'overdue' : 'due_soon');
+  const delivery = await emailDelivery.enqueueAndAttemptDelivery({
+    organisationId: row.organisation_id,
+    notificationType: type,
+    recipientUserId: row.recipient_user_id,
+    recipientEmail: meta?.recipient_email || null,
+    recipientRole: row.recipient_role,
+    entityType: 'training_assignment_reminder',
+    entityId: row.id,
+    assignmentId: row.assignment_id,
+    courseId: assignment?.course_id || null,
+    idempotencyKey: `assignment_reminder:${row.id}`,
+    scheduledFor: new Date(),
+    templateKind: isEscalation ? 'manager_compliance' : 'mandatory_training',
+    linkPath: LINK,
+    title: TITLE[type],
+    respectEmailPreferences: true,
+    attemptImmediately: true,
+    templateData: isEscalation
+      ? {
+          kind: 'escalation',
+          recipientName: meta?.recipient_name || null,
+          organisationName: meta?.organisation_name || null,
+          courseTitle: meta?.course_title || 'Mandatory Training',
+          dueDate: row.due_date,
+          offsetDays: row.offset_days,
+        }
+      : {
+          eventKind,
+          recipientName: meta?.recipient_name || null,
+          courseTitle: meta?.course_title || 'Training Course',
+          assignmentType: assignment?.assignment_type || 'mandatory',
+          priority: assignment?.priority || 'normal',
+          dueDate: row.due_date,
+          offsetDays: row.offset_days,
+        },
+  });
+
+  if (delivery.outcome === 'sent') return 'sent';
+  if (delivery.outcome === 'skipped') {
+    return ['not_enabled', 'opted_out', 'no_address'].includes(delivery.emailStatus)
+      ? delivery.emailStatus
+      : 'not_enabled';
   }
+  return 'failed';
 }
 
 const EMAIL_COUNTER = {
@@ -209,7 +253,7 @@ async function deliverRow(row, { summary, req = null }) {
       });
       await db.update(TABLE, { id: row.id }, { in_app_created: true, updated_at: nowSql() }, null);
     }
-    const emailStatus = await sendEmail(row);
+    const emailStatus = await sendEmail(row, assignment);
     const failedEmail = emailStatus === 'failed';
     await db.update(TABLE, { id: row.id }, {
       status: failedEmail ? 'failed' : 'sent',
@@ -297,9 +341,16 @@ async function processCandidate(assignmentId, { offsetDays, today, now, summary,
 /**
  * One reminder run. `today` defaults to the UTC date. Returns a summary without personal data.
  */
-async function runAssignmentReminders({ config = readAssignmentReminderConfig(process.env), today = todaySql(), now = new Date(), req = null } = {}) {
+async function runAssignmentReminders({
+  config = readAssignmentReminderConfig(process.env),
+  today = todaySql(),
+  now = new Date(),
+  req = null,
+  mode = 'all',
+} = {}) {
   const summary = {
     today,
+    mode,
     offsets: config.offsets,
     overdueEscalationDays: config.overdueEscalationDays,
     staleCancelled: 0,
@@ -330,9 +381,16 @@ async function runAssignmentReminders({ config = readAssignmentReminderConfig(pr
     ORDER BY r.updated_at ASC
     LIMIT ${Number(config.batchSize)}`, null);
 
-  const targets = config.offsets.map((offset) => ({ offsetDays: offset, dueDate: lifecycle.addDaysUtc(today, offset) }));
-  for (const days of config.overdueEscalationDays) {
-    targets.push({ offsetDays: -days, dueDate: lifecycle.addDaysUtc(today, -days) });
+  const targets = [];
+  if (mode === 'all' || mode === 'due') {
+    for (const offset of config.offsets) {
+      targets.push({ offsetDays: offset, dueDate: lifecycle.addDaysUtc(today, offset) });
+    }
+  }
+  if (mode === 'all' || mode === 'overdue') {
+    for (const days of config.overdueEscalationDays) {
+      targets.push({ offsetDays: -days, dueDate: lifecycle.addDaysUtc(today, -days) });
+    }
   }
 
   for (const target of targets) {

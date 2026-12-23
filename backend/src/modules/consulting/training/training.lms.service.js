@@ -1080,7 +1080,7 @@ async function submitAttempt(req, attemptId, body) {
   let expiredFlag = false;
   let updatedAttempt = null;
   let quiz = null;
-  let pendingEmails = [];
+  let certIssuance = null;
 
   await db.transaction(async (trx) => {
     const attempt = await db.findOne(lmsRepo.ATTEMPTS, {
@@ -1243,19 +1243,20 @@ async function submitAttempt(req, attemptId, body) {
     // D1-MP6: a passed course-level assessment issues an e-learning certificate (idempotent).
     if (passed === true) {
       const course = await db.findOne('ct_courses', { id: quiz.course_id }, trx);
-      const issuance = await certificateService.issueFromPassedAttempt(trx, req, {
+      certIssuance = await certificateService.issueFromPassedAttempt(trx, req, {
         attempt: { ...attempt, passed },
         quiz,
         course,
       });
-      pendingEmails = issuance.pendingEmails || [];
     }
 
     updatedAttempt = await db.findOne(lmsRepo.ATTEMPTS, { id: attemptId }, trx);
   });
 
-  // Emails go out only after the commit, so a rolled-back submit never sends a certificate email.
-  await notificationService.dispatchEmails(pendingEmails);
+  // PDF generation and tracked emails run only after commit (rollback never creates PDFs or sends emails).
+  if (certIssuance?.issued) {
+    await certificateService.finalizeIssuedCertificate(certIssuance, { req });
+  }
   // D1-MP10: a submitted (possibly passed) assessment may complete an assignment (best effort).
   if (quiz) await assignmentProgress.afterLearnerActivity({ userId, courseId: quiz.course_id, req });
 
@@ -1455,7 +1456,7 @@ function staffAttemptToApi(row) {
  */
 async function gradeAttempt(req, attemptId, body) {
   let updated = null;
-  let pendingEmails = [];
+  let certIssuance = null;
 
   await db.transaction(async (trx) => {
     const attempt = await lmsRepo.findAttemptForStaff(req.scope, attemptId, trx, { forUpdate: true });
@@ -1525,18 +1526,20 @@ async function gradeAttempt(req, attemptId, body) {
 
     if (passed) {
       const course = await db.findOne('ct_courses', { id: quiz.course_id }, trx);
-      const issuance = await certificateService.issueFromPassedAttempt(trx, req, {
+      certIssuance = await certificateService.issueFromPassedAttempt(trx, req, {
         attempt: { ...attempt, passed },
         quiz,
         course,
+        issuerName: req.principal?.fullName || null,
       });
-      pendingEmails = issuance.pendingEmails || [];
     }
 
     updated = await db.findOne(lmsRepo.ATTEMPTS, { id: attempt.id }, trx);
   });
 
-  await notificationService.dispatchEmails(pendingEmails);
+  if (certIssuance?.issued) {
+    await certificateService.finalizeIssuedCertificate(certIssuance, { req });
+  }
   // D1-MP10: a manually graded pass may complete the learner's assignment (best effort).
   if (updated) await assignmentProgress.afterLearnerActivity({ userId: updated.user_id, courseId: updated.course_id, req });
   return staffAttemptToApi(updated);

@@ -490,3 +490,33 @@ Reuses existing endpoints `GET /admin/reports/:type` and `GET /client/reports/:t
 - `csv` and `xlsx` prefix values starting with `=`, `+`, `-`, `@`, `\t`, or `\r` with `'`.
 - `GET /client/training/certificates/:certificateId/download` now also sets `Content-Security-Policy: default-src 'none'; sandbox`.
 
+## Certificate PDF Generation, Email Delivery Tracking & Cron Jobs (D1-MP11)
+
+Extends D1-MP6 and D1-MP10 additively. No permissions were added to `ROLE_PERMISSIONS.md` / `authorize.js`.
+
+**Certificate DTO additions (safe; never exposes `documentId`, `storageKey` or filesystem paths):**
+`issuerName`, `pdfStatus` (`pending|processing|generated|failed`), `pdfAvailable` (boolean), `pdfGeneratedAt`, `pdfAttempts`.
+
+| Who | Method & Path | Permission | Notes |
+|---|---|---|---|
+| Staff | `GET /admin/certificates/:certificateId/download` | `training.compliance.read` | Org-scoped branded PDF download from private storage (`attachment`, `private, no-store`, `nosniff`, sandbox CSP, audited `certificate.downloaded`, rate-limited). `409` if revoked, `404` outside scope. |
+| Staff | `GET /admin/certificates/:certificateId/pdf-status` | `training.compliance.read` | Safe PDF status metadata including `pdfLastError` (sanitised) and `pdfNextRetryAt`. |
+| Staff | `POST /admin/certificates/:certificateId/pdf/retry` | `training.certificate.issue` | Regenerates/retries a non-revoked certificate PDF into private storage (rate-limited, audited). `409` if revoked. |
+| Client | `GET /client/training/certificates/:certificateId/pdf-status` | `client.training.certificates.self.read` | Own certificate PDF status only (`404` otherwise). |
+| Public | `GET /verify/certificates/:code` | none (`verifyLimiter`) | Unchanged minimal 7-field response, now protected by a dedicated rate limiter. |
+| Staff | `GET /admin/training-compliance/email-deliveries` | `training.compliance.read` | Paginated `ct_email_deliveries` ledger (recipient emails masked). Filters: `organisationId, status, notificationType, recipientRole, certificateId, assignmentId, courseId, from, to`. |
+| Staff | `GET /admin/training-compliance/email-deliveries/failed` | `training.compliance.read` | Monitors `failed` and `retry_scheduled` email deliveries (org-scoped). |
+| Staff | `GET /admin/training-compliance/email-deliveries/:deliveryId` | `training.compliance.read` | Single email delivery detail (`404` outside scope). |
+| Staff | `POST /admin/training-compliance/email-deliveries/:deliveryId/retry` | `training.course.manage` | Authorised manual retry (rate-limited, audited). `409` if `sent`, `cancelled`, `skipped`, or actively locked. |
+| Staff | `GET /admin/training-compliance/notifications-summary` | `training.compliance.read` | Org-scoped counts for `emailDeliveries`, `certificatePdfs`, `certificateReminders`, `assignmentReminders`, and safe `mailConfiguration` status (no credentials). |
+| Staff | `GET /admin/training-compliance/jobs` | `training.compliance.read` | Scheduler state, timezone, configured schedules, and DB-backed lock state for all 6 jobs. |
+| Staff | `GET /admin/training-compliance/jobs/runs` | `training.compliance.read` | Paginated `ct_job_runs` history (filters: `jobName`, `status`). No PII. |
+| Staff | `POST /admin/training-compliance/jobs/:jobName/run` | `settings.write` | Manually triggers one registered job under DB lock (rate-limited, audited). `409` if already running. |
+| Client | `GET /client/training/compliance/email-deliveries` | `client.training.compliance.read` | Own organisation only, recipient emails masked. `client_manager` denied (`403`). |
+| Client | `GET /client/training/compliance/email-deliveries/failed` | `client.training.compliance.read` | Own organisation failed/retry-scheduled email deliveries. `client_manager` denied (`403`). |
+| Client | `GET /client/training/compliance/notifications-summary` | `client.training.compliance.read` | Own organisation summary (excludes server `mailConfiguration`). `client_manager` denied (`403`). |
+
+**Scheduled jobs (DB-locked via `ct_job_locks`, logged in `ct_job_runs`):**
+`certificate_expiry_reminders`, `certificate_renewal_reminders` (includes org-scoped manager compliance digest), `mandatory_training_reminders`, `overdue_training_notifications`, `certificate_pdf_retry`, `email_delivery_retry`. Invoked by in-process scheduler when `CRON_ENABLED=1` (graceful shutdown on SIGTERM/SIGINT) or via `node src/scripts/run-jobs.js [jobName|all]`.
+
+
