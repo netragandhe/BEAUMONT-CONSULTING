@@ -288,10 +288,15 @@ export function ManagerAttendanceProgressPanel({
   orgs,
   courses,
   certificateRows,
+  initialRows = null,
   onError,
   onNotice,
 }) {
-  const [state, setState] = useState({ status: "loading", rows: [], meta: null, error: "" });
+  const [state, setState] = useState(() => (
+    Array.isArray(initialRows)
+      ? { status: "ready", rows: initialRows, meta: { page: 1, pageSize: 100, total: initialRows.length }, error: "" }
+      : { status: "loading", rows: [], meta: null, error: "" }
+  ));
   const [orgFilter, setOrgFilter] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -307,6 +312,10 @@ export function ManagerAttendanceProgressPanel({
   const pageSize = 20;
 
   useEffect(() => {
+    const isDefaultUnfiltered = !orgFilter && !from && !to && reload === 0;
+    if (isDefaultUnfiltered && Array.isArray(initialRows)) {
+      return undefined;
+    }
     const controller = new AbortController();
     const q = new URLSearchParams({ format: "json", page: "1", pageSize: "100" });
     if (isStaff && orgFilter) q.set("organisationId", orgFilter);
@@ -326,7 +335,7 @@ export function ManagerAttendanceProgressPanel({
       });
 
     return () => controller.abort();
-  }, [from, isStaff, orgFilter, reload, to, token]);
+  }, [from, initialRows, isStaff, orgFilter, reload, to, token]);
 
   const courseOptions = useMemo(() => {
     const set = new Set();
@@ -589,10 +598,15 @@ export function ManagerCertificatesPanel({
   isStaff,
   orgs,
   courses,
+  initialRows = null,
   onError,
   onNotice,
 }) {
-  const [state, setState] = useState({ status: "loading", rows: [], meta: null, error: "" });
+  const [state, setState] = useState(() => (
+    Array.isArray(initialRows)
+      ? { status: "ready", rows: initialRows, meta: { page: 1, pageSize: 100, total: initialRows.length }, error: "" }
+      : { status: "loading", rows: [], meta: null, error: "" }
+  ));
   const [orgFilter, setOrgFilter] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -606,6 +620,10 @@ export function ManagerCertificatesPanel({
   const pageSize = 20;
 
   useEffect(() => {
+    const isDefaultUnfiltered = !orgFilter && !from && !to && reload === 0;
+    if (isDefaultUnfiltered && Array.isArray(initialRows)) {
+      return undefined;
+    }
     const controller = new AbortController();
     const q = new URLSearchParams({ format: "json", page: "1", pageSize: "100" });
     if (isStaff && orgFilter) q.set("organisationId", orgFilter);
@@ -625,7 +643,7 @@ export function ManagerCertificatesPanel({
       });
 
     return () => controller.abort();
-  }, [from, isStaff, orgFilter, reload, to, token]);
+  }, [from, initialRows, isStaff, orgFilter, reload, to, token]);
 
   const courseOptions = useMemo(() => {
     const set = new Set();

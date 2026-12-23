@@ -1369,6 +1369,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
           orgs={orgs}
           courses={courses}
           certificateRows={isStaff ? reportCertificateRows : certificates}
+          initialRows={isStaff ? reportAttendanceRows : null}
           onError={setError}
           onNotice={setNotice}
         />
@@ -1380,6 +1381,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
           isStaff={isStaff}
           orgs={orgs}
           courses={courses}
+          initialRows={reportCertificateRows}
           onError={setError}
           onNotice={setNotice}
         />

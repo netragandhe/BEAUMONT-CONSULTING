@@ -762,8 +762,12 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
           {activePage === "documents" && (
             <DocumentsPage user={user} token={token} permissions={permissions} documentId={resolvedRoute.documentId} onNavigate={onNavigate} />
           )}
-          {activePage === "actions" && <ActionsPage user={user} token={token} permissions={permissions} />}
-          {activePage === "meetings" && <MeetingsPage user={user} token={token} permissions={permissions} />}
+          {activePage === "actions" && (
+            <ActionsPage user={user} token={token} permissions={permissions} actionId={resolvedRoute.actionId} onNavigate={navigate} />
+          )}
+          {activePage === "meetings" && (
+            <MeetingsPage user={user} token={token} permissions={permissions} meetingId={resolvedRoute.meetingId} onNavigate={navigate} />
+          )}
           {activePage === "training" && (
             <TrainingPage
               user={user}
@@ -778,7 +782,9 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
           )}
           {activePage === "notifications" && <NotificationsPage user={user} token={token} onNavigate={onNavigate} />}
           {activePage === "reports" && <ReportsPage user={user} token={token} permissions={permissions} />}
-          {activePage === "support" && <SupportPage user={user} token={token} permissions={permissions} />}
+          {activePage === "support" && (
+            <SupportPage user={user} token={token} permissions={permissions} requestId={resolvedRoute.requestId} onNavigate={navigate} />
+          )}
           {activePage === "settings" && <SettingsPage user={user} token={token} permissions={permissions} />}
           {activePage === "audit" && <AuditLogsPage token={token} />}
         </div>
