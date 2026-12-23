@@ -3,6 +3,8 @@ import { apiRequest, formatDate, initials, label, setUnauthorizedHandler, TOKEN_
 import { buildNavigation, normalizePath, resolvePortalRoute } from "./routes";
 import AcceptInvitePage from "./components/AcceptInvitePage";
 import ForgotPasswordPage from "./components/ForgotPasswordPage";
+import VerifyCertificatePage from "./components/VerifyCertificatePage";
+import { extractPublicVerifyCode } from "./trainingRecordsUtils";
 import MfaSecurityPage from "./components/MfaSecurityPage";
 import { OrganisationLogoAvatar, OrganisationLogoCard } from "./components/OrganisationLogoCard";
 import OrganisationUsersSection from "./components/OrganisationUsersSection";
@@ -87,6 +89,10 @@ function readPublicAuthRoute() {
       if (hashPath === "/accept-invite" || hashPath === "/forgot-password" || hashPath === "/reset-password") {
         return { route: hashPath, token: parsed.searchParams.get("token") || "" };
       }
+      const hashVerifyCode = extractPublicVerifyCode(hashPath);
+      if (hashVerifyCode) {
+        return { route: "/verify-certificate", code: hashVerifyCode };
+      }
     } catch {
       // Ignore malformed hash
     }
@@ -94,6 +100,10 @@ function readPublicAuthRoute() {
   const path = normalizePath(window.location.pathname);
   if (path === "/accept-invite" || path === "/forgot-password" || path === "/reset-password") {
     return { route: path, token: new URLSearchParams(window.location.search).get("token") || "" };
+  }
+  const verifyCode = extractPublicVerifyCode(path);
+  if (verifyCode) {
+    return { route: "/verify-certificate", code: verifyCode };
   }
   return null;
 }
@@ -223,6 +233,15 @@ function App() {
         token={publicAuthRoute.token}
         onGoToLogin={() => navigateTo("/")}
         onGoToForgotPassword={() => navigateTo("/forgot-password")}
+      />
+    );
+  }
+
+  if (publicAuthRoute?.route === "/verify-certificate") {
+    return (
+      <VerifyCertificatePage
+        code={publicAuthRoute.code}
+        onGoToLogin={() => navigateTo("/")}
       />
     );
   }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiRequest, label } from "../api";
 import { formatDateTime } from "../constants";
+import { isCertificateNotification } from "../trainingRecordsUtils";
 import {
   EmptyState,
   ErrorPanel,
@@ -87,6 +88,7 @@ export default function NotificationsPage({ user, token, onNavigate }) {
   const isStaff = user.userType === "staff";
   const prefix = isStaff ? "/admin" : "/client";
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [renewalsOnly, setRenewalsOnly] = useState(false);
   const [typeFilter, setTypeFilter] = useState("");
   const [page, setPage] = useState(1);
   const [state, setState] = useState({ status: "loading", rows: [], meta: null, error: "" });
@@ -126,8 +128,12 @@ export default function NotificationsPage({ user, token, onNavigate }) {
   }, [state.rows]);
 
   const visibleRows = useMemo(
-    () => (typeFilter ? state.rows.filter((row) => row.type === typeFilter) : state.rows),
-    [state.rows, typeFilter],
+    () => state.rows.filter((row) => {
+      if (renewalsOnly && !isCertificateNotification(row.type)) return false;
+      if (typeFilter && row.type !== typeFilter) return false;
+      return true;
+    }),
+    [renewalsOnly, state.rows, typeFilter],
   );
 
   const hasUnreadOnPage = useMemo(() => state.rows.some((row) => !row.readAt), [state.rows]);
@@ -208,20 +214,29 @@ export default function NotificationsPage({ user, token, onNavigate }) {
             <button
               type="button"
               role="tab"
-              aria-selected={!unreadOnly}
-              className={`tab-btn ${!unreadOnly ? "tab-btn-active" : ""}`}
-              onClick={() => { setUnreadOnly(false); setPage(1); }}
+              aria-selected={!unreadOnly && !renewalsOnly}
+              className={`tab-btn ${!unreadOnly && !renewalsOnly ? "tab-btn-active" : ""}`}
+              onClick={() => { setUnreadOnly(false); setRenewalsOnly(false); setPage(1); }}
             >
               All
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={unreadOnly}
-              className={`tab-btn ${unreadOnly ? "tab-btn-active" : ""}`}
-              onClick={() => { setUnreadOnly(true); setPage(1); }}
+              aria-selected={unreadOnly && !renewalsOnly}
+              className={`tab-btn ${unreadOnly && !renewalsOnly ? "tab-btn-active" : ""}`}
+              onClick={() => { setUnreadOnly(true); setRenewalsOnly(false); setPage(1); }}
             >
               Unread only
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={renewalsOnly}
+              className={`tab-btn ${renewalsOnly ? "tab-btn-active" : ""}`}
+              onClick={() => { setRenewalsOnly(true); setUnreadOnly(false); setPage(1); }}
+            >
+              Renewals &amp; expiry
             </button>
           </div>
           {availableTypes.length > 0 && (
@@ -289,8 +304,8 @@ export default function NotificationsPage({ user, token, onNavigate }) {
           </>
         ) : (
           <EmptyState
-            title={unreadOnly ? "No unread notifications" : "You’re all caught up"}
-            detail={typeFilter ? "Try clearing the category filter to view other alerts." : "New notifications will appear here."}
+            title={renewalsOnly ? "No renewal or expiry notifications" : unreadOnly ? "No unread notifications" : "You’re all caught up"}
+            detail={renewalsOnly || typeFilter ? "Try clearing your filter to view other alerts." : "New notifications will appear here."}
           />
         ))}
       </section>

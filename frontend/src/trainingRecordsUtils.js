@@ -69,3 +69,49 @@ export function canAccessOrgCompliance(user, permissions) {
   }
   return false;
 }
+
+const CERTIFICATE_NOTIFICATION_SET = new Set([
+  "training.certificate_issued",
+  "training.certificate_renewed",
+  "training.certificate_revoked",
+  "training.certificate_expiring",
+  "training.certificate_expired",
+  "training.renewal_overdue",
+]);
+
+export function isCertificateNotification(type) {
+  return CERTIFICATE_NOTIFICATION_SET.has(String(type || ""));
+}
+
+export function sortComplianceCertificates(rows = [], sortBy = "expiry_asc") {
+  const copy = [...rows];
+  if (sortBy === "expiry_desc") {
+    copy.sort((a, b) => {
+      if (!a.expiresOn && !b.expiresOn) return 0;
+      if (!a.expiresOn) return 1;
+      if (!b.expiresOn) return -1;
+      return b.expiresOn.localeCompare(a.expiresOn);
+    });
+  } else if (sortBy === "issued_desc") {
+    copy.sort((a, b) => new Date(b.issuedAt || 0) - new Date(a.issuedAt || 0));
+  } else if (sortBy === "holder_asc") {
+    copy.sort((a, b) => String(a.holderName || "").localeCompare(String(b.holderName || "")));
+  } else if (sortBy === "course_asc") {
+    copy.sort((a, b) => String(a.courseTitle || "").localeCompare(String(b.courseTitle || "")));
+  } else if (sortBy === "status_asc") {
+    copy.sort((a, b) => String(a.status || "").localeCompare(String(b.status || "")));
+  } else {
+    copy.sort((a, b) => {
+      if (!a.expiresOn && !b.expiresOn) return 0;
+      if (!a.expiresOn) return 1;
+      if (!b.expiresOn) return -1;
+      return a.expiresOn.localeCompare(b.expiresOn);
+    });
+  }
+  return copy;
+}
+
+export function extractPublicVerifyCode(pathname = "") {
+  const match = String(pathname || "").match(/^\/verify-certificate\/([A-Za-z0-9_-]{1,128})\/?$/);
+  return match ? match[1] : null;
+}

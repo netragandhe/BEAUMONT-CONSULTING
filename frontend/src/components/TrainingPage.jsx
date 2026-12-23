@@ -33,6 +33,7 @@ import {
 import { CourseDetailLmsView, QuizAttemptView } from "./CourseLmsViewer";
 import {
   CertificateCompliancePanel,
+  CertificateDetailModal,
   LearnerQuizHistoryPanel,
   LearnerRenewalsPanel,
 } from "./TrainingLifecycleViews";
@@ -118,6 +119,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
   const [renewals, setRenewals] = useState([]);
   const [renewalsError, setRenewalsError] = useState("");
   const [certVerification, setCertVerification] = useState({});
+  const [selectedLearnerCert, setSelectedLearnerCert] = useState(null);
   const [downloadingCertId, setDownloadingCertId] = useState("");
   const [dashboardTraining, setDashboardTraining] = useState(null);
   const [staffDashboard, setStaffDashboard] = useState(null);
@@ -1515,6 +1517,15 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
                             ) : (
                               <span className="muted">{cert.status === "revoked" ? "Revoked" : "—"}</span>
                             )}
+                            {canSelfCerts && (
+                              <button
+                                type="button"
+                                className="button button-secondary button-small"
+                                onClick={() => setSelectedLearnerCert(cert)}
+                              >
+                                Details
+                              </button>
+                            )}
                             {canSelfCerts && !vCode && (
                               <button
                                 type="button"
@@ -1573,9 +1584,11 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
               token={token}
               isStaff={isStaff}
               canRevoke={canRevokeCert}
+              hasTrainingReport={hasTrainingReport}
               orgs={orgs}
               courses={courses}
               onNotice={setNotice}
+              onError={setError}
             />
           )}
           {isStaff && (
@@ -1617,6 +1630,17 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
             setReload((r) => r + 1);
           }}
           onClose={() => setEditingCourse(null)}
+        />
+      )}
+
+      {selectedLearnerCert && !isStaff && (
+        <CertificateDetailModal
+          certificateId={selectedLearnerCert.id}
+          initialCert={selectedLearnerCert}
+          isStaff={false}
+          canDownloadLearnerPdf={canSelfCerts}
+          token={token}
+          onClose={() => setSelectedLearnerCert(null)}
         />
       )}
     </>
