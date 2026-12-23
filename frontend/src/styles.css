@@ -17,6 +17,8 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
+  min-height: 100dvh;
+  overflow-x: clip;
   font-family: var(--font-sans);
   font-size: var(--text-base);
   line-height: var(--leading-normal);
@@ -784,6 +786,7 @@ code {
    -------------------------------------------------------------------------- */
 .portal {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--bg-app);
 }
 
@@ -3138,7 +3141,7 @@ tbody tr:hover {
     width: min(288px, 84vw);
     max-height: calc(100vh - var(--header-height));
     max-height: calc(100dvh - var(--header-height));
-    padding: var(--space-4) var(--space-3);
+    padding: var(--space-4) var(--space-3) max(var(--space-4), env(safe-area-inset-bottom));
     box-shadow: var(--shadow-lg);
   }
   .sidebar-open {
@@ -3182,7 +3185,7 @@ tbody tr:hover {
   }
   .topbar {
     height: var(--header-height);
-    padding: 0 var(--space-4);
+    padding: 0 max(var(--space-4), env(safe-area-inset-right)) 0 max(var(--space-4), env(safe-area-inset-left));
   }
   .topbar-right {
     gap: var(--space-3);
@@ -3235,7 +3238,15 @@ tbody tr:hover {
     display: none;
   }
   .page-content {
-    padding: var(--space-5) var(--space-4) var(--space-10);
+    padding: var(--space-5) var(--space-4) max(var(--space-10), env(safe-area-inset-bottom));
+  }
+  .demo-access-btn,
+  .tab-btn {
+    min-height: 44px;
+  }
+  .toast-banner {
+    right: max(var(--space-3), env(safe-area-inset-right));
+    bottom: max(var(--space-3), env(safe-area-inset-bottom));
   }
   .page-heading-flex {
     align-items: flex-start;
@@ -3927,6 +3938,11 @@ tbody tr:hover {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+td code {
+  overflow-wrap: anywhere;
 }
 
 .table-link-button {
@@ -4057,12 +4073,6 @@ tbody tr:hover {
   color: var(--text-secondary);
 }
 
-@media (max-width: 640px) {
-  .course-edit-row {
-    grid-template-columns: 1fr;
-  }
-}
-
 /* D2-MP6 Notification Centre & Responsive Refinements (token-only) */
 .notification-toolbar {
   display: flex;
@@ -4096,6 +4106,10 @@ tbody tr:hover {
 }
 
 @media (max-width: 640px) {
+  .course-edit-row {
+    grid-template-columns: 1fr;
+  }
+
   .notification-toolbar {
     align-items: stretch;
   }

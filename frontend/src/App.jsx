@@ -627,6 +627,20 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
       : (navigation.find((item) => item.id === activePage) || navigation[0]);
   const canNotifications = permissions.has(isStaff ? "notification.read" : "client.notifications.read");
 
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function handleKey(event) {
+      if (event.key === "Escape") setMenuOpen(false);
+    }
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", handleKey);
+    };
+  }, [menuOpen]);
+
   function navigate(path) {
     onNavigate(path);
     setMenuOpen(false);
