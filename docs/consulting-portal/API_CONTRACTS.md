@@ -396,3 +396,36 @@ Question types: `single_choice`, `multiple_choice`, `true_false`, `short_answer`
 | Client | `GET /client/training/quiz-attempts/:attemptId` | `client.training.self.read` | Caller's own attempt in own org only (`404` otherwise); respects result/answer visibility flags |
 | Client | `GET /client/training/quizzes/:quizId/attempts` | `client.training.self.read` | Caller's own attempt history (preserved even if course/quiz archived) |
 | Client | `GET /client/training/my-quiz-attempts` | `client.training.self.read` | Paginated history across all caller attempts |
+
+## Certificates, Expiry & Renewal Reminders (D1-MP6)
+
+Permissions use existing roles only (no change to `ROLE_PERMISSIONS.md` permissions). Dates are UTC `YYYY-MM-DD`. Timestamps are UTC ISO strings.
+
+**Status** is derived from dates and fields, never stored: `active` (valid, not expiring soon, or non-expiring), `expiring_soon` (expires within `CERTIFICATE_EXPIRING_SOON_DAYS`, inclusive of today), `expired` (expiry date before today), `revoked` (permanent), `superseded` (replaced by a renewal; kept as history). A certificate is valid through its expiry date.
+
+**Certificate DTO:** `id, certificateNumber, courseId, courseTitle, organisationId, organisationName, holderName, source (session|elearning), status, issuedAt, completedAt, expiresOn (null = does not expire), daysUntilExpiry, isCurrent, supersededByCertificateId, revokedAt`. Learner responses add `verificationCode`. Staff responses add `revokeReason`. Responses never include storage keys, document paths or internal document IDs.
+
+| Who | Method & Path | Permission | Notes |
+|---|---|---|---|
+| Client | `GET /client/training/certificates` | `client.training.read` | Existing endpoint. Now includes e-learning certificates and `expiresOn`/`status`. Learners see only their own. |
+| Client | `GET /client/training/certificates/:certificateId` | `client.training.certificates.self.read` | Own certificate only (`404` otherwise). |
+| Client | `GET /client/training/certificates/:certificateId/download` | `client.training.certificates.self.read` | `application/pdf`, `attachment`, `no-store`. Built in memory; nothing stored. `409` if revoked. |
+| Client | `GET /client/training/certificates/:certificateId/verification` | `client.training.certificates.self.read` | `{ verificationCode, status, verifyPath }` |
+| Client | `GET /client/training/courses/:courseId/certificate-history` | `client.training.certificates.self.read` | Own certificates for one course, oldest first, including superseded and revoked rows. |
+| Client | `GET /client/training/renewals` | `client.training.certificates.self.read` | Own current certificates that are `expiring_soon` or `expired`. |
+| Client | `GET /client/training/compliance/certificates` | `client.training.compliance.read` | Organisation-wide list (paginated). `client_manager` is `403` (project-restricted). |
+| Client | `GET /client/training/compliance/summary` | `client.training.compliance.read` | Totals and per-course breakdown. `client_manager` is `403`. |
+| Staff | `GET /admin/training-compliance/certificates` | `training.compliance.read` | Filters: `organisationId, courseId, userId, status, expiryFrom, expiryTo` (`YYYY-MM-DD`), `page, pageSize`. Scope: assigned organisations for consultant/trainer. |
+| Staff | `GET /admin/training-compliance/summary` | `training.compliance.read` | `{ asOf, expiringSoonDays, totals: {active, expiringSoon, expired, revoked, superseded, outstandingRenewals}, byCourse[] }`. Same filters (except `status`). |
+| Staff | `GET /admin/certificates/:certificateId` | `training.compliance.read` | Scoped; `404` outside scope. |
+| Staff | `POST /admin/certificates/:certificateId/revoke` | `training.course.manage` (super_admin, admin) | Body `{ reason }` (3–500 chars). Revoked is final. Cancels pending reminders. `409` if already revoked. |
+| Public | `GET /verify/certificates/:code` | none (global API rate limit) | Returns only `{ valid, status, certificateNumber, holderName, courseTitle, issuedAt, expiresOn }`. Malformed code `422`; unknown code `404`. |
+
+**Course field:** `certificateValidityMonths` (1–600, nullable) on `POST/PATCH /admin/courses`. `null` = non-expiring. Expiry = issue date + N calendar months (month end clamped, leap years handled).
+
+**Issuance rules:**
+- *E-learning:* a passed attempt on a course-level quiz (`lessonId` null) of an **active** course issues one certificate. A lesson-level quiz never does. Idempotent: one certificate per attempt, and no new certificate while the current one is active and not expiring soon.
+- *Session:* the existing `POST /admin/training-bookings/:bookingId/certificate` now also records learner, course, completion and expiry.
+- *Renewal:* when the learner's current certificate is expiring soon or expired and they pass again (or a new session certificate is issued), the new certificate supersedes the old one. The old row stays as history, and its pending reminders are cancelled.
+
+**Reminder job:** `node src/scripts/certificate-reminders.js` (daily cron). Recipients: the learner (`recipientRole: learner`) and organisation client admins, directors and training coordinators (`manager`). Notification types: `training.certificate_expiring` (before expiry), `training.certificate_expired` (on expiry day), `training.renewal_overdue` (follow-up after expiry), `training.certificate_issued`, `training.certificate_renewed`, `training.certificate_revoked`. In-app first, then email through the existing mail module when `NOTIFICATION_EMAIL_TYPES` enables the type. Email is recorded as `sent` only if the transport resolved. Duplicate prevention: unique `(certificate, recipient, offset, expiry date)`.

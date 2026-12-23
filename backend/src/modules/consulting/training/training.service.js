@@ -4,17 +4,20 @@ const db = require('../../../database/db');
 const AppError = require('../../../core/errors/AppError');
 const { assertOrgInScope } = require('../../../core/middleware/authorize');
 const { audit } = require('../../../core/middleware/auditLogger');
-const { newId, nowSql, toDto, compact } = require('../../../core/utils');
+const { newId, nowSql, todaySql, toDto, compact } = require('../../../core/utils');
 const documentRepo = require('../documents/document.repository');
 const documentService = require('../documents/document.service');
 const notificationService = require('../notifications/notification.service');
 const repo = require('./training.repository');
 const lmsService = require('./training.lms.service');
+const certificateService = require('../certificates/certificate.service');
+const certificateLifecycle = require('../certificates/certificate.lifecycle');
 
 const COURSE_COLS = [
   'id', 'code', 'title', 'description', 'learning_objectives', 'category', 'category_id', 'category_name',
   'course_type', 'is_mandatory', 'difficulty_level', 'prerequisite_course_id', 'duration_minutes',
   'status', 'created_by', 'updated_by', 'published_at', 'archived_at', 'created_at', 'updated_at',
+  'certificate_validity_months',
 ];
 const SESSION_COLS = [
   'id', 'organisation_id', 'organisation_name', 'course_id', 'course_title', 'course_category', 'duration_minutes',
@@ -122,6 +125,7 @@ async function createCourse(req, body) {
         difficulty_level: body.difficultyLevel ?? null,
         prerequisite_course_id: body.prerequisiteCourseId ?? null,
         duration_minutes: body.durationMinutes ?? null,
+        certificate_validity_months: body.certificateValidityMonths ?? null,
         status,
         created_by: req.principal.id,
         updated_by: req.principal.id,
@@ -166,6 +170,7 @@ async function updateCourse(req, courseId, body) {
     difficulty_level: body.difficultyLevel,
     prerequisite_course_id: body.prerequisiteCourseId,
     duration_minutes: body.durationMinutes,
+    certificate_validity_months: body.certificateValidityMonths,
     status: body.status,
     published_at: body.status === 'active' ? (existing.published_at || now) : undefined,
     archived_at: body.status === 'archived' ? now : (body.status && body.status !== 'archived' ? null : undefined),
@@ -504,15 +509,6 @@ async function recordAttendance(req, bookingId, attended) {
   return bookingToApi(bookings.find((b) => b.id === bookingId));
 }
 
-async function nextCertificateNumber(trx, year) {
-  const prefix = `BC-${year}-`;
-  const last = await db.first(db.sql`SELECT certificate_number FROM ct_certificates
-    WHERE certificate_number LIKE ${`${prefix}%`}
-    ORDER BY certificate_number DESC LIMIT 1 FOR UPDATE`, trx);
-  const seq = last ? Number(last.certificate_number.slice(prefix.length)) + 1 : 1;
-  return `${prefix}${String(seq).padStart(5, '0')}`;
-}
-
 async function issueCertificate(req, bookingId, body) {
   const booking = await repo.findVisibleBooking(req.scope, req.principal, bookingId);
   if (!booking) throw AppError.notFound();
@@ -524,8 +520,8 @@ async function issueCertificate(req, bookingId, body) {
     }
   }
 
-  const year = new Date().getUTCFullYear();
   let lastErr;
+  let pendingEmails = [];
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       await db.transaction(async (trx) => {
@@ -539,24 +535,14 @@ async function issueCertificate(req, bookingId, body) {
         const already = await db.findOne('ct_certificates', { booking_id: bookingId }, trx);
         if (already) throw AppError.conflict('A certificate has already been issued for this booking');
 
-        const certificateNumber = await nextCertificateNumber(trx, year);
-        const id = newId();
-        await db.insert('ct_certificates', {
-          id,
-          organisation_id: booking.organisation_id,
-          booking_id: bookingId,
-          certificate_number: certificateNumber,
-          issued_at: nowSql(),
-          document_id: body.documentId ?? null,
-        }, trx);
-        await audit(req, {
-          action: 'training.certificate_issued',
-          organisationId: booking.organisation_id,
-          entityType: 'training_certificate',
-          entityId: id,
-          metadata: { bookingId, certificateNumber, documentId: body.documentId ?? null },
-        }, trx);
+        const session = await db.findOne('ct_training_sessions', { id: booking.session_id }, trx);
+        const course = session ? await db.findOne('ct_courses', { id: session.course_id }, trx) : null;
+        const issued = await certificateService.issueSessionCertificate(trx, req, {
+          booking: locked, session, course, documentId: body.documentId ?? null,
+        });
+        pendingEmails = issued.pendingEmails;
       });
+      await notificationService.dispatchEmails(pendingEmails);
       const bookings = await repo.listBookingsForSession(booking.session_id);
       return bookingToApi(bookings.find((b) => b.id === bookingId));
     } catch (err) {
@@ -570,23 +556,35 @@ async function issueCertificate(req, bookingId, body) {
   throw lastErr || AppError.conflict('Could not generate a unique certificate number; please retry');
 }
 
+/**
+ * Legacy-compatible list used by the existing learner/client certificate page. Covers session and
+ * e-learning certificates. Learners (restrictToSelfTraining) see only their own certificates.
+ */
 async function listClientCertificates(scope) {
-  const selfOnly = scope.restrictToSelfTraining ? db.sql` AND b.user_id = ${scope.clientUserId}` : db.empty;
+  const selfOnly = scope.restrictToSelfTraining ? db.sql` AND c.user_id = ${scope.clientUserId}` : db.empty;
   const rows = await db.query(db.sql`
     SELECT c.id, c.organisation_id, c.booking_id, c.certificate_number, c.issued_at, c.document_id,
+           c.expiry_date, c.revoked_at, c.superseded_by_certificate_id, c.source,
            s.id AS session_id, co.title AS course_title, u.full_name AS user_full_name, b.attendee_name
     FROM ct_certificates c
-    JOIN ct_training_bookings b ON b.id = c.booking_id
-    JOIN ct_training_sessions s ON s.id = b.session_id
-    JOIN ct_courses co ON co.id = s.course_id
-    LEFT JOIN ct_users u ON u.id = b.user_id
+    LEFT JOIN ct_training_bookings b ON b.id = c.booking_id
+    LEFT JOIN ct_training_sessions s ON s.id = b.session_id
+    LEFT JOIN ct_courses co ON co.id = COALESCE(c.course_id, s.course_id)
+    LEFT JOIN ct_users u ON u.id = COALESCE(c.user_id, b.user_id)
     WHERE c.organisation_id = ${scope.organisationIds[0]}${selfOnly}
     ORDER BY c.issued_at DESC`);
-  return rows.map((r) => ({
-    ...toDto(r, ['id', 'organisation_id', 'booking_id', 'session_id', 'course_title', 'certificate_number', 'document_id']),
-    issuedAt: toDto({ x_at: r.issued_at }, ['x_at']).xAt,
-    attendeeName: r.user_full_name || r.attendee_name || null,
-  }));
+  const today = todaySql();
+  const window = certificateLifecycle.readReminderConfig(process.env).expiringSoonDays;
+  return rows.map((r) => {
+    const expiresOn = r.expiry_date ? certificateLifecycle.toDateOnly(r.expiry_date) : null;
+    return {
+      ...toDto(r, ['id', 'organisation_id', 'booking_id', 'session_id', 'course_title', 'certificate_number', 'document_id', 'source']),
+      issuedAt: toDto({ x_at: r.issued_at }, ['x_at']).xAt,
+      expiresOn,
+      status: certificateLifecycle.deriveStatus(r, today, window),
+      attendeeName: r.user_full_name || r.attendee_name || null,
+    };
+  });
 }
 
 module.exports = {

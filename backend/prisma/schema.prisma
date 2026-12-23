@@ -110,6 +110,30 @@ enum CourseStatus {
   archived
 }
 
+enum CertificateSource {
+  session
+  elearning
+}
+
+enum CertificateReminderRecipient {
+  learner
+  manager
+}
+
+enum CertificateReminderStatus {
+  processing
+  sent
+  failed
+  cancelled
+}
+
+enum CertificateReminderEmailStatus {
+  not_enabled
+  no_address
+  sent
+  failed
+}
+
 enum TrainingSessionStatus {
   scheduled
   completed
@@ -227,6 +251,9 @@ model User {
   createdQuizzes          Quiz[]                @relation("QuizCreator")
   updatedQuizzes          Quiz[]                @relation("QuizUpdater")
   quizAttempts            QuizAttempt[]         @relation("QuizAttemptUser")
+  certificates            Certificate[]         @relation("CertificateUser")
+  revokedCertificates     Certificate[]         @relation("CertificateRevoker")
+  certificateReminders    CertificateReminder[] @relation("CertificateReminderRecipient")
   trainedSessions         TrainingSession[]     @relation("SessionTrainer")
   createdTrainingSessions TrainingSession[]     @relation("SessionCreator")
   trainingBookings        TrainingBooking[]     @relation("BookingUser")
@@ -297,6 +324,7 @@ model Organisation {
   supportReplies   SupportReply[]
   lessonMaterials  LessonMaterial[]
   quizAttempts     QuizAttempt[]
+  certificateReminders CertificateReminder[]
   quizAnswers      QuizAnswer[]
 
   @@index([status])
@@ -772,6 +800,7 @@ model Course {
   difficultyLevel      CourseDifficulty? @map("difficulty_level")
   prerequisiteCourseId String?           @map("prerequisite_course_id") @db.VarChar(36)
   durationMinutes      Int?              @map("duration_minutes")
+  certificateValidityMonths Int?              @map("certificate_validity_months")
   status               CourseStatus      @default(active)
   createdBy            String?           @map("created_by") @db.VarChar(36)
   updatedBy            String?           @map("updated_by") @db.VarChar(36)
@@ -791,6 +820,7 @@ model Course {
   lessonMaterials    LessonMaterial[]
   quizzes            Quiz[]
   quizAttempts       QuizAttempt[]
+  certificates       Certificate[]
 
   @@index([status, category])
   @@index([categoryId])
@@ -968,6 +998,7 @@ model QuizAttempt {
   course       Course       @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   user         User         @relation("QuizAttemptUser", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   answers      QuizAnswer[]
+  certificate  Certificate?
 
   @@unique([quizId, userId, attemptNumber])
   @@unique([quizId, userId, idempotencyKey])
@@ -1082,17 +1113,74 @@ model Attendance {
 model Certificate {
   id                String   @id @db.VarChar(36)
   organisationId    String   @map("organisation_id") @db.VarChar(36)
-  bookingId         String   @unique @map("booking_id") @db.VarChar(36)
+  bookingId                 String?           @unique @map("booking_id") @db.VarChar(36)
   certificateNumber String   @unique @map("certificate_number") @db.VarChar(40)
   issuedAt          DateTime @map("issued_at") @db.DateTime(3)
   documentId        String?  @map("document_id") @db.VarChar(36)
+  userId                    String?           @map("user_id") @db.VarChar(36)
+  courseId                  String?           @map("course_id") @db.VarChar(36)
+  source                    CertificateSource @default(session)
+  sourceAttemptId           String?           @unique @map("source_attempt_id") @db.VarChar(36)
+  completedAt               DateTime?         @map("completed_at") @db.DateTime(3)
+  expiryDate                DateTime?         @map("expiry_date") @db.Date
+  verificationCode          String?           @unique @map("verification_code") @db.VarChar(64)
+  revokedAt                 DateTime?         @map("revoked_at") @db.DateTime(3)
+  revokedBy                 String?           @map("revoked_by") @db.VarChar(36)
+  revokeReason              String?           @map("revoke_reason") @db.VarChar(500)
+  supersededByCertificateId String?           @map("superseded_by_certificate_id") @db.VarChar(36)
+  supersededAt              DateTime?         @map("superseded_at") @db.DateTime(3)
 
   organisation Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  booking      TrainingBooking @relation(fields: [bookingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  booking       TrainingBooking?      @relation(fields: [bookingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   document     Document?       @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user          User?                 @relation("CertificateUser", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  course        Course?               @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceAttempt QuizAttempt?          @relation(fields: [sourceAttemptId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revoker       User?                 @relation("CertificateRevoker", fields: [revokedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  supersededBy  Certificate?          @relation("CertificateSupersession", fields: [supersededByCertificateId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  supersedes    Certificate[]         @relation("CertificateSupersession")
+  reminders     CertificateReminder[]
 
   @@index([organisationId])
+  @@index([userId, courseId])
+  @@index([courseId])
+  @@index([organisationId, expiryDate])
+  @@index([revokedBy])
+  @@index([supersededByCertificateId])
   @@map("ct_certificates")
+}
+
+/// D1-MP6: one row per (certificate, recipient, reminder offset, expiry cycle). The UNIQUE key makes
+/// reminder delivery idempotent across retries, repeated runs and multiple job instances.
+model CertificateReminder {
+  id               String                          @id @db.VarChar(36)
+  organisationId   String                          @map("organisation_id") @db.VarChar(36)
+  certificateId    String                          @map("certificate_id") @db.VarChar(36)
+  recipientUserId  String                          @map("recipient_user_id") @db.VarChar(36)
+  recipientRole    CertificateReminderRecipient    @map("recipient_role")
+  offsetDays       Int                             @map("offset_days")
+  expiryDate        DateTime                        @map("expiry_date") @db.Date
+  dueDate              DateTime                        @map("due_date") @db.Date
+  notificationType String                          @map("notification_type") @db.VarChar(60)
+  status           CertificateReminderStatus       @default(processing)
+  inAppCreated     Boolean                         @default(false) @map("in_app_created")
+  emailStatus      CertificateReminderEmailStatus? @map("email_status")
+  attempts         Int                             @default(0)
+  lastError        String?                         @map("last_error") @db.VarChar(200)
+  lockedUntil      DateTime?                       @map("locked_until") @db.DateTime(3)
+  processedAt      DateTime?                       @map("processed_at") @db.DateTime(3)
+  createdAt        DateTime                        @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime                        @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  certificate  Certificate  @relation(fields: [certificateId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recipient    User         @relation("CertificateReminderRecipient", fields: [recipientUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([certificateId, recipientUserId, offsetDays, expiryDate])
+  @@index([status, lockedUntil])
+  @@index([organisationId])
+  @@index([recipientUserId])
+  @@map("ct_certificate_reminders")
 }
 
 model MessageThread {

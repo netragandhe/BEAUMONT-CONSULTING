@@ -26,6 +26,7 @@ const createCourse = z
     difficultyLevel: z.enum(lmsV.COURSE_DIFFICULTIES).nullable().optional(),
     prerequisiteCourseId: uuid.nullable().optional(),
     durationMinutes: z.number().int().min(1).max(10000).nullable().optional(),
+    certificateValidityMonths: z.number().int().min(1).max(600).nullable().optional(),
     status: z.enum(C.COURSE_STATUSES).optional(),
   })
   .strict();
@@ -43,6 +44,7 @@ const updateCourse = z
     difficultyLevel: z.enum(lmsV.COURSE_DIFFICULTIES).nullable().optional(),
     prerequisiteCourseId: uuid.nullable().optional(),
     durationMinutes: z.number().int().min(1).max(10000).nullable().optional(),
+    certificateValidityMonths: z.number().int().min(1).max(600).nullable().optional(),
     status: z.enum(C.COURSE_STATUSES).optional(),
   })
   .strict()

@@ -11,6 +11,8 @@ const { newId, nowSql, toDto, compact } = require('../../../core/utils');
 const documentRepo = require('../documents/document.repository');
 const documentService = require('../documents/document.service');
 const lmsRepo = require('./training.lms.repository');
+const certificateService = require('../certificates/certificate.service');
+const notificationService = require('../notifications/notification.service');
 const { validateQuestionOptions } = require('./training.lms.validation');
 
 const CATEGORY_COLS = ['id', 'name', 'slug', 'description', 'sort_order', 'is_active', 'created_by', 'created_at', 'updated_at'];
@@ -1046,6 +1048,7 @@ async function submitAttempt(req, attemptId, body) {
   let expiredFlag = false;
   let updatedAttempt = null;
   let quiz = null;
+  let pendingEmails = [];
 
   await db.transaction(async (trx) => {
     const attempt = await db.findOne(lmsRepo.ATTEMPTS, {
@@ -1205,8 +1208,22 @@ async function submitAttempt(req, attemptId, body) {
       metadata: { quizId: quiz.id, status: nextStatus, totalMarks, hasManualReview },
     }, trx);
 
+    // D1-MP6: a passed course-level assessment issues an e-learning certificate (idempotent).
+    if (passed === true) {
+      const course = await db.findOne('ct_courses', { id: quiz.course_id }, trx);
+      const issuance = await certificateService.issueFromPassedAttempt(trx, req, {
+        attempt: { ...attempt, passed },
+        quiz,
+        course,
+      });
+      pendingEmails = issuance.pendingEmails || [];
+    }
+
     updatedAttempt = await db.findOne(lmsRepo.ATTEMPTS, { id: attemptId }, trx);
   });
+
+  // Emails go out only after the commit, so a rolled-back submit never sends a certificate email.
+  await notificationService.dispatchEmails(pendingEmails);
 
   if (expiredFlag) {
     throw AppError.conflict('Quiz attempt time limit has expired');
