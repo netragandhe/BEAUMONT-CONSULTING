@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { apiRequest } from "../api";
 import { ArrowRightIcon } from "./Icons";
+import { BrandLogo } from "./branding/BrandLogo";
 
 export default function ResetPasswordPage({ token, onGoToLogin, onGoToForgotPassword }) {
   const [password, setPassword] = useState("");
@@ -69,10 +70,7 @@ export default function ResetPasswordPage({ token, onGoToLogin, onGoToForgotPass
   return (
     <main className="login-page">
       <section className="login-story">
-        <div className="brand-lockup brand-lockup-light">
-          <span className="brand-mark">B</span>
-          <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
-        </div>
+        <BrandLogo tone="light" />
         <div className="story-copy">
           <span className="eyebrow eyebrow-light">ACCOUNT RECOVERY</span>
           <h1>Choose a new<br />password.</h1>
@@ -83,10 +81,7 @@ export default function ResetPasswordPage({ token, onGoToLogin, onGoToForgotPass
 
       <section className="login-panel">
         <div className="login-form-wrap">
-          <div className="mobile-brand brand-lockup">
-            <span className="brand-mark">B</span>
-            <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
-          </div>
+          <BrandLogo tone="dark" className="mobile-brand" />
           <span className="eyebrow">PASSWORD RESET</span>
           <h2>{resetDone ? "Password updated" : "Reset your password"}</h2>
           <p className="muted">

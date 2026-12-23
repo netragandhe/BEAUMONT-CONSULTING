@@ -1,8 +1,9 @@
+const isDevServer = typeof import.meta !== "undefined" && Boolean(import.meta.env?.DEV);
 const configuredBase = typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE_URL
   ? String(import.meta.env.VITE_API_BASE_URL).trim().replace(/\/+$/, "")
   : "";
 
-export const API_BASE = configuredBase || "/api/consulting";
+export const API_BASE = isDevServer ? "/api/consulting" : (configuredBase || "/api/consulting");
 export const TOKEN_KEY = "beaumont.consulting.token";
 export const DEFAULT_TIMEOUT_MS = 30000;
 

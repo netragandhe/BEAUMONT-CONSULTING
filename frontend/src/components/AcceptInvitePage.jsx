@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { apiRequest } from "../api";
 import { ArrowRightIcon } from "./Icons";
+import { BrandLogo } from "./branding/BrandLogo";
 
 export default function AcceptInvitePage({ initialToken, onGoToLogin }) {
   const [token, setToken] = useState(() => (initialToken || "").trim());
@@ -71,10 +72,7 @@ export default function AcceptInvitePage({ initialToken, onGoToLogin }) {
   return (
     <main className="login-page">
       <section className="login-story">
-        <div className="brand-lockup brand-lockup-light">
-          <span className="brand-mark">B</span>
-          <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
-        </div>
+        <BrandLogo tone="light" />
         <div className="story-copy">
           <span className="eyebrow eyebrow-light">ACCOUNT ACTIVATION</span>
           <h1>Welcome to<br />Beaumont.</h1>
@@ -85,10 +83,7 @@ export default function AcceptInvitePage({ initialToken, onGoToLogin }) {
 
       <section className="login-panel">
         <div className="login-form-wrap">
-          <div className="mobile-brand brand-lockup">
-            <span className="brand-mark">B</span>
-            <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
-          </div>
+          <BrandLogo tone="dark" className="mobile-brand" />
           <span className="eyebrow">INVITATION</span>
           <h2>{accepted ? "Account activated" : "Set your password"}</h2>
           <p className="muted">

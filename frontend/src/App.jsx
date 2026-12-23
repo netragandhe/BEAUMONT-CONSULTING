@@ -21,6 +21,8 @@ import NotificationsPage, { NotificationBell } from "./components/NotificationsP
 import ReportsPage from "./components/ReportsPage";
 import { AuditLogsPage, SettingsPage, SupportPage } from "./components/SettingsSupportPage";
 import { UnauthorizedPanel } from "./components/SharedUI";
+import { BrandLogo } from "./components/branding/BrandLogo";
+import { AuthProvider } from "./auth/AuthContext";
 import {
   ArrowRightIcon,
   CloseIcon,
@@ -330,22 +332,29 @@ function App() {
   }
 
   return (
-    <Portal
+    <AuthProvider
       user={user}
       token={token}
-      pathname={pathname}
-      onNavigate={navigateTo}
-      onRefreshSession={refreshSession}
-      onMfaDisabled={handleMfaDisabled}
       onLogout={handleLogout}
-    />
+      onRefreshSession={refreshSession}
+    >
+      <Portal
+        user={user}
+        token={token}
+        pathname={pathname}
+        onNavigate={navigateTo}
+        onRefreshSession={refreshSession}
+        onMfaDisabled={handleMfaDisabled}
+        onLogout={handleLogout}
+      />
+    </AuthProvider>
   );
 }
 
 function LoadingScreen({ message, action }) {
   return (
     <main className="loading-screen">
-      <div className="loading-brand"><span className="brand-mark">B</span> Beaumont</div>
+      <div className="loading-brand"><BrandLogo tone="dark" /></div>
       <div className="loading-indicator" />
       <p>{message}</p>
       {action}
@@ -429,10 +438,7 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
   return (
     <main className="login-page">
       <section className="login-story">
-        <div className="brand-lockup brand-lockup-light">
-          <span className="brand-mark">B</span>
-          <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
-        </div>
+        <BrandLogo tone="light" />
         <div className="story-copy">
           <span className="eyebrow eyebrow-light">A clearer path forward</span>
           <h1>Better work.<br />Together.</h1>
@@ -443,10 +449,7 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
 
       <section className="login-panel">
         <div className="login-form-wrap">
-          <div className="mobile-brand brand-lockup">
-            <span className="brand-mark">B</span>
-            <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
-          </div>
+          <BrandLogo tone="dark" className="mobile-brand" />
           <span className="eyebrow">{mfaChallenge ? "TWO-FACTOR AUTHENTICATION" : "WELCOME BACK"}</span>
           <h2>{mfaChallenge ? "Verify your identity" : "Sign in to your portal"}</h2>
           <p className="muted">
@@ -558,10 +561,10 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
             <span>Need access? Contact your Beaumont account administrator.</span>
           </div>
 
-          {!mfaChallenge && import.meta.env.DEV && (
+          {!mfaChallenge && (import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === "true") && (
             <div className="demo-access">
               <div className="demo-access-header">
-                <span className="eyebrow">DEMO ACCESS (DEV ONLY)</span>
+                <span className="eyebrow">DEMO ACCESS</span>
                 <span className="demo-access-pass">Password: <code>DemoPassword123</code></span>
               </div>
               <div className="demo-access-grid">
@@ -636,10 +639,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
       {menuOpen && <div className="mobile-nav-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
       <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-top-row">
-          <div className="sidebar-brand">
-            <span className="brand-mark">B</span>
-            <span className="sidebar-brand-text">Beaumont<span className="brand-subtitle">CONSULTING</span></span>
-          </div>
+          <BrandLogo tone="light" compact subtitle="CONSULTING & TRAINING" />
           <button
             type="button"
             className="sidebar-collapse-btn"

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { apiRequest } from "../api";
 import { ArrowRightIcon } from "./Icons";
+import { BrandLogo } from "./branding/BrandLogo";
 
 export default function ForgotPasswordPage({ onGoToLogin }) {
   const [email, setEmail] = useState("");
@@ -47,10 +48,7 @@ export default function ForgotPasswordPage({ onGoToLogin }) {
   return (
     <main className="login-page">
       <section className="login-story">
-        <div className="brand-lockup brand-lockup-light">
-          <span className="brand-mark">B</span>
-          <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
-        </div>
+        <BrandLogo tone="light" />
         <div className="story-copy">
           <span className="eyebrow eyebrow-light">ACCOUNT RECOVERY</span>
           <h1>Reset your<br />password.</h1>
@@ -61,10 +59,7 @@ export default function ForgotPasswordPage({ onGoToLogin }) {
 
       <section className="login-panel">
         <div className="login-form-wrap">
-          <div className="mobile-brand brand-lockup">
-            <span className="brand-mark">B</span>
-            <span>Beaumont<span className="brand-subtitle">CONSULTING &amp; TRAINING</span></span>
-          </div>
+          <BrandLogo tone="dark" className="mobile-brand" />
           <span className="eyebrow">PASSWORD RESET</span>
           <h2>Forgot your password?</h2>
           <p className="muted">Enter your email address to receive a password reset link.</p>
