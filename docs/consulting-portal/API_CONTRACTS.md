@@ -115,7 +115,7 @@ Invite: `{ expiresAt, delivery: "console"\|"smtp", devInviteToken? }`. Sends a g
 ### Projects
 | Method & path | Permission |
 |---|---|
-| `GET /admin/projects?organisationId=&status=&page=&pageSize=` | project.read |
+| `GET /admin/projects?organisationId=&status=&search=&page=&pageSize=` | project.read | `search` matches project title or description |
 | `POST /admin/organisations/:orgId/projects` | project.write |
 | `GET /admin/projects/:projectId` | project.read |
 | `PATCH /admin/projects/:projectId` | project.write |
@@ -137,12 +137,12 @@ Milestone: `{ id, projectId, title, description, dueDate, completedDate, sortOrd
 ### Deliverables
 | Method & path | Permission |
 |---|---|
-| `GET /admin/deliverables?organisationId=&projectId=&status=&overdue=true\|false&page=&pageSize=` | deliverable.read |
+| `GET /admin/deliverables?organisationId=&projectId=&status=&overdue=true\|false&awaitingReview=true\|false&page=&pageSize=` | deliverable.read | `awaitingReview=true` filters `submitted_for_review` and `awaiting_client_feedback` |
 | `POST /admin/projects/:projectId/deliverables` | deliverable.write |
 | `GET /admin/deliverables/:deliverableId` | deliverable.read |
 | `PATCH /admin/deliverables/:deliverableId` | deliverable.write |
 
-Deliverable: `{ id, organisationId, projectId, projectTitle, title, description, consultantId, consultantName, status, dueDate, completedDate, createdAt, updatedAt }`. Detail adds `feedback: [{ id, deliverableId, userId, userName, decision, comment, documentVersionId, createdAt }]` (oldest first, never edited). Staff **cannot** set `approved`; only a client decision does.
+Deliverable: `{ id, organisationId, projectId, projectTitle, title, description, consultantId, consultantName, status, dueDate, completedDate, createdAt, updatedAt }`. Detail adds `feedback: [{ id, deliverableId, userId, userName, decision, comment, documentVersionId, createdAt }]` (oldest first, never edited) and `documents: [{ id, title, category, visibility, currentVersionId, currentVersionNumber, originalFilename, extension, mimeType, sizeBytes, updatedAt }]` (visible documents linked to this deliverable; never exposes `storageKey`). Staff **cannot** set `approved`; only a client decision does.
 
 ### Audit log
 `GET /admin/audit-logs?organisationId=&action=&page=&pageSize=` (audit.read: super_admin, admin) → `[{ id, actorUserId, actorName, actorEmail, organisationId, action, entityType, entityId, ipAddress, metadata, createdAt }]`.
@@ -151,18 +151,18 @@ Deliverable: `{ id, organisationId, projectId, projectTitle, title, description,
 
 | Method & path | Permission | Notes |
 |---|---|---|
-| `GET /client/dashboard` | client.dashboard | see below |
+| `GET /client/dashboard` | client.dashboard | includes `projectsSummary: { active, requiringAttention }`, `recentUpdates[]` (`visibleToClient=true`), and `documents: { total, awaitingReview }` (or `null` when role lacks section read perm) |
 | `GET /client/organisation` | client.org.read | no `contractInfo`, `assignedConsultantId`, timestamps |
 | `GET /client/organisation/logo` | client.org.read | streams the signed-in user's organisation logo image inline with `nosniff`, `private, no-store`, and sandbox CSP headers (`404` if none) |
 | `GET /client/users` | client.users.read | |
 | `POST /client/users` | client.users.manage | same body as admin invite; client roles only |
 | `PATCH /client/users/:userId` | client.users.manage | not yourself; the organisation keeps ≥1 active client_admin |
 | `POST /client/users/:userId/resend-invite` | client.users.manage | |
-| `GET /client/projects?status=&page=&pageSize=` | client.projects.read | client_manager: only member projects |
+| `GET /client/projects?status=&search=&page=&pageSize=` | client.projects.read | client_manager: only member projects; `search` matches title or description |
 | `GET /client/projects/:projectId` | client.projects.read | |
 | `GET /client/projects/:projectId/updates` | client.projects.read | Only updates with `visibleToClient = true` (`404` for out-of-scope projects). Internal tasks are never exposed to clients. |
-| `GET /client/deliverables?projectId=&status=&overdue=&page=&pageSize=` | client.deliverables.read | |
-| `GET /client/deliverables/:deliverableId` | client.deliverables.read | includes `feedback[]` |
+| `GET /client/deliverables?projectId=&status=&overdue=&awaitingReview=&page=&pageSize=` | client.deliverables.read | |
+| `GET /client/deliverables/:deliverableId` | client.deliverables.read | includes `feedback[]` and shared `documents[]` |
 | `POST /client/deliverables/:deliverableId/feedback` | client.deliverables.feedback | `{ decision, comment?, documentVersionId? }` → 201 updated deliverable |
 
 Feedback rules: `comment` needs non-empty `comment` and is allowed any time. `amendments_requested` (comment required) and `approved` are allowed only while status is `submitted_for_review` or `awaiting_client_feedback`, otherwise 409. `approved` also needs `client.deliverables.approve` (client_admin, client_director), otherwise 403. The resulting status is `amendments_required` or `approved`. Optional `documentVersionId` is stored on `ct_deliverable_feedback.document_version_id` and must belong to the same organisation and be visible to the caller (otherwise 404).
