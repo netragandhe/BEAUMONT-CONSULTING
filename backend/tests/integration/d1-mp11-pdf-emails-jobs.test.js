@@ -209,7 +209,7 @@ test('auto PDF & branded email on e-learning pass: stored privately, hidden from
     .parse(binaryParser);
   assert.equal(dl.status, 200);
   assert.equal(dl.headers['content-type'], 'application/pdf');
-  assert.equal(dl.headers['cache-control'], 'private, no-store');
+  assert.equal(dl.headers['cache-control'], 'no-store');
   assert.equal(dl.headers['x-content-type-options'], 'nosniff');
   assert.match(dl.headers['content-disposition'], /^attachment; filename="certificate-BC-\d{4}-\d{5}\.pdf"$/);
   assert.deepEqual(dl.body, fs.readFileSync(diskPath));

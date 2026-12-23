@@ -137,6 +137,7 @@ function App() {
   const [loginNotice, setLoginNotice] = useState("");
   const [authAttempt, setAuthAttempt] = useState(0);
   const [mfaPendingToken, setMfaPendingToken] = useState("");
+  const verifiedTokenRef = useRef(null);
 
   function navigateTo(nextPath, { replace = false } = {}) {
     const normalized = normalizePath(nextPath);
@@ -153,6 +154,7 @@ function App() {
 
   useEffect(() => {
     setUnauthorizedHandler((msg) => {
+      verifiedTokenRef.current = null;
       localStorage.removeItem(TOKEN_KEY);
       setToken(null);
       setUser(null);
@@ -180,8 +182,16 @@ function App() {
     if (publicAuthRoute) return undefined;
     if (pathname === "/accept-invite" || pathname === "/forgot-password" || pathname === "/reset-password") return undefined;
     if (!token) {
+      verifiedTokenRef.current = null;
       setAuthStatus("signed-out");
       setUser(null);
+      return undefined;
+    }
+
+    // Token came directly from /auth/login or /auth/mfa/verify, which already returns the full
+    // describe(principal) session object. Skipping the immediate /auth/me re-check avoids unmounting
+    // the dashboard and canceling its initial API calls right after sign-in.
+    if (verifiedTokenRef.current === token && authAttempt === 0) {
       return undefined;
     }
 
@@ -247,11 +257,13 @@ function App() {
   }
 
   function completeSignIn(result) {
+    verifiedTokenRef.current = result.token;
     localStorage.setItem(TOKEN_KEY, result.token);
     setToken(result.token);
     setUser(result.user);
     setAuthError("");
     setLoginNotice("");
+    setAuthAttempt(0);
     setAuthStatus("signed-in");
     if (pathname === "/" || pathname === "/accept-invite" || pathname === "/forgot-password" || pathname === "/reset-password") {
       navigateTo("/overview", { replace: true });
@@ -296,6 +308,7 @@ function App() {
   }
 
   function handleMfaDisabled() {
+    verifiedTokenRef.current = null;
     localStorage.removeItem(TOKEN_KEY);
     setToken(null);
     setUser(null);
@@ -311,6 +324,7 @@ function App() {
     } catch (error) {
       notice = `Could not confirm sign-out with the server: ${error.message}`;
     } finally {
+      verifiedTokenRef.current = null;
       localStorage.removeItem(TOKEN_KEY);
       setToken(null);
       setUser(null);
