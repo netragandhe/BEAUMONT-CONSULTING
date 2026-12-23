@@ -18,6 +18,7 @@ const certificateService = require('../certificates/certificate.service');
 const notificationService = require('../notifications/notification.service');
 const { validateQuestionOptions } = require('./training.lms.validation');
 const { parseByteRange } = require('./training.media');
+const assignmentProgress = require('../training-assignments/assignment.progress');
 
 const CATEGORY_COLS = ['id', 'name', 'slug', 'description', 'sort_order', 'is_active', 'created_by', 'created_at', 'updated_at'];
 const MODULE_COLS = ['id', 'course_id', 'title', 'description', 'sort_order', 'is_published', 'is_active', 'created_by', 'updated_by', 'created_at', 'updated_at'];
@@ -1041,6 +1042,8 @@ async function startAttempt(req, quizId, body = {}) {
     createdAttempt = await db.findOne(lmsRepo.ATTEMPTS, { id }, trx);
   });
 
+  // D1-MP10: starting an assessment counts as training activity (best effort, never throws).
+  if (!reused) await assignmentProgress.afterLearnerActivity({ userId, courseId: quiz.course_id, req });
   const data = await formatAttemptResponse(createdAttempt, quiz, { includeQuestions: createdAttempt.status === 'in_progress' });
   return { statusCode: reused ? 200 : 201, data };
 }
@@ -1253,6 +1256,8 @@ async function submitAttempt(req, attemptId, body) {
 
   // Emails go out only after the commit, so a rolled-back submit never sends a certificate email.
   await notificationService.dispatchEmails(pendingEmails);
+  // D1-MP10: a submitted (possibly passed) assessment may complete an assignment (best effort).
+  if (quiz) await assignmentProgress.afterLearnerActivity({ userId, courseId: quiz.course_id, req });
 
   if (expiredFlag) {
     throw AppError.conflict('Quiz attempt time limit has expired');
@@ -1349,6 +1354,10 @@ async function deleteLesson(req, courseId, lessonId) {
     if (materials > 0) throw AppError.conflict('Remove the materials of this lesson before deleting it');
     const quizzes = await db.count(lmsRepo.QUIZZES, { lesson_id: lessonId }, trx);
     if (quizzes > 0) throw AppError.conflict('Detach or delete the quizzes linked to this lesson before deleting it');
+    const learnerProgress = await db.count('ct_lesson_progress', { lesson_id: lessonId }, trx);
+    if (learnerProgress > 0) {
+      throw AppError.conflict('Learners have recorded progress on this lesson; unpublish it instead of deleting it');
+    }
     await db.remove(lmsRepo.LESSONS, { id: lessonId, course_id: courseId }, trx);
     await audit(req, {
       action: 'training.lesson_deleted',
@@ -1528,6 +1537,8 @@ async function gradeAttempt(req, attemptId, body) {
   });
 
   await notificationService.dispatchEmails(pendingEmails);
+  // D1-MP10: a manually graded pass may complete the learner's assignment (best effort).
+  if (updated) await assignmentProgress.afterLearnerActivity({ userId: updated.user_id, courseId: updated.course_id, req });
   return staffAttemptToApi(updated);
 }
 

@@ -175,6 +175,46 @@ const REPORT_DEFS = Object.freeze({
       { key: 'supersededAt', label: 'Superseded At (UTC)', width: 22 },
     ],
   },
+  // D1-MP10: every assignment in scope with its effective status (overdue derived from the due date).
+  'training-assignments': {
+    title: 'Training Assignments',
+    staffPermission: 'report.training.read',
+    clientPermission: 'client.reports.training.read',
+    columns: [
+      { key: 'organisationName', label: 'Organisation', width: 22 },
+      { key: 'learnerName', label: 'Learner', width: 22 },
+      { key: 'learnerEmail', label: 'Learner Email', width: 26 },
+      { key: 'courseTitle', label: 'Course', width: 26 },
+      { key: 'assignmentType', label: 'Type', width: 12 },
+      { key: 'priority', label: 'Priority', width: 10 },
+      { key: 'assignmentDate', label: 'Assigned On', width: 13 },
+      { key: 'dueDate', label: 'Due Date', width: 13 },
+      { key: 'status', label: 'Status', width: 13 },
+      { key: 'progressPercent', label: 'Progress %', width: 11 },
+      { key: 'completedAt', label: 'Completed At (UTC)', width: 22 },
+      { key: 'completionSource', label: 'Completed Via', width: 18 },
+      { key: 'assignedByName', label: 'Assigned By', width: 20 },
+      { key: 'cancelledAt', label: 'Cancelled At (UTC)', width: 22 },
+    ],
+  },
+  // D1-MP10: applicable mandatory assignments (latest per learner and course) with their compliance state.
+  'training-compliance': {
+    title: 'Mandatory Training Compliance',
+    staffPermission: 'report.training.read',
+    clientPermission: 'client.reports.training.read',
+    columns: [
+      { key: 'organisationName', label: 'Organisation', width: 22 },
+      { key: 'learnerName', label: 'Learner', width: 22 },
+      { key: 'learnerEmail', label: 'Learner Email', width: 26 },
+      { key: 'courseTitle', label: 'Course', width: 26 },
+      { key: 'assignmentDate', label: 'Assigned On', width: 13 },
+      { key: 'dueDate', label: 'Due Date', width: 13 },
+      { key: 'complianceState', label: 'Compliance State', width: 16 },
+      { key: 'completedAt', label: 'Completed At (UTC)', width: 22 },
+      { key: 'validUntil', label: 'Valid Until', width: 13 },
+      { key: 'certificateExpiresOn', label: 'Certificate Expires', width: 17 },
+    ],
+  },
   'client-activity': {
     title: 'Client Activity (Audit Log)',
     staffPermission: 'report.activity.read',
@@ -205,8 +245,8 @@ function validateReportSpecificFilters(type, query) {
   if (query.source !== undefined && type !== 'certificate-compliance') {
     throw new AppError(422, 'VALIDATION_ERROR', `source filter is only supported for 'certificate-compliance'`);
   }
-  if (query.overdue !== undefined && !['deliverables', 'outstanding-actions'].includes(type)) {
-    throw new AppError(422, 'VALIDATION_ERROR', `overdue filter is only supported for 'deliverables' and 'outstanding-actions'`);
+  if (query.overdue !== undefined && !['deliverables', 'outstanding-actions', 'training-assignments'].includes(type)) {
+    throw new AppError(422, 'VALIDATION_ERROR', `overdue filter is only supported for 'deliverables', 'outstanding-actions' and 'training-assignments'`);
   }
   if (query.assigneeType !== undefined && type !== 'outstanding-actions') {
     throw new AppError(422, 'VALIDATION_ERROR', `assigneeType filter is only supported for 'outstanding-actions'`);
@@ -220,10 +260,10 @@ function validateReportSpecificFilters(type, query) {
   if (query.projectId !== undefined && !['project-progress', 'deliverables', 'outstanding-actions'].includes(type)) {
     throw new AppError(422, 'VALIDATION_ERROR', `projectId filter is not supported for report '${type}'`);
   }
-  if (query.courseId !== undefined && !['training-attendance', 'training-certificates', 'training-assessments', 'certificate-compliance'].includes(type)) {
+  if (query.courseId !== undefined && !['training-attendance', 'training-certificates', 'training-assessments', 'certificate-compliance', 'training-assignments', 'training-compliance'].includes(type)) {
     throw new AppError(422, 'VALIDATION_ERROR', `courseId filter is not supported for report '${type}'`);
   }
-  if (query.userId !== undefined && !['project-progress', 'outstanding-actions', 'training-attendance', 'training-certificates', 'training-assessments', 'certificate-compliance'].includes(type)) {
+  if (query.userId !== undefined && !['project-progress', 'outstanding-actions', 'training-attendance', 'training-certificates', 'training-assessments', 'certificate-compliance', 'training-assignments', 'training-compliance'].includes(type)) {
     throw new AppError(422, 'VALIDATION_ERROR', `userId filter is not supported for report '${type}'`);
   }
 }

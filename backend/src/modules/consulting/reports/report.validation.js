@@ -13,6 +13,9 @@ const REPORT_TYPES = Object.freeze([
   'training-assessments',
   'certificate-compliance',
   'client-activity',
+  // D1-MP10
+  'training-assignments',
+  'training-compliance',
 ]);
 
 const REPORT_FORMATS = Object.freeze(['json', 'xlsx', 'pdf', 'csv']);

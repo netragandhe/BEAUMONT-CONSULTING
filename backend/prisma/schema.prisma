@@ -132,6 +132,7 @@ enum CertificateReminderEmailStatus {
   no_address
   sent
   failed
+  opted_out
 }
 
 enum TrainingSessionStatus {
@@ -196,6 +197,45 @@ enum QuizAttemptStatus {
   expired
 }
 
+enum TrainingAssignmentType {
+  mandatory
+  optional
+}
+
+enum TrainingAssignmentPriority {
+  low
+  normal
+  high
+  urgent
+}
+
+enum TrainingAssignmentStatus {
+  not_started
+  in_progress
+  completed
+  cancelled
+}
+
+enum TrainingCompletionSource {
+  elearning
+  session
+  certificate
+  existing_certificate
+}
+
+enum TrainingAssignmentEventType {
+  created
+  updated
+  started
+  completed
+  cancelled
+}
+
+enum LessonProgressStatus {
+  in_progress
+  completed
+}
+
 model User {
   id               String     @id @db.VarChar(36)
   email            String     @unique @db.VarChar(254)
@@ -255,6 +295,12 @@ model User {
   certificates            Certificate[]         @relation("CertificateUser")
   revokedCertificates     Certificate[]         @relation("CertificateRevoker")
   certificateReminders    CertificateReminder[] @relation("CertificateReminderRecipient")
+  trainingAssignments          TrainingAssignment[]         @relation("TrainingAssignmentLearner")
+  createdTrainingAssignments   TrainingAssignment[]         @relation("TrainingAssignmentAssigner")
+  cancelledTrainingAssignments TrainingAssignment[]         @relation("TrainingAssignmentCanceller")
+  trainingAssignmentEvents     TrainingAssignmentEvent[]    @relation("TrainingAssignmentEventActor")
+  trainingAssignmentReminders  TrainingAssignmentReminder[] @relation("TrainingAssignmentReminderRecipient")
+  lessonProgress               LessonProgress[]
   trainedSessions         TrainingSession[]     @relation("SessionTrainer")
   createdTrainingSessions TrainingSession[]     @relation("SessionCreator")
   trainingBookings        TrainingBooking[]     @relation("BookingUser")
@@ -327,6 +373,10 @@ model Organisation {
   quizAttempts     QuizAttempt[]
   certificateReminders CertificateReminder[]
   quizAnswers      QuizAnswer[]
+  trainingAssignments         TrainingAssignment[]
+  trainingAssignmentEvents    TrainingAssignmentEvent[]
+  trainingAssignmentReminders TrainingAssignmentReminder[]
+  lessonProgress              LessonProgress[]
 
   @@index([status])
   @@map("ct_organisations")
@@ -822,6 +872,8 @@ model Course {
   quizzes            Quiz[]
   quizAttempts       QuizAttempt[]
   certificates       Certificate[]
+  trainingAssignments TrainingAssignment[]
+  lessonProgress      LessonProgress[]
 
   @@index([status, category])
   @@index([categoryId])
@@ -875,6 +927,7 @@ model CourseLesson {
   updater   User?            @relation("CourseLessonUpdater", fields: [updatedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
   materials LessonMaterial[]
   quizzes   Quiz[]
+  progress  LessonProgress[]
 
   @@index([moduleId, sortOrder])
   @@index([courseId])
@@ -1141,6 +1194,7 @@ model Certificate {
   supersededBy  Certificate?          @relation("CertificateSupersession", fields: [supersededByCertificateId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   supersedes    Certificate[]         @relation("CertificateSupersession")
   reminders     CertificateReminder[]
+  completedAssignments TrainingAssignment[]
 
   @@index([organisationId])
   @@index([userId, courseId])
@@ -1182,6 +1236,142 @@ model CertificateReminder {
   @@index([organisationId])
   @@index([recipientUserId])
   @@map("ct_certificate_reminders")
+}
+
+/// D1-MP10: one course assigned to one learner. `active_key` is TRUE while the assignment is open
+/// (not_started / in_progress) and NULL once completed or cancelled, so the UNIQUE key allows only one
+/// open assignment per learner and course while keeping every closed assignment as history.
+/// "overdue" is never stored: it is derived from due_date and the current UTC date.
+model TrainingAssignment {
+  id                      String                     @id @db.VarChar(36)
+  organisationId          String                     @map("organisation_id") @db.VarChar(36)
+  courseId                String                     @map("course_id") @db.VarChar(36)
+  userId                  String                     @map("user_id") @db.VarChar(36)
+  assignedBy              String?                    @map("assigned_by") @db.VarChar(36)
+  assignmentType          TrainingAssignmentType     @default(mandatory) @map("assignment_type")
+  priority                TrainingAssignmentPriority @default(normal)
+  instructions            String?                    @db.Text
+  assignedAt              DateTime                   @map("assigned_at") @db.DateTime(3)
+  assignmentDate          DateTime                   @map("assignment_date") @db.Date
+  dueDate                 DateTime?                  @map("due_date") @db.Date
+  status                  TrainingAssignmentStatus   @default(not_started)
+  activeKey               Boolean?                   @default(true) @map("active_key")
+  progressPercent         Int?                       @map("progress_percent")
+  progressCheckedAt       DateTime?                  @map("progress_checked_at") @db.DateTime(3)
+  startedAt               DateTime?                  @map("started_at") @db.DateTime(3)
+  completedAt             DateTime?                  @map("completed_at") @db.DateTime(3)
+  completionSource        TrainingCompletionSource?  @map("completion_source")
+  completionCertificateId String?                    @map("completion_certificate_id") @db.VarChar(36)
+  validUntilDate          DateTime?                  @map("valid_until_date") @db.Date
+  cancelledAt             DateTime?                  @map("cancelled_at") @db.DateTime(3)
+  cancelledBy             String?                    @map("cancelled_by") @db.VarChar(36)
+  cancelReason            String?                    @map("cancel_reason") @db.VarChar(500)
+  createdAt               DateTime                   @map("created_at") @db.DateTime(3)
+  updatedAt               DateTime                   @map("updated_at") @db.DateTime(3)
+
+  organisation          Organisation                 @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  course                Course                       @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  learner               User                         @relation("TrainingAssignmentLearner", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assigner              User?                        @relation("TrainingAssignmentAssigner", fields: [assignedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  canceller             User?                        @relation("TrainingAssignmentCanceller", fields: [cancelledBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  completionCertificate Certificate?                 @relation(fields: [completionCertificateId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  events                TrainingAssignmentEvent[]
+  reminders             TrainingAssignmentReminder[]
+
+  @@unique([userId, courseId, activeKey])
+  @@index([organisationId, status, dueDate])
+  @@index([courseId, status])
+  @@index([status, progressCheckedAt])
+  @@index([assignedBy])
+  @@index([cancelledBy])
+  @@index([completionCertificateId])
+  @@map("ct_training_assignments")
+}
+
+/// D1-MP10: append-only assignment history (created, updated, started, completed, cancelled).
+model TrainingAssignmentEvent {
+  id             String                      @id @db.VarChar(36)
+  organisationId String                      @map("organisation_id") @db.VarChar(36)
+  assignmentId   String                      @map("assignment_id") @db.VarChar(36)
+  eventType      TrainingAssignmentEventType @map("event_type")
+  actorUserId    String?                     @map("actor_user_id") @db.VarChar(36)
+  fromStatus     TrainingAssignmentStatus?   @map("from_status")
+  toStatus       TrainingAssignmentStatus?   @map("to_status")
+  detailsJson    String?                     @map("details_json") @db.Text
+  createdAt      DateTime                    @map("created_at") @db.DateTime(3)
+
+  organisation Organisation       @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignment   TrainingAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor        User?              @relation("TrainingAssignmentEventActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([assignmentId, createdAt])
+  @@index([organisationId])
+  @@index([actorUserId])
+  @@map("ct_training_assignment_events")
+}
+
+/// D1-MP10: one row per (assignment, recipient, offset, due date). The UNIQUE key makes deadline
+/// reminders and overdue escalations idempotent across retries, repeated runs and job instances;
+/// a changed due date starts a new reminder cycle. Same claim/retry model as ct_certificate_reminders.
+model TrainingAssignmentReminder {
+  id               String                          @id @db.VarChar(36)
+  organisationId   String                          @map("organisation_id") @db.VarChar(36)
+  assignmentId     String                          @map("assignment_id") @db.VarChar(36)
+  recipientUserId  String                          @map("recipient_user_id") @db.VarChar(36)
+  recipientRole    CertificateReminderRecipient    @map("recipient_role")
+  offsetDays       Int                             @map("offset_days")
+  dueDate          DateTime                        @map("due_date") @db.Date
+  runDate          DateTime                        @map("run_date") @db.Date
+  notificationType String                          @map("notification_type") @db.VarChar(60)
+  status           CertificateReminderStatus       @default(processing)
+  inAppCreated     Boolean                         @default(false) @map("in_app_created")
+  emailStatus      CertificateReminderEmailStatus? @map("email_status")
+  attempts         Int                             @default(0)
+  lastError        String?                         @map("last_error") @db.VarChar(200)
+  lockedUntil      DateTime?                       @map("locked_until") @db.DateTime(3)
+  processedAt      DateTime?                       @map("processed_at") @db.DateTime(3)
+  createdAt        DateTime                        @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime                        @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation       @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignment   TrainingAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recipient    User               @relation("TrainingAssignmentReminderRecipient", fields: [recipientUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([assignmentId, recipientUserId, offsetDays, dueDate])
+  @@index([status, lockedUntil])
+  @@index([organisationId])
+  @@index([recipientUserId])
+  @@map("ct_training_assignment_reminders")
+}
+
+/// D1-MP10: a learner's explicit progress on one lesson. Rows are created only by the learner's own
+/// start/complete actions (never by opening a course). `completed_at` is the latest completion, so a
+/// renewal can be evidenced by completing the lesson again; `first_completed_at` keeps the first one.
+model LessonProgress {
+  id               String               @id @db.VarChar(36)
+  organisationId   String               @map("organisation_id") @db.VarChar(36)
+  userId           String               @map("user_id") @db.VarChar(36)
+  courseId         String               @map("course_id") @db.VarChar(36)
+  lessonId         String               @map("lesson_id") @db.VarChar(36)
+  status           LessonProgressStatus @default(in_progress)
+  startedAt        DateTime             @map("started_at") @db.DateTime(3)
+  lastActivityAt   DateTime             @map("last_activity_at") @db.DateTime(3)
+  firstCompletedAt DateTime?            @map("first_completed_at") @db.DateTime(3)
+  completedAt      DateTime?            @map("completed_at") @db.DateTime(3)
+  createdAt        DateTime             @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime             @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  course       Course       @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lesson       CourseLesson @relation(fields: [lessonId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([userId, lessonId])
+  @@index([userId, courseId])
+  @@index([organisationId])
+  @@index([courseId])
+  @@index([lessonId])
+  @@map("ct_lesson_progress")
 }
 
 model MessageThread {
