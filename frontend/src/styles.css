@@ -428,7 +428,7 @@ code {
   overflow: hidden;
   min-height: 100vh;
   min-height: 100dvh;
-  padding: var(--space-12) 9%;
+  padding: var(--space-8) 9%;
   color: var(--text-on-dark);
   background: linear-gradient(155deg, var(--brand-charcoal-deep) 0%, var(--brand-charcoal) 62%, var(--brand-charcoal-mid) 100%);
 }
@@ -526,14 +526,14 @@ code {
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  padding: var(--space-12) 9%;
+  padding: var(--space-6) 7%;
   background: var(--bg-app);
 }
 
 .login-form-wrap {
-  width: min(100%, 432px);
+  width: min(100%, 468px);
   margin: auto 0;
-  padding: var(--space-8) var(--space-8) var(--space-6);
+  padding: var(--space-6) var(--space-8) var(--space-5);
   border: 1px solid var(--border-primary);
   border-radius: var(--radius-xl);
   background: var(--bg-card);
@@ -577,8 +577,8 @@ code {
 
 .login-form input {
   width: 100%;
-  height: 46px;
-  margin-bottom: var(--space-5);
+  height: 44px;
+  margin-bottom: var(--space-4);
   padding: 0 var(--space-4);
   border: 1px solid var(--border-secondary);
   border-radius: var(--radius-md);
@@ -652,7 +652,7 @@ code {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-top: var(--space-6);
+  margin-top: var(--space-4);
   color: var(--text-secondary);
   font-size: var(--text-sm);
   line-height: var(--leading-normal);
@@ -667,8 +667,8 @@ code {
 }
 
 .login-copyright {
-  width: min(100%, 428px);
-  margin: var(--space-6) 0 0;
+  width: min(100%, 468px);
+  margin: var(--space-4) 0 0;
   color: var(--text-muted);
   font-size: var(--text-sm);
   text-align: center;
@@ -698,8 +698,8 @@ code {
 
 /* Dev-only demo account picker */
 .demo-access {
-  margin-top: var(--space-6);
-  padding: var(--space-4);
+  margin-top: var(--space-4);
+  padding: var(--space-3);
   border: 1px solid var(--border-primary);
   border-radius: var(--radius-md);
   background: var(--bg-inset);
@@ -738,8 +738,8 @@ code {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  gap: 6px;
+  padding: var(--space-2) 10px;
   border: 1px solid var(--border-primary);
   border-radius: var(--radius-sm);
   background: var(--bg-card);
@@ -759,10 +759,8 @@ code {
 }
 
 .demo-access-btn strong {
-  font-size: var(--text-sm);
+  font-size: 12.5px;
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
