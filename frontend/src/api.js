@@ -255,8 +255,10 @@ export async function apiFetchBlobUrl(path, { token, signal, timeoutMs = 60000 }
 
   if (!response.ok) {
     const payload = await safeParseJson(response);
-    if (response.status === 401 && unauthorizedHandler) unauthorizedHandler(payload);
-    throw new ApiError(friendlyErrorMessage(response.status, payload), response.status, payload?.error?.code || "HTTP_ERROR", payload?.error?.details);
+    const code = payload?.error?.code || null;
+    const message = friendlyErrorMessage(response.status, payload?.error?.message);
+    if (response.status === 401 && token && unauthorizedHandler) unauthorizedHandler(message);
+    throw new ApiError(message, response.status, payload?.error?.details, code);
   }
 
   const blob = await response.blob();

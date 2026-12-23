@@ -57,6 +57,26 @@ export function CheckIcon({ size = 15 }) {
   );
 }
 
+export function EyeIcon({ size = 18 }) {
+  return (
+    <Svg size={size} strokeWidth={1.8}>
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
+    </Svg>
+  );
+}
+
+export function EyeOffIcon({ size = 18 }) {
+  return (
+    <Svg size={size} strokeWidth={1.8}>
+      <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.8 21.8 0 0 1 5.06-5.94" />
+      <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19" />
+      <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+      <line x1="1" y1="1" x2="23" y2="23" />
+    </Svg>
+  );
+}
+
 export function PanelLeftCloseIcon({ size = 17 }) {
   return (
     <Svg size={size}>

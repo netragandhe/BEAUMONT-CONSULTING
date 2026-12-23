@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { apiRequest } from "../api";
-import { ArrowRightIcon } from "./Icons";
+import { ArrowRightIcon, EyeIcon, EyeOffIcon } from "./Icons";
 import { BrandLogo } from "./branding/BrandLogo";
 
 export default function AcceptInvitePage({ initialToken, onGoToLogin }) {
   const [token, setToken] = useState(() => (initialToken || "").trim());
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [error, setError] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
@@ -135,37 +137,59 @@ export default function AcceptInvitePage({ initialToken, onGoToLogin }) {
               )}
 
               <label htmlFor="invite-password">New password</label>
-              <input
-                id="invite-password"
-                type="password"
-                autoComplete="new-password"
-                placeholder="At least 12 characters, letters and numbers"
-                value={password}
-                onChange={(event) => {
-                  setPassword(event.target.value);
-                  setFieldErrors((c) => ({ ...c, password: "" }));
-                  setError("");
-                }}
-                aria-invalid={Boolean(fieldErrors.password)}
-                required
-              />
+              <div className="password-field">
+                <input
+                  id="invite-password"
+                  type={showPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  placeholder="At least 12 characters, letters and numbers"
+                  value={password}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    setFieldErrors((c) => ({ ...c, password: "" }));
+                    setError("");
+                  }}
+                  aria-invalid={Boolean(fieldErrors.password)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  aria-pressed={showPassword}
+                >
+                  {showPassword ? <EyeOffIcon /> : <EyeIcon />}
+                </button>
+              </div>
               {fieldErrors.password && <span className="organisation-field-error invite-field-error">{fieldErrors.password}</span>}
 
               <label htmlFor="invite-confirm-password">Confirm password</label>
-              <input
-                id="invite-confirm-password"
-                type="password"
-                autoComplete="new-password"
-                placeholder="Re-enter your password"
-                value={confirmPassword}
-                onChange={(event) => {
-                  setConfirmPassword(event.target.value);
-                  setFieldErrors((c) => ({ ...c, confirmPassword: "" }));
-                  setError("");
-                }}
-                aria-invalid={Boolean(fieldErrors.confirmPassword)}
-                required
-              />
+              <div className="password-field">
+                <input
+                  id="invite-confirm-password"
+                  type={showConfirm ? "text" : "password"}
+                  autoComplete="new-password"
+                  placeholder="Re-enter your password"
+                  value={confirmPassword}
+                  onChange={(event) => {
+                    setConfirmPassword(event.target.value);
+                    setFieldErrors((c) => ({ ...c, confirmPassword: "" }));
+                    setError("");
+                  }}
+                  aria-invalid={Boolean(fieldErrors.confirmPassword)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  onClick={() => setShowConfirm((prev) => !prev)}
+                  aria-label={showConfirm ? "Hide confirm password" : "Show confirm password"}
+                  aria-pressed={showConfirm}
+                >
+                  {showConfirm ? <EyeOffIcon /> : <EyeIcon />}
+                </button>
+              </div>
               {fieldErrors.confirmPassword && (
                 <span className="organisation-field-error invite-field-error">{fieldErrors.confirmPassword}</span>
               )}

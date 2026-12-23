@@ -26,6 +26,8 @@ import { AuthProvider } from "./auth/AuthContext";
 import {
   ArrowRightIcon,
   CloseIcon,
+  EyeIcon,
+  EyeOffIcon,
   FileTextIcon,
   HelpCircleIcon,
   InboxEmptyIcon,
@@ -374,10 +376,19 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
   async function submit(event) {
     event.preventDefault();
     if (submitting) return;
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError("Please enter a valid email address.");
+      return;
+    }
+    if (!password) {
+      setError("Please enter your password.");
+      return;
+    }
     setSubmitting(true);
     setError("");
     try {
-      const outcome = await onLogin(email.trim(), password);
+      const outcome = await onLogin(trimmedEmail, password);
       if (outcome?.mfaRequired) {
         setMfaChallenge({ mfaToken: outcome.mfaToken, expiresIn: outcome.expiresIn });
         setMfaCode("");
@@ -498,7 +509,7 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
               </button>
             </form>
           ) : (
-            <form className="login-form" onSubmit={submit} autoComplete="off">
+            <form className="login-form" onSubmit={submit} autoComplete="off" noValidate>
               <label htmlFor="email">Email address</label>
               <input
                 id="email"
@@ -533,19 +544,7 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
                   aria-label={showPassword ? "Hide password" : "Show password"}
                   aria-pressed={showPassword}
                 >
-                  {showPassword ? (
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-7 0-11-8-11-8a21.8 21.8 0 0 1 5.06-5.94" />
-                      <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a21.8 21.8 0 0 1-2.16 3.19" />
-                      <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
-                      <line x1="1" y1="1" x2="23" y2="23" />
-                    </svg>
-                  ) : (
-                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                      <circle cx="12" cy="12" r="3" />
-                    </svg>
-                  )}
+                  {showPassword ? <EyeOffIcon /> : <EyeIcon />}
                 </button>
               </div>
 
@@ -720,7 +719,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
             </div>
           )}
           {activePage === "unauthorized" && <UnauthorizedPanel onGoHome={() => navigate(fallbackPath)} />}
-          {activePage === "dashboard" && <Dashboard user={user} token={token} />}
+          {activePage === "dashboard" && <Dashboard user={user} token={token} permissions={permissions} onNavigate={navigate} />}
           {activePage === "organisations" && (
             <OrganisationManagement
               token={token}
@@ -1683,7 +1682,7 @@ function Avatar({ name, small = false }) {
   return <span className={`avatar ${small ? "avatar-small" : ""}`} aria-hidden="true">{initials(name)}</span>;
 }
 
-function Dashboard({ user, token }) {
+function Dashboard({ user, token, permissions, onNavigate }) {
   const isStaff = user.userType === "staff";
   const [state, setState] = useState({ status: "loading", data: null, error: "" });
   const [retryCount, setRetryCount] = useState(0);
@@ -1705,22 +1704,78 @@ function Dashboard({ user, token }) {
   if (state.status === "error") return <ErrorPanel message={state.error} onRetry={() => setRetryCount((count) => count + 1)} />;
 
   return isStaff
-    ? <StaffDashboard user={user} data={state.data} />
-    : <ClientDashboard user={user} data={state.data} />;
+    ? <StaffDashboard user={user} data={state.data} permissions={permissions} onNavigate={onNavigate} />
+    : <ClientDashboard user={user} data={state.data} permissions={permissions} onNavigate={onNavigate} />;
 }
 
-function StaffDashboard({ user, data }) {
-  const stats = [
-    { label: "Organisations", value: data.clients?.total ?? 0, note: `${data.clients?.active ?? 0} active`, tone: "blue" },
-    { label: "Active projects", value: data.projects?.active ?? 0, note: `${data.projects?.nearingCompletion ?? 0} nearing completion`, tone: "violet" },
-    { label: "Overdue deliverables", value: data.deliverables?.overdue ?? 0, note: "Needs attention", tone: "amber" },
-    { label: "Awaiting client review", value: data.deliverables?.awaitingClientFeedback ?? 0, note: `${data.deliverables?.amendmentsRequired ?? 0} need amendments`, tone: "green" },
-  ];
+function QuickActions({ actions }) {
+  if (!actions.length) return null;
+  return (
+    <div className="quick-actions-row" role="navigation" aria-label="Quick actions">
+      {actions.map((action) => (
+        <button
+          key={action.path}
+          type="button"
+          className="button button-secondary button-small quick-action-btn"
+          onClick={action.onClick}
+        >
+          <span>{action.label}</span>
+          <ArrowRightIcon size={14} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function StaffDashboard({ user, data, permissions, onNavigate }) {
+  const roleLabel = label(user.staffRole || "staff");
+  const stats = [];
+
+  if (data.clients !== null && data.clients !== undefined) {
+    stats.push({ label: "Organisations", value: data.clients.total ?? 0, note: `${data.clients.active ?? 0} active`, tone: "blue" });
+  }
+  if (data.projects !== null && data.projects !== undefined) {
+    stats.push({ label: "Active projects", value: data.projects.active ?? 0, note: `${data.projects.nearingCompletion ?? 0} nearing completion`, tone: "violet" });
+  }
+  if (data.deliverables !== null && data.deliverables !== undefined) {
+    stats.push({ label: "Overdue deliverables", value: data.deliverables.overdue ?? 0, note: "Needs attention", tone: "amber" });
+    stats.push({ label: "Awaiting client review", value: data.deliverables.awaitingClientFeedback ?? 0, note: `${data.deliverables.amendmentsRequired ?? 0} need amendments`, tone: "green" });
+  }
+  if (data.documents !== null && data.documents !== undefined) {
+    stats.push({ label: "Documents awaiting review", value: data.documents.awaitingReview ?? 0, note: "Shared review queue", tone: "violet" });
+  }
+  if (data.actions !== null && data.actions !== undefined) {
+    stats.push({ label: "Open actions", value: data.actions.outstanding ?? 0, note: `${data.actions.overdue ?? 0} overdue`, tone: "amber" });
+  }
+  if (data.meetings !== null && data.meetings !== undefined) {
+    stats.push({ label: "Upcoming meetings", value: data.meetings.upcoming ?? 0, note: "Scheduled ahead", tone: "blue" });
+  }
+  if (data.training !== null && data.training !== undefined) {
+    stats.push({ label: "Training bookings", value: data.training.bookings ?? 0, note: `${data.training.attended ?? 0} attended · ${data.training.certificatesIssued ?? 0} certificates`, tone: "green" });
+  }
+
+  const quickActions = [
+    permissions?.has("org.read") && { label: "Organisations", path: "/organisations", onClick: () => onNavigate("/organisations") },
+    permissions?.has("project.read") && { label: "Projects", path: "/projects", onClick: () => onNavigate("/projects") },
+    permissions?.has("deliverable.read") && { label: "Deliverables", path: "/deliverables", onClick: () => onNavigate("/deliverables") },
+    permissions?.has("document.read") && { label: "Documents", path: "/documents", onClick: () => onNavigate("/documents") },
+    permissions?.has("training.session.read") && { label: "Training", path: "/training", onClick: () => onNavigate("/training") },
+    permissions?.has("staff.manage") && { label: "Roles & permissions", path: "/roles-permissions", onClick: () => onNavigate("/roles-permissions") },
+  ].filter(Boolean);
 
   return (
     <>
-      <PageHeading eyebrow="STAFF WORKSPACE" title={`Good to see you, ${user.fullName.split(" ")[0]}.`} subtitle="Here’s an overview of your consulting work." />
-      <StatGrid stats={stats} />
+      <PageHeading
+        eyebrow={`STAFF WORKSPACE · ${roleLabel.toUpperCase()}`}
+        title={`Good to see you, ${user.fullName.split(" ")[0]}.`}
+        subtitle={
+          user.staffRole === "trainer"
+            ? "Your training sessions, attendance, certificates and documents at a glance."
+            : "Here’s a live overview of the organisations and work in your scope."
+        }
+      />
+      <QuickActions actions={quickActions} />
+      {stats.length > 0 && <StatGrid stats={stats} />}
       <div className={`dashboard-grid ${data.pendingModules?.length ? "" : "dashboard-grid-single"}`}>
         <section className="panel activity-panel">
           <PanelHeading title="Recent activity" subtitle="The latest updates across your organisations." />
@@ -1745,55 +1800,111 @@ function StaffDashboard({ user, data }) {
   );
 }
 
-function ClientDashboard({ user, data }) {
-  const stats = [
-    { label: "Active projects", value: data.activeProjects?.length ?? 0, note: data.organisation?.name || "Your organisation", tone: "blue" },
-    { label: "Ready for your review", value: data.deliverablesAwaitingYourReview?.length ?? 0, note: "Deliverables awaiting feedback", tone: "violet" },
-    { label: "Upcoming deadlines", value: data.upcomingDeadlines?.length ?? 0, note: `Next ${data.upcomingDeadlinesDays ?? 30} days`, tone: "amber" },
-  ];
+function ClientDashboard({ user, data, permissions, onNavigate }) {
+  const roleLabel = label(user.clientRole || "client");
+  const stats = [];
+
+  if (data.activeProjects !== null && data.activeProjects !== undefined) {
+    stats.push({ label: "Active projects", value: data.activeProjects.length, note: data.organisation?.name || "Your organisation", tone: "blue" });
+  }
+  if (data.deliverablesAwaitingYourReview !== null && data.deliverablesAwaitingYourReview !== undefined) {
+    stats.push({ label: "Ready for your review", value: data.deliverablesAwaitingYourReview.length, note: "Deliverables awaiting feedback", tone: "violet" });
+  }
+  if (data.upcomingDeadlines !== null && data.upcomingDeadlines !== undefined) {
+    stats.push({ label: "Upcoming deadlines", value: data.upcomingDeadlines.length, note: `Next ${data.upcomingDeadlinesDays ?? 30} days`, tone: "amber" });
+  }
+  if (data.documents !== null && data.documents !== undefined) {
+    stats.push({ label: "Documents awaiting review", value: data.documents.awaitingReview ?? 0, note: "Shared with your team", tone: "violet" });
+  }
+  if (data.actions !== null && data.actions !== undefined) {
+    stats.push({ label: "Open actions", value: data.actions.outstanding ?? 0, note: `${data.actions.overdue ?? 0} overdue`, tone: "amber" });
+  }
+  if (data.meetings !== null && data.meetings !== undefined) {
+    stats.push({ label: "Upcoming meetings", value: data.meetings.upcoming ?? 0, note: "Scheduled sessions", tone: "blue" });
+  }
+  if (data.training !== null && data.training !== undefined) {
+    stats.push({ label: "Training bookings", value: data.training.bookings ?? 0, note: `${data.training.attended ?? 0} attended · ${data.training.certificatesIssued ?? 0} certificates`, tone: "green" });
+  }
+
+  const quickActions = [
+    permissions?.has("client.projects.read") && { label: "View projects", path: "/projects", onClick: () => onNavigate("/projects") },
+    permissions?.has("client.deliverables.read") && { label: "Review deliverables", path: "/deliverables", onClick: () => onNavigate("/deliverables") },
+    permissions?.has("client.documents.read") && { label: "Documents", path: "/documents", onClick: () => onNavigate("/documents") },
+    permissions?.has("client.training.read") && { label: "Training", path: "/training", onClick: () => onNavigate("/training") },
+    permissions?.has("client.messages.read") && { label: "Messages", path: "/messages", onClick: () => onNavigate("/messages") },
+  ].filter(Boolean);
+
+  const hasProjects = data.activeProjects !== null && data.activeProjects !== undefined;
+  const hasReview = data.deliverablesAwaitingYourReview !== null && data.deliverablesAwaitingYourReview !== undefined;
+  const hasDeadlines = Array.isArray(data.upcomingDeadlines) && data.upcomingDeadlines.length > 0;
 
   return (
     <>
       <PageHeading
-        eyebrow={data.organisation?.name || "CLIENT WORKSPACE"}
+        eyebrow={`${data.organisation?.name || "CLIENT WORKSPACE"} · ${roleLabel.toUpperCase()}`}
         title={`Welcome, ${data.welcomeName || user.fullName.split(" ")[0]}.`}
-        subtitle="Your projects, deliverables and next steps at a glance."
+        subtitle={
+          user.clientRole === "client_training_coordinator"
+            ? "Your training sessions, attendance, certificates and shared documents at a glance."
+            : "Your projects, deliverables and next steps at a glance."
+        }
       />
-      <StatGrid stats={stats} />
-      <div className="dashboard-grid">
-        <section className="panel project-panel">
-          <PanelHeading title="Your active projects" subtitle="A snapshot of work currently underway." />
-          {data.activeProjects?.length ? (
-            <div className="client-project-list">
-              {data.activeProjects.map((project) => (
-                <div className="client-project" key={project.id}>
-                  <div className="project-title-line">
-                    <div><strong>{project.title}</strong><span>{label(project.status)}</span></div>
-                    <span className="project-percent">{project.progressPercent ?? 0}%</span>
-                  </div>
-                  <ProgressBar value={project.progressPercent} />
-                  <div className="project-foot"><span>Expected completion</span><strong>{formatDate(project.expectedCompletionDate)}</strong></div>
+      <QuickActions actions={quickActions} />
+      {stats.length > 0 && <StatGrid stats={stats} />}
+      {(hasProjects || hasReview) && (
+        <div className={`dashboard-grid ${(hasProjects && hasReview) ? "" : "dashboard-grid-single"}`}>
+          {hasProjects && (
+            <section className="panel project-panel">
+              <PanelHeading title="Your active projects" subtitle="A snapshot of work currently underway." />
+              {data.activeProjects.length ? (
+                <div className="client-project-list">
+                  {data.activeProjects.map((project) => (
+                    <div className="client-project" key={project.id}>
+                      <div className="project-title-line">
+                        <div><strong>{project.title}</strong><span>{label(project.status)}</span></div>
+                        <span className="project-percent">{project.progressPercent ?? 0}%</span>
+                      </div>
+                      <ProgressBar value={project.progressPercent} />
+                      <div className="project-foot"><span>Expected completion</span><strong>{formatDate(project.expectedCompletionDate)}</strong></div>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          ) : <EmptyState title="No active projects" detail="Your project updates will show here." />}
-        </section>
-        <section className="panel review-panel">
-          <PanelHeading title="Ready for your review" subtitle="Deliverables waiting for your feedback." />
-          {data.deliverablesAwaitingYourReview?.length ? (
-            <div className="compact-list">
-              {data.deliverablesAwaitingYourReview.slice(0, 5).map((item) => (
-                <div className="compact-row" key={item.id}>
-                  <span className="file-mark" aria-hidden="true"><FileTextIcon size={16} /></span>
-                  <div><strong>{item.title}</strong><span>{item.projectTitle || "Project"}</span></div>
-                  <span className="status-pill status-review">{label(item.status)}</span>
+              ) : <EmptyState title="No active projects" detail="Your project updates will show here." />}
+            </section>
+          )}
+          {hasReview && (
+            <section className="panel review-panel">
+              <PanelHeading title="Ready for your review" subtitle="Deliverables waiting for your feedback." />
+              {data.deliverablesAwaitingYourReview.length ? (
+                <div className="compact-list">
+                  {data.deliverablesAwaitingYourReview.slice(0, 5).map((item) => (
+                    <div className="compact-row" key={item.id}>
+                      <span className="file-mark" aria-hidden="true"><FileTextIcon size={16} /></span>
+                      <div><strong>{item.title}</strong><span>{item.projectTitle || "Project"}</span></div>
+                      <span className="status-pill status-review">{label(item.status)}</span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          ) : <EmptyState title="Nothing to review" detail="We’ll let you know when a deliverable is ready." />}
+              ) : <EmptyState title="Nothing to review" detail="We’ll let you know when a deliverable is ready." />}
+            </section>
+          )}
+          <PendingModules modules={data.pendingModules} />
+        </div>
+      )}
+      {hasDeadlines && (
+        <section className="panel module-panel dashboard-deadlines-panel">
+          <PanelHeading title="Upcoming deadlines" subtitle={`Deliverables due in the next ${data.upcomingDeadlinesDays ?? 30} days.`} />
+          <div className="compact-list">
+            {data.upcomingDeadlines.slice(0, 6).map((item) => (
+              <div className="compact-row" key={item.id}>
+                <span className="file-mark" aria-hidden="true"><FileTextIcon size={16} /></span>
+                <div><strong>{item.title}</strong><span>{item.projectTitle || "Project"} · Due {formatDate(item.dueDate)}</span></div>
+                <span className={`status-pill status-${item.status}`}>{label(item.status)}</span>
+              </div>
+            ))}
+          </div>
         </section>
-        <PendingModules modules={data.pendingModules} />
-      </div>
+      )}
     </>
   );
 }
