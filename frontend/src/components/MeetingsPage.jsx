@@ -12,7 +12,7 @@ import {
   StatusPill,
 } from "./SharedUI";
 
-export default function MeetingsPage({ user, token, permissions }) {
+export default function MeetingsPage({ user, token, permissions, meetingId = null, onNavigate = null }) {
   const isStaff = user.userType === "staff";
   const canWrite = isStaff && permissions.has("meeting.write");
 
@@ -52,6 +52,19 @@ export default function MeetingsPage({ user, token, permissions }) {
       .catch((err) => { if (!c.signal.aborted) setState({ status: "error", rows: [], meta: null, error: err.message }); });
     return () => c.abort();
   }, [isStaff, page, reload, statusFilter, token, upcomingOnly]);
+
+  useEffect(() => {
+    if (!meetingId) return undefined;
+    const c = new AbortController();
+    apiRequest(`/${isStaff ? "admin" : "client"}/meetings/${encodeURIComponent(meetingId)}`, { token, signal: c.signal })
+      .then((res) => {
+        if (!c.signal.aborted && res?.data) setSelected(res.data);
+      })
+      .catch((err) => {
+        if (!c.signal.aborted) setError(err.message);
+      });
+    return () => c.abort();
+  }, [isStaff, meetingId, token]);
 
   async function createMeeting(event) {
     event.preventDefault();
@@ -168,7 +181,7 @@ export default function MeetingsPage({ user, token, permissions }) {
                 {canWrite && selected.status !== "cancelled" && (
                   <button type="button" className="button button-danger button-small" onClick={() => cancelMeeting(selected)}>Cancel meeting</button>
                 )}
-                <button type="button" className="button button-secondary button-small" onClick={() => setSelected(null)}>Close</button>
+                <button type="button" className="button button-secondary button-small" onClick={() => { setSelected(null); if (onNavigate && meetingId) onNavigate("/meetings"); }}>Close</button>
               </div>
             }
           />

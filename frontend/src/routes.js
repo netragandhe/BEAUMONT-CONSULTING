@@ -182,7 +182,13 @@ export function resolvePortalRoute(pathname, isStaff, permissions) {
   }
   if (path === "/support") {
     return permissions.has(isStaff ? "support.read" : "client.support.read")
-      ? { page: "support", path }
+      ? { page: "support", requestId: null, path }
+      : { page: "unauthorized", path };
+  }
+  const supMatch = path.match(/^\/support\/([^/]+)$/);
+  if (supMatch) {
+    return permissions.has(isStaff ? "support.read" : "client.support.read")
+      ? { page: "support", requestId: decodeURIComponent(supMatch[1]), path }
       : { page: "unauthorized", path };
   }
   if (path === "/settings") {

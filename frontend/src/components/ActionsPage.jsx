@@ -12,7 +12,7 @@ import {
   StatusPill,
 } from "./SharedUI";
 
-export default function ActionsPage({ user, token, permissions }) {
+export default function ActionsPage({ user, token, permissions, actionId = null, onNavigate = null }) {
   const isStaff = user.userType === "staff";
   const canWrite = isStaff && permissions.has("action.write");
   const canClientUpdate = !isStaff && permissions.has("client.actions.update");
@@ -58,6 +58,25 @@ export default function ActionsPage({ user, token, permissions }) {
       .catch((err) => { if (!c.signal.aborted) setState({ status: "error", rows: [], meta: null, error: err.message }); });
     return () => c.abort();
   }, [isStaff, overdueOnly, page, reload, search, statusFilter, token]);
+
+  useEffect(() => {
+    if (!actionId) return undefined;
+    const c = new AbortController();
+    apiRequest(`/${isStaff ? "admin" : "client"}/actions/${encodeURIComponent(actionId)}`, { token, signal: c.signal })
+      .then((res) => {
+        if (!c.signal.aborted && res?.data) {
+          const item = res.data;
+          setEditing(item);
+          const allowed = isStaff ? ACTION_STATUSES : CLIENT_ACTION_STATUSES;
+          setEditStatus(allowed.includes(item.status) ? item.status : allowed[0]);
+          setEditNotes(item.completionNotes || "");
+        }
+      })
+      .catch((err) => {
+        if (!c.signal.aborted) setError(err.message);
+      });
+    return () => c.abort();
+  }, [actionId, isStaff, token]);
 
   async function createAction(event) {
     event.preventDefault();
@@ -176,7 +195,7 @@ export default function ActionsPage({ user, token, permissions }) {
             </div>
             <div className="button-row">
               <button type="submit" className="button button-primary button-small">Save update</button>
-              <button type="button" className="button button-secondary button-small" onClick={() => setEditing(null)}>Cancel</button>
+              <button type="button" className="button button-secondary button-small" onClick={() => { setEditing(null); if (onNavigate && actionId) onNavigate("/actions"); }}>Cancel</button>
             </div>
           </form>
         </section>

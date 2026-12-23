@@ -130,7 +130,7 @@ export function SettingsPage({ user, token, permissions }) {
   );
 }
 
-export function SupportPage({ user, token, permissions }) {
+export function SupportPage({ user, token, permissions, requestId = null, onNavigate = null }) {
   const isStaff = user.userType === "staff";
   const canWrite = isStaff ? permissions.has("support.write") : permissions.has("client.support.write");
   const prefix = isStaff ? "/admin" : "/client";
@@ -161,6 +161,22 @@ export function SupportPage({ user, token, permissions }) {
       .catch((err) => { if (!c.signal.aborted) { setError(err.message); setLoading(false); } });
     return () => c.abort();
   }, [isStaff, prefix, reload, token]);
+
+  useEffect(() => {
+    if (!requestId) return undefined;
+    const c = new AbortController();
+    apiRequest(`${prefix}/support/requests/${encodeURIComponent(requestId)}`, { token, signal: c.signal })
+      .then((res) => {
+        if (!c.signal.aborted && res?.data) {
+          setSelected(res.data);
+          setStatusUpdate(res.data.status);
+        }
+      })
+      .catch((err) => {
+        if (!c.signal.aborted) setError(err.message);
+      });
+    return () => c.abort();
+  }, [prefix, requestId, token]);
 
   async function openRequest(id) {
     setError("");
@@ -260,7 +276,7 @@ export function SupportPage({ user, token, permissions }) {
           <PanelHeading
             title={selected.subject}
             subtitle={`${label(selected.category)} · ${formatDateTime(selected.createdAt)}`}
-            actions={<button type="button" className="button button-secondary button-small" onClick={() => setSelected(null)}>Close</button>}
+            actions={<button type="button" className="button button-secondary button-small" onClick={() => { setSelected(null); if (onNavigate && requestId) onNavigate("/support"); }}>Close</button>}
           />
           <p>{selected.body}</p>
           {isStaff && canWrite && (

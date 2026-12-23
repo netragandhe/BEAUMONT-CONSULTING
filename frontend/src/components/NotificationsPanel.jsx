@@ -1,30 +1,68 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { apiRequest, label } from "../api";
 import { formatDateTime } from "../constants";
-import { EmptyState, ErrorPanel, PageHeading, PageLoading, PanelHeading } from "./SharedUI";
+import {
+  EmptyState,
+  ErrorPanel,
+  NoticeBanner,
+  PageHeading,
+  PageLoading,
+  Pagination,
+  PanelHeading,
+} from "./SharedUI";
+
+export const NOTIFY_REFRESH_EVENT = "beaumont:notifications-updated";
+
+export function isSafeInternalPath(path) {
+  if (typeof path !== "string") return false;
+  const trimmed = path.trim();
+  return trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.includes("://");
+}
+
+function emitNotificationsUpdated() {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new CustomEvent(NOTIFY_REFRESH_EVENT));
+  }
+}
 
 export function NotificationBell({ isStaff, token, onOpen }) {
   const [count, setCount] = useState(0);
 
   useEffect(() => {
     let active = true;
+    let controller = null;
     const prefix = isStaff ? "/admin" : "/client";
 
     async function load() {
-      if (document.hidden) return;
+      if (document.hidden || !token) return;
+      if (controller) controller.abort();
+      controller = new AbortController();
       try {
-        const res = await apiRequest(`${prefix}/notifications/unread-count`, { token });
+        const res = await apiRequest(`${prefix}/notifications/unread-count`, {
+          token,
+          signal: controller.signal,
+        });
         if (active) setCount(Number(res?.data?.count ?? res?.data?.unreadCount ?? 0));
       } catch {
         // Silent background refresh
       }
     }
 
+    function handleVisibility() {
+      if (!document.hidden) load();
+    }
+
     load();
     const timer = setInterval(load, 60000);
+    window.addEventListener(NOTIFY_REFRESH_EVENT, load);
+    document.addEventListener("visibilitychange", handleVisibility);
+
     return () => {
       active = false;
+      if (controller) controller.abort();
       clearInterval(timer);
+      window.removeEventListener(NOTIFY_REFRESH_EVENT, load);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [isStaff, token]);
 
@@ -48,34 +86,94 @@ export function NotificationBell({ isStaff, token, onOpen }) {
 export default function NotificationsPage({ user, token, onNavigate }) {
   const isStaff = user.userType === "staff";
   const prefix = isStaff ? "/admin" : "/client";
-  const [state, setState] = useState({ status: "loading", rows: [], error: "" });
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [typeFilter, setTypeFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [state, setState] = useState({ status: "loading", rows: [], meta: null, error: "" });
   const [reload, setReload] = useState(0);
+  const [busyId, setBusyId] = useState(null);
+  const [markingAll, setMarkingAll] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
 
   useEffect(() => {
-    const c = new AbortController();
-    setState((s) => ({ ...s, status: "loading", error: "" }));
-    apiRequest(`${prefix}/notifications?page=1&pageSize=50`, { token, signal: c.signal })
-      .then((res) => setState({ status: "ready", rows: res?.data || [], error: "" }))
-      .catch((err) => { if (!c.signal.aborted) setState({ status: "error", rows: [], error: err.message }); });
-    return () => c.abort();
-  }, [prefix, reload, token]);
+    const controller = new AbortController();
+    const query = new URLSearchParams({ page: String(page), pageSize: "20" });
+    if (unreadOnly) query.set("unreadOnly", "true");
 
-  async function markRead(item) {
+    setState((s) => ({ ...s, status: "loading", error: "" }));
+    apiRequest(`${prefix}/notifications?${query.toString()}`, { token, signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setState({ status: "ready", rows: res?.data || [], meta: res?.meta || null, error: "" });
+        }
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setState({ status: "error", rows: [], meta: null, error: err.message });
+        }
+      });
+
+    return () => controller.abort();
+  }, [page, prefix, reload, token, unreadOnly]);
+
+  const availableTypes = useMemo(() => {
+    const set = new Set();
+    for (const row of state.rows) {
+      if (row.type) set.add(row.type);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [state.rows]);
+
+  const visibleRows = useMemo(
+    () => (typeFilter ? state.rows.filter((row) => row.type === typeFilter) : state.rows),
+    [state.rows, typeFilter],
+  );
+
+  const hasUnreadOnPage = useMemo(() => state.rows.some((row) => !row.readAt), [state.rows]);
+
+  async function markRead(item, navigateAfter = false) {
+    if (busyId || markingAll) return;
+    setError("");
+    setNotice("");
+
+    if (item.readAt) {
+      if (navigateAfter && isSafeInternalPath(item.linkPath)) onNavigate(item.linkPath);
+      return;
+    }
+
+    setBusyId(item.id);
     try {
       await apiRequest(`${prefix}/notifications/${encodeURIComponent(item.id)}/read`, { token, method: "POST" });
+      emitNotificationsUpdated();
+      if (navigateAfter && isSafeInternalPath(item.linkPath)) {
+        onNavigate(item.linkPath);
+        return;
+      }
+      setNotice("Notification marked as read.");
       setReload((r) => r + 1);
-      if (item.linkPath) onNavigate(item.linkPath);
-    } catch {
-      setReload((r) => r + 1);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyId(null);
     }
   }
 
   async function markAllRead() {
+    if (markingAll || busyId) return;
+    setMarkingAll(true);
+    setError("");
+    setNotice("");
     try {
-      await apiRequest(`${prefix}/notifications/read-all`, { token, method: "POST" });
+      const res = await apiRequest(`${prefix}/notifications/read-all`, { token, method: "POST" });
+      const count = Number(res?.data?.markedRead ?? 0);
+      emitNotificationsUpdated();
+      setNotice(count > 0 ? `Marked ${count} notification${count === 1 ? "" : "s"} as read.` : "All notifications are already read.");
       setReload((r) => r + 1);
-    } catch {
-      // handled on refresh
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setMarkingAll(false);
     }
   }
 
@@ -84,35 +182,117 @@ export default function NotificationsPage({ user, token, onNavigate }) {
       <PageHeading
         eyebrow="UPDATES"
         title="Notifications"
-        subtitle="Alerts about documents, reviews, actions, meetings, training, and messages."
+        subtitle="Real-time inbox alerts for documents, reviews, actions, meetings, training, messages, and support."
         actions={
-          <button type="button" className="button button-secondary button-small" onClick={markAllRead}>
-            Mark all as read
+          <button
+            type="button"
+            className="button button-secondary button-small"
+            disabled={markingAll || (!hasUnreadOnPage && !unreadOnly)}
+            onClick={markAllRead}
+          >
+            {markingAll ? "Marking…" : "Mark all as read"}
           </button>
         }
       />
+      <NoticeBanner message={notice} onDismiss={() => setNotice("")} />
+      {error && <div className="alert alert-error module-notice" role="alert">{error}</div>}
+
       <section className="panel module-panel">
-        <PanelHeading title="Your inbox" />
+        <PanelHeading
+          title="Your inbox"
+          subtitle="Email alerts depend on server notification settings; deadline alerts run via the scheduled backend job."
+        />
+
+        <div className="notification-toolbar">
+          <div className="tabs-row notification-filter-tabs" role="tablist" aria-label="Filter notifications">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!unreadOnly}
+              className={`tab-btn ${!unreadOnly ? "tab-btn-active" : ""}`}
+              onClick={() => { setUnreadOnly(false); setPage(1); }}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={unreadOnly}
+              className={`tab-btn ${unreadOnly ? "tab-btn-active" : ""}`}
+              onClick={() => { setUnreadOnly(true); setPage(1); }}
+            >
+              Unread only
+            </button>
+          </div>
+          {availableTypes.length > 0 && (
+            <select
+              className="organisation-control notification-type-select"
+              aria-label="Filter by notification category"
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+            >
+              <option value="">All categories</option>
+              {availableTypes.map((type) => (
+                <option key={type} value={type}>{label(type.replaceAll(".", " "))}</option>
+              ))}
+            </select>
+          )}
+        </div>
+
         {state.status === "loading" && <PageLoading compact />}
         {state.status === "error" && <ErrorPanel message={state.error} onRetry={() => setReload((r) => r + 1)} />}
-        {state.status === "ready" && (state.rows.length ? (
-          <div className="activity-list">
-            {state.rows.map((item) => (
-              <div className={`activity-row ${item.readAt ? "" : "notification-unread"}`} key={item.id}>
-                <div className="activity-copy">
-                  <strong>{item.title}</strong>
-                  <span>{label(item.type)}</span>
-                </div>
-                <div className="button-row">
-                  <time>{formatDateTime(item.createdAt)}</time>
-                  <button type="button" className="button button-secondary button-small" onClick={() => markRead(item)}>
-                    {item.readAt ? "Open" : "Mark read"}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : <EmptyState title="You’re all caught up" detail="New notifications will appear here." />)}
+        {state.status === "ready" && (visibleRows.length ? (
+          <>
+            <div className="activity-list">
+              {visibleRows.map((item) => {
+                const isBusy = busyId === item.id;
+                const canOpen = isSafeInternalPath(item.linkPath);
+                return (
+                  <div className={`activity-row notification-item-row ${item.readAt ? "" : "notification-unread"}`} key={item.id}>
+                    <div className="activity-copy">
+                      <strong>{item.title}</strong>
+                      <span>
+                        {label(String(item.type || "").replaceAll(".", " "))}
+                        {!item.readAt ? " · Unread" : ""}
+                      </span>
+                    </div>
+                    <div className="notification-item-actions">
+                      <time>{formatDateTime(item.createdAt)}</time>
+                      <div className="button-row">
+                        {!item.readAt && (
+                          <button
+                            type="button"
+                            className="button button-secondary button-small"
+                            disabled={isBusy || markingAll}
+                            onClick={() => markRead(item, false)}
+                          >
+                            {isBusy ? "Saving…" : "Mark read"}
+                          </button>
+                        )}
+                        {canOpen && (
+                          <button
+                            type="button"
+                            className="button button-primary button-small"
+                            disabled={isBusy || markingAll}
+                            onClick={() => markRead(item, true)}
+                          >
+                            Open
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <Pagination meta={state.meta} page={page} onPageChange={setPage} />
+          </>
+        ) : (
+          <EmptyState
+            title={unreadOnly ? "No unread notifications" : "You’re all caught up"}
+            detail={typeFilter ? "Try clearing the category filter to view other alerts." : "New notifications will appear here."}
+          />
+        ))}
       </section>
     </>
   );
