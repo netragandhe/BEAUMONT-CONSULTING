@@ -149,18 +149,26 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
     const controller = new AbortController();
     setLoading(true);
     setError("");
+    const loadErrors = [];
+    const trackError = (labelText, fallback) => (err) => {
+      if (!controller.signal.aborted && err?.name !== "AbortError") {
+        loadErrors.push(`${labelText}: ${err?.message || "request failed"}`);
+      }
+      return fallback;
+    };
+
     const calls = [
       apiRequest(
         isStaff ? "/admin/courses?page=1&pageSize=100" : "/client/training/courses?page=1&pageSize=100",
         { token, signal: controller.signal },
-      ).catch(() => ({ data: [] })),
+      ).catch(trackError("Courses", { data: [] })),
       apiRequest(
         isStaff ? "/admin/training-sessions?page=1&pageSize=100" : "/client/training/sessions?page=1&pageSize=100",
         { token, signal: controller.signal },
-      ).catch(() => ({ data: [] })),
+      ).catch(trackError("Sessions", { data: [] })),
     ];
     if (!isStaff) {
-      calls.push(apiRequest("/client/training/certificates", { token, signal: controller.signal }).catch(() => ({ data: [] })));
+      calls.push(apiRequest("/client/training/certificates", { token, signal: controller.signal }).catch(trackError("Certificates", { data: [] })));
       calls.push(apiRequest("/client/dashboard", { token, signal: controller.signal }).catch(() => ({ data: null })));
     } else {
       calls.push(apiRequest("/admin/organisations?page=1&pageSize=100", { token, signal: controller.signal }).catch(() => ({ data: [] })));
@@ -170,8 +178,8 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
           : Promise.resolve({ data: null }),
       );
       if (hasTrainingReport) {
-        calls.push(apiRequest("/admin/reports/training-attendance?format=json&page=1&pageSize=100", { token, signal: controller.signal }).catch(() => ({ data: [] })));
-        calls.push(apiRequest("/admin/reports/training-certificates?format=json&page=1&pageSize=100", { token, signal: controller.signal }).catch(() => ({ data: [] })));
+        calls.push(apiRequest("/admin/reports/training-attendance?format=json&page=1&pageSize=100", { token, signal: controller.signal }).catch(trackError("Attendance report", { data: [] })));
+        calls.push(apiRequest("/admin/reports/training-certificates?format=json&page=1&pageSize=100", { token, signal: controller.signal }).catch(trackError("Certificates report", { data: [] })));
       }
     }
 
@@ -197,6 +205,9 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
         } else {
           setCertificates(third?.data || []);
           setDashboardTraining(fourth?.data?.training || null);
+        }
+        if (loadErrors.length > 0) {
+          setError(`Some training data failed to load (${loadErrors.join("; ")}).`);
         }
         setLoading(false);
       })

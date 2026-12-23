@@ -826,6 +826,14 @@ export function CourseEditModal({ course, token, onSaved, onClose }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    function handleKey(event) {
+      if (event.key === "Escape" && !saving) onClose();
+    }
+    document.addEventListener("keydown", handleKey);
+    return () => document.removeEventListener("keydown", handleKey);
+  }, [onClose, saving]);
+
   async function submit(e) {
     e.preventDefault();
     if (!form.title.trim()) {
@@ -856,8 +864,14 @@ export function CourseEditModal({ course, token, onSaved, onClose }) {
   }
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-course-title" onClick={onClose}>
-      <div className="confirm-dialog course-edit-dialog" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="confirm-backdrop"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !saving) onClose();
+      }}
+    >
+      <div className="confirm-dialog course-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-course-title">
         <div className="confirm-dialog-header">
           <h3 id="edit-course-title">Edit course</h3>
           <button type="button" className="confirm-close-btn" onClick={onClose} aria-label="Close modal" disabled={saving}>
@@ -873,6 +887,7 @@ export function CourseEditModal({ course, token, onSaved, onClose }) {
             <input
               id="edit-course-name"
               className="organisation-control"
+              autoFocus
               value={form.title}
               onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
               required

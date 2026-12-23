@@ -776,6 +776,11 @@ code {
   flex: 0 0 auto;
 }
 
+.demo-access-btn span.demo-role-badge-client {
+  color: var(--status-info-fg);
+  background: var(--status-info-bg);
+}
+
 /* --------------------------------------------------------------------------
    Authenticated Portal Shell — Charcoal Sidebar + Warm Off-White Canvas
    -------------------------------------------------------------------------- */
@@ -3877,6 +3882,10 @@ tbody tr:hover {
 
 .training-detail-grid {
   margin-top: 0;
+}
+
+.training-detail-section {
+  min-width: 0;
 }
 
 .training-section-title {

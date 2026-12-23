@@ -70,10 +70,12 @@ const ORGANISATION_STATUSES = ["onboarding", "active", "on_hold", "completed", "
 const ORGANISATION_PAGE_SIZE = 10;
 
 const DEMO_ACCOUNTS = [
-  { label: "Super Admin", role: "Staff", email: "superadmin@demo.beaumont.test", password: "DemoPassword123" },
-  { label: "Admin", role: "Staff", email: "admin@demo.beaumont.test", password: "DemoPassword123" },
-  { label: "Consultant", role: "Staff", email: "consultant@demo.beaumont.test", password: "DemoPassword123" },
-  { label: "Trainer", role: "Staff", email: "trainer@demo.beaumont.test", password: "DemoPassword123" },
+  { label: "Super Admin", role: "Staff", badge: "staff", email: "superadmin@demo.beaumont.test", password: "DemoPassword123" },
+  { label: "Admin", role: "Staff", badge: "staff", email: "admin@demo.beaumont.test", password: "DemoPassword123" },
+  { label: "Consultant", role: "Staff", badge: "staff", email: "consultant@demo.beaumont.test", password: "DemoPassword123" },
+  { label: "Trainer", role: "Staff", badge: "staff", email: "trainer@demo.beaumont.test", password: "DemoPassword123" },
+  { label: "Client Admin", role: "Client", badge: "client", email: "admin@abc-care.demo.test", password: "DemoPassword123" },
+  { label: "Client Manager", role: "Client", badge: "client", email: "manager@abc-care.demo.test", password: "DemoPassword123" },
 ];
 
 function readPublicAuthRoute() {
@@ -576,9 +578,10 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
                     disabled={submitting}
                     onClick={() => quickLogin(account)}
                     title={account.email}
+                    aria-label={`Sign in as ${account.label} (${account.role})`}
                   >
                     <strong>{account.label}</strong>
-                    <span>{account.role}</span>
+                    <span className={`demo-role-badge-${account.badge}`}>{account.role}</span>
                   </button>
                 ))}
               </div>
