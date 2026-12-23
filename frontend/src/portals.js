@@ -42,8 +42,9 @@ export const PORTAL_METADATA = Object.freeze({
     id: PORTAL_EXPERIENCES.LEARNER,
     title: "Learner Training Portal",
     baseRoute: "/training",
-    // Awaiting Developer 1 backend contract for standalone learner/staff role & quiz endpoints.
-    roles: [],
+    // Backend defines client_learner for session-based bookings/attendance/certificates,
+    // while modules/lessons/videos/quizzes/renewals endpoints are still pending.
+    roles: ["client_learner"],
     backendReady: false,
     plannedModules: [
       "learner_dashboard",

@@ -74,6 +74,23 @@ test("client navigation and route guards match backend permissions for all 4 cli
   );
 });
 
+test("client_learner navigation and route guards match backend permissions", () => {
+  const perms = new Set(CLIENT_PERMISSIONS.client_learner);
+  const navIds = buildNavigation(false, perms).map((i) => i.id);
+  for (const id of ["dashboard", "organisation", "training", "notifications", "support", "settings"]) {
+    assert.ok(navIds.includes(id), `client_learner should see ${id}`);
+  }
+  for (const id of ["projects", "deliverables", "documents", "actions", "meetings", "messages", "reports"]) {
+    assert.equal(navIds.includes(id), false, `client_learner must not see ${id}`);
+  }
+  assert.equal(resolvePortalRoute("/training", false, perms).page, "training");
+  assert.equal(resolvePortalRoute("/training/sessions/sess-1", false, perms).page, "training");
+  assert.equal(resolvePortalRoute("/training/sessions/sess-1", false, perms).sessionId, "sess-1");
+  assert.equal(resolvePortalRoute("/projects", false, perms).page, "unauthorized");
+  assert.equal(resolvePortalRoute("/documents", false, perms).page, "unauthorized");
+  assert.equal(resolvePortalRoute("/organisations", false, perms).page, "unauthorized");
+});
+
 test("unknown or root paths return null so caller redirects cleanly", () => {
   const perms = new Set(STAFF_PERMISSIONS.super_admin);
   assert.equal(resolvePortalRoute("/", true, perms), null);
