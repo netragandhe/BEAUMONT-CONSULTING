@@ -791,6 +791,9 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
               token={token}
               permissions={permissions}
               sessionId={resolvedRoute.sessionId}
+              courseId={resolvedRoute.courseId}
+              lessonId={resolvedRoute.lessonId}
+              quizId={resolvedRoute.quizId}
               onNavigate={navigate}
             />
           )}

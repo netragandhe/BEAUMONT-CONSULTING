@@ -30,6 +30,7 @@ import {
   ManagerOverviewPanel,
   SessionEditForm,
 } from "./ManagerTrainingViews";
+import { CourseDetailLmsView, QuizAttemptView } from "./CourseLmsViewer";
 import {
   EmptyState,
   NoticeBanner,
@@ -61,32 +62,28 @@ function getDownloadErrorMessage(err) {
 
 const LMS_PENDING_CAPABILITIES = [
   {
-    title: "Structured modules & lessons",
-    detail: "Requires backend course syllabus tables and lesson content endpoints.",
+    title: "Structured modules, lessons & quizzes (wired)",
+    detail: "Backend APIs (D1-MP5) are integrated under My courses -> Open course. Requires applying D1-MP5/MP6 Prisma migrations to beaumont_dev.",
   },
   {
-    title: "Training video playback",
-    detail: "Requires private, tenant-authorized video storage and streaming endpoints.",
+    title: "Private video streaming endpoint",
+    detail: "External YouTube/Vimeo and direct http(s) videos play inline. Uploaded private video files download securely until a streaming endpoint is added.",
   },
   {
-    title: "Online quizzes & assessments",
-    detail: "Requires backend question bank, attempt submission, and pass/fail scoring APIs.",
+    title: "Per-lesson completion & resume position",
+    detail: "No backend lesson-progress endpoint exists yet; quiz attempts and scores are tracked server-side.",
   },
   {
-    title: "Self-paced completion tracking",
-    detail: "Permission client.training.self.complete is registered; backend completion route is pending.",
+    title: "Per-user course assignments & due dates",
+    detail: "Courses support isMandatory (D1-MP5), but individual/group assignment CRUD and overdue logic are still pending.",
   },
   {
-    title: "Mandatory course assignments",
-    detail: "Permission client.training.assign is registered; backend assignment table and APIs are pending.",
-  },
-  {
-    title: "Certificate expiry & renewals",
-    detail: "Certificates currently store issuedAt only; expiry and renewal due-date columns are pending.",
+    title: "Certificate renewals & reminders (backend D1-MP6)",
+    detail: "Backend lifecycle/PDF/reminder endpoints exist in main; awaiting DB migration on beaumont_dev and frontend integration.",
   },
 ];
 
-export default function TrainingPage({ user, token, permissions, sessionId = null, onNavigate = null }) {
+export default function TrainingPage({ user, token, permissions, sessionId = null, courseId = null, lessonId = null, quizId = null, onNavigate = null }) {
   const isStaff = user.userType === "staff";
   const isLearner = !isStaff && user.clientRole === "client_learner";
   const canManageCourses = isStaff && permissions.has("training.course.manage");
@@ -576,6 +573,32 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
     setTab("sessions");
   }
 
+  // Dedicated route-synced Course / Lesson LMS Viewer (D2-MP8)
+  if (courseId) {
+    return (
+      <CourseDetailLmsView
+        courseId={courseId}
+        initialLessonId={lessonId}
+        isStaff={isStaff}
+        token={token}
+        onNavigate={onNavigate || (() => {})}
+      />
+    );
+  }
+
+  // Dedicated route-synced Quiz Runner & Attempt History (D2-MP8)
+  if (quizId) {
+    return (
+      <QuizAttemptView
+        quizId={quizId}
+        isStaff={isStaff}
+        token={token}
+        permissions={permissions}
+        onNavigate={onNavigate || (() => {})}
+      />
+    );
+  }
+
   // Dedicated route-synced Session Detail view when opened via /training/sessions/:sessionId
   if (selectedSession || sessionLoading) {
     return (
@@ -968,9 +991,20 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
                       {course.category && <span>{label(course.category)}</span>}
                       {formatDuration(course.durationMinutes) && <span>{formatDuration(course.durationMinutes)}</span>}
                     </div>
-                    <button type="button" className="button button-secondary button-small course-card-action" onClick={() => viewCourseSessions(course.id)}>
-                      View sessions
-                    </button>
+                    <div className="course-card-actions">
+                      {onNavigate && (
+                        <button
+                          type="button"
+                          className="button button-primary button-small"
+                          onClick={() => onNavigate(`/training/courses/${encodeURIComponent(course.id)}`)}
+                        >
+                          Open course
+                        </button>
+                      )}
+                      <button type="button" className="button button-secondary button-small" onClick={() => viewCourseSessions(course.id)}>
+                        View sessions
+                      </button>
+                    </div>
                   </article>
                 ))}
               </div>
@@ -1198,6 +1232,15 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
                       </div>
                     )}
                     <div className="course-card-actions">
+                      {onNavigate && (
+                        <button
+                          type="button"
+                          className="button button-primary button-small"
+                          onClick={() => onNavigate(`/training/courses/${encodeURIComponent(c.id)}`)}
+                        >
+                          Open course
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="button button-secondary button-small"

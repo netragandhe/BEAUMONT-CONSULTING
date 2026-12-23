@@ -152,12 +152,33 @@ export function resolvePortalRoute(pathname, isStaff, permissions) {
     const ok = isStaff
       ? (permissions.has("training.session.read") || permissions.has("training.course.read"))
       : permissions.has("client.training.read");
-    return ok ? { page: "training", sessionId: null, path } : { page: "unauthorized", path };
+    return ok ? { page: "training", sessionId: null, courseId: null, lessonId: null, quizId: null, path } : { page: "unauthorized", path };
   }
   const trnMatch = path.match(/^\/training\/sessions\/([^/]+)$/);
   if (trnMatch) {
     const ok = isStaff ? permissions.has("training.session.read") : permissions.has("client.training.read");
-    return ok ? { page: "training", sessionId: decodeURIComponent(trnMatch[1]), path } : { page: "unauthorized", path };
+    return ok ? { page: "training", sessionId: decodeURIComponent(trnMatch[1]), courseId: null, lessonId: null, quizId: null, path } : { page: "unauthorized", path };
+  }
+  const trnLessonMatch = path.match(/^\/training\/courses\/([^/]+)\/lessons\/([^/]+)$/);
+  if (trnLessonMatch) {
+    const ok = isStaff ? permissions.has("training.course.read") : permissions.has("client.training.read");
+    return ok
+      ? { page: "training", sessionId: null, courseId: decodeURIComponent(trnLessonMatch[1]), lessonId: decodeURIComponent(trnLessonMatch[2]), quizId: null, path }
+      : { page: "unauthorized", path };
+  }
+  const trnCourseMatch = path.match(/^\/training\/courses\/([^/]+)$/);
+  if (trnCourseMatch) {
+    const ok = isStaff ? permissions.has("training.course.read") : permissions.has("client.training.read");
+    return ok
+      ? { page: "training", sessionId: null, courseId: decodeURIComponent(trnCourseMatch[1]), lessonId: null, quizId: null, path }
+      : { page: "unauthorized", path };
+  }
+  const trnQuizMatch = path.match(/^\/training\/quizzes\/([^/]+)$/);
+  if (trnQuizMatch) {
+    const ok = isStaff ? permissions.has("training.course.read") : permissions.has("client.training.read");
+    return ok
+      ? { page: "training", sessionId: null, courseId: null, lessonId: null, quizId: decodeURIComponent(trnQuizMatch[1]), path }
+      : { page: "unauthorized", path };
   }
   if (path === "/messages") {
     return permissions.has(isStaff ? "message.read" : "client.messages.read")

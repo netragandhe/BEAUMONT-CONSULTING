@@ -96,7 +96,9 @@ test("notification deep links resolve cleanly for authorized roles", () => {
   assert.deepEqual(resolvePortalRoute("/support/req-123", true, sa), { page: "support", requestId: "req-123", path: "/support/req-123" });
   assert.deepEqual(resolvePortalRoute("/actions/act-456", true, sa), { page: "actions", actionId: "act-456", path: "/actions/act-456" });
   assert.deepEqual(resolvePortalRoute("/meetings/mtg-789", true, sa), { page: "meetings", meetingId: "mtg-789", path: "/meetings/mtg-789" });
-  assert.deepEqual(resolvePortalRoute("/training/sessions/sess-9", true, sa), { page: "training", sessionId: "sess-9", path: "/training/sessions/sess-9" });
+  assert.deepEqual(resolvePortalRoute("/training/sessions/sess-9", true, sa), {
+    page: "training", sessionId: "sess-9", courseId: null, lessonId: null, quizId: null, path: "/training/sessions/sess-9",
+  });
 
   const cl = new Set(CLIENT_PERMISSIONS.client_learner);
   assert.deepEqual(resolvePortalRoute("/support/req-123", false, cl), { page: "support", requestId: "req-123", path: "/support/req-123" });
