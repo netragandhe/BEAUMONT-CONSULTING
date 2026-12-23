@@ -490,6 +490,287 @@ Reuses existing endpoints `GET /admin/reports/:type` and `GET /client/reports/:t
 - `csv` and `xlsx` prefix values starting with `=`, `+`, `-`, `@`, `\t`, or `\r` with `'`.
 - `GET /client/training/certificates/:certificateId/download` now also sets `Content-Security-Policy: default-src 'none'; sandbox`.
 
+## Training Assignments, Compliance & Certificate Expiry (D1-MP10)
+
+For Developer 2 (D2-MP9 / D2-MP10). Builds on D1-MP5, D1-MP6 and D1-MP9, and changes none of their responses. It uses existing permissions only, so `ROLE_PERMISSIONS.md` is unchanged:
+- Staff:
+  - `training.assign` (super_admin, admin, trainer) to create, update and cancel.
+  - `training.compliance.read` (super_admin, admin, consultant, trainer) to read.
+- Client:
+  - `client.training.assign` (client_admin, client_director, client_training_coordinator).
+  - `client.training.compliance.read` (the same roles plus client_manager). The organisation-wide manager views below return **`403` for project-restricted `client_manager`**, the same rule as the D1-MP6 compliance views.
+- Learners (every client role): `client.training.self.read` and `client.training.self.complete`, for their own records only.
+
+Formats and scope:
+- Dates are UTC `YYYY-MM-DD`. Timestamps are UTC ISO strings.
+- Staff see the organisations they are assigned to; admins see all. Client routes always use the session's organisation and reject an `organisationId` parameter with `422`.
+- Anything outside the caller's scope returns `404`, so its existence is never confirmed.
+
+**Pagination:** `page` (default 1) and `pageSize` (1–100, default 25; history defaults to 50). Responses are `{ data: [...], meta: { page, pageSize, total, asOf? } }`. `asOf` is the UTC date used for the derived statuses.
+
+**Errors:** all errors are `{ error: { code, message, details? } }`.
+
+| Status | Meaning |
+|---|---|
+| `401` | Not signed in. |
+| `403` | Missing permission, or a project-restricted manager. |
+| `404` | Not found or outside scope. |
+| `409` | State conflict: course not active, organisation archived, assignment not open, already cancelled, completed assignment cancelled, or a lesson with learner progress deleted. |
+| `422` | Validation error, with `details: [{ field, message }]`. |
+
+### Assignment statuses and progress
+
+Statuses are derived from stored evidence and never accepted from the client.
+
+| `status` | Meaning |
+|---|---|
+| `not_started` | Open, nothing recorded yet. |
+| `in_progress` | Open, and the learner has recorded lesson progress, started an assessment attempt, or been booked on a session of the course. |
+| `overdue` | Open, and `dueDate` is before today (UTC). It is derived and not stored: `progressStatus` keeps the stored value (`not_started`/`in_progress`). |
+| `completed` | Final. |
+| `cancelled` | Final. History is kept. |
+
+**Completion** is the first rule that applies:
+1. `existing_certificate`: before the assignment, the learner already held a current certificate for the course that is valid and not yet due for renewal (MP6 `active`).
+2. `certificate`: a session certificate was issued after the assignment.
+3. `elearning`: every published lesson of the course is completed (quiz-type lessons are represented by their quizzes), and every active course-level or lesson-level assessment that has questions is passed.
+4. `session`: for a course with no e-learning content, an attended session.
+
+**How progress is measured:**
+- Opening or viewing a course or lesson never changes progress.
+- Lesson completion is the learner's explicit confirmation through the lesson-progress endpoint.
+- Assessment results are always server-graded.
+- `progressPercent` is `floor(completed items / required items × 100)`, and 100 once completed. It is `null` only before the first evaluation.
+
+**Renewals:** evidence must be newer than the learner's previous certificate for the course. Without one, it must fall within the course validity period. `validUntil` is the linked certificate's expiry date, or the completion date plus the course's `certificateValidityMonths` (`null` for a course that does not expire). `completionLapsed` is `true` when `validUntil` has passed and no valid certificate replaced it.
+
+**Duplicates:** one open assignment per learner and course. A second request skips that learner with `already_assigned`. Concurrent requests are serialised. After a completion or cancellation, the learner can be assigned again.
+
+**Assignment DTO:**
+
+```
+id, organisationId, organisationName,
+course { id, title, courseType, isMandatoryCourse, certificateValidityMonths, status },
+learner { id, fullName, email, status }        // learner views: { id, fullName } only
+assignedBy { id, fullName } | null,
+assignmentType: mandatory|optional, priority: low|normal|high|urgent, instructions | null,
+assignedAt, assignmentDate, dueDate | null,
+status, progressStatus, isOverdue, daysUntilDue | null,
+progressPercent | null, progressCheckedAt, startedAt, completedAt,
+completionSource: elearning|session|certificate|existing_certificate | null,
+completionCertificateId | null, validUntil | null, completionLapsed,
+cancelledAt, createdAt, updatedAt
+// manager views only: cancelledBy { id, fullName } | null, cancelReason | null
+```
+
+The detail responses add three fields:
+- `progress`: the live evaluation below. Open assignments only; otherwise `null`.
+- `history`: an array of events.
+- `reminders`: the reminder rows, in manager views only.
+
+```
+progress: { courseId, courseTitle, courseStatus, completionMethod: elearning|session, evidenceSince | null,
+  requiredItems, completedItems, progressPercent, started, complete,
+  completion { source, certificateId, evidenceAt, validUntil } | null,
+  lessons { required, completed, items: [{ lessonId, title, contentType, completed, completedAt, started }] },
+  assessments { required, passed, items: [{ quizId, title, lessonId, passed, passedAt, awaitingGrading, started }] },
+  sessions { attended, attendedAt, booked },
+  currentCertificate { id, status, issuedAt, expiresOn } | null }
+event: { id, eventType: created|updated|started|completed|cancelled, fromStatus, toStatus,
+  actor { id, fullName } | null, details | null, createdAt }
+  // updated.details = { changes: { dueDate: { from, to }, priority: {...}, ..., instructions: { changed: true } } }
+reminder: { id, recipient { id, fullName, role: learner|manager }, offsetDays, dueDate, runDate, notificationType,
+  status: processing|sent|failed|cancelled, inAppCreated,
+  emailStatus: not_enabled|no_address|sent|failed|opted_out | null, attempts, processedAt, createdAt }
+```
+
+### Endpoints
+
+| Who | Method & path | Permission | Request → response |
+|---|---|---|---|
+| Staff | `POST /admin/organisations/:orgId/training-assignments` | `training.assign` | See **Create** below. → `201`. |
+| Staff | `GET /admin/training-assignments` | `training.compliance.read` | List filters (below) plus `organisationId`. → `{ data: [Assignment], meta }` |
+| Staff | `GET /admin/training-assignments/:assignmentId` | `training.compliance.read` | → `{ data: AssignmentDetail }` (open assignments are re-evaluated first) |
+| Staff | `GET /admin/training-assignments/:assignmentId/history` | `training.compliance.read` | `page`, `pageSize` → `{ data: [Event], meta }` (oldest first) |
+| Staff | `PATCH /admin/training-assignments/:assignmentId` | `training.assign` | See **Update**. → `{ data: AssignmentDetail }`. `409` unless open. |
+| Staff | `POST /admin/training-assignments/:assignmentId/cancel` | `training.assign` | `{ reason }` (3–500 characters) → `{ data: AssignmentDetail }`. `409` if already cancelled or completed. |
+| Staff | `GET /admin/training-compliance/overview` | `training.compliance.read` | `organisationId?`, `courseId?` → `{ data: Overview }` |
+| Staff | `GET /admin/training-compliance/learners` | `training.compliance.read` | `organisationId?`, `courseId?`, `status?` (`compliant`/`outstanding`/`no_mandatory_training`), `search?`, paging → `{ data: [LearnerRow], meta }`. Outstanding learners first. |
+| Staff | `GET /admin/training-compliance/learners/:userId` | `training.compliance.read` | → `{ data: LearnerRecord }` |
+| Staff | `GET /admin/training-compliance/courses` | `training.compliance.read` | `organisationId?`, `courseId?`, paging → `{ data: [CourseRow], meta }` |
+| Staff | `GET /admin/training-compliance/certificate-expiry` | `training.compliance.read` | See the **Certificate expiry** filters → `{ data: [CertificateExpiry], meta: { …, expiringSoonDays } }` |
+| Staff | `GET /admin/training-compliance/reminders` | `training.compliance.read` | `organisationId?`, `kind?` (`assignment`/`certificate`), `status?` (`processing`/`sent`/`failed`/`cancelled`), `assignmentId?`, `certificateId?`, `from?`, `to?` (created date), paging → `{ data: [ReminderLogRow], meta }` |
+| Client manager | `POST /client/training/assignments` | `client.training.assign` | Same body as staff. The organisation is the caller's. → `201` |
+| Client manager | `GET /client/training/assignments`, `GET /client/training/assignments/:id`, `GET /client/training/assignments/:id/history` | `client.training.compliance.read` | Same as staff, without `organisationId` |
+| Client manager | `PATCH /client/training/assignments/:id`, `POST /client/training/assignments/:id/cancel` | `client.training.assign` | Same as staff |
+| Client manager | `GET /client/training/compliance/overview`, `/learners`, `/learners/:userId`, `/courses`, `/certificate-expiry`, `/reminders` | `client.training.compliance.read` | Same as staff, without `organisationId` |
+| Learner | `GET /client/training/my-dashboard` | `client.training.self.read` | → `{ data: LearnerDashboard }` |
+| Learner | `GET /client/training/my-assignments` | `client.training.self.read` | `courseId?`, `status?`, `assignmentType?`, `dueFrom?`, `dueTo?`, `sort` (`due_date`/`assigned_at`/`course`/`priority`), `order`, paging → own assignments only, learner view |
+| Learner | `GET /client/training/my-assignments/:assignmentId` | `client.training.self.read` | Own assignment only (`404` otherwise). Learner view: no email, no cancel reason or canceller, no reminder log. |
+| Learner | `GET /client/training/courses/:courseId/progress` | `client.training.self.read` | → `{ data: { ...progress, assignmentId } }`. `assignmentId` is the open assignment, or `null`. `404` if the course is not active. |
+| Learner | `POST /client/training/courses/:courseId/lessons/:lessonId/progress` | `client.training.self.complete` | See **Lesson progress** below. |
+
+**Lesson progress:** the body is `{ status: "in_progress" | "completed" }`.
+- Call `in_progress` when the learner opens a lesson and `completed` when they finish it.
+- Completing again refreshes the completion date, which counts as renewal evidence.
+- A completed lesson is never downgraded.
+- → `200 { data: course progress }`. `404` if the lesson is not published or not part of the course.
+
+**Create body:**
+
+```
+{ courseId, userIds?: [uuid] (1–500) | allEligibleMembers?: true, memberRoles?: [clientRole] (only with allEligibleMembers),
+  assignmentType?: mandatory (default) | optional, priority?: normal (default) | low | high | urgent,
+  assignmentDate?: YYYY-MM-DD (default today, within one year), dueDate?: YYYY-MM-DD (not in the past, ≥ assignmentDate),
+  instructions?: string (≤ 5000) }
+→ 201 { data: { created: [Assignment], skipped: [{ userId, reason: already_assigned | not_eligible }],
+               summary: { requested, created, skipped, alreadyCompleted } } }
+```
+
+**Who can be assigned:** active client users who are members of the organisation in a role that can complete training (every client role by default). Staff accounts, other organisations and unknown ids are skipped with `not_eligible`, and existence is never confirmed. `allEligibleMembers` is limited to 1000 learners; above that the request is `422`, so narrow `memberRoles` or send `userIds` in batches.
+
+**Errors on create:**
+- Course not found: `422`.
+- Course not `active`: `409`.
+- Archived organisation: `409`.
+- Both `userIds` and `allEligibleMembers`, or neither: `422`.
+
+**Update body:** `{ assignmentType?, priority?, assignmentDate?, dueDate? (null clears it), instructions? (null clears it) }`. At least one field is required, and unknown fields return `422`.
+- A changed due date cancels pending reminders for the old date, starts a new reminder cycle and notifies the learner.
+- A request that changes nothing records no event.
+
+**List filters** (manager lists):
+- Filters: `courseId`, `userId`, `status` (`not_started`/`in_progress`/`overdue`/`completed`/`cancelled`/`open`), `assignmentType`, `priority`, `dueFrom`/`dueTo`, `assignedFrom`/`assignedTo`.
+- `search`: learner name or email, or course title; 1–100 characters; the input is escaped.
+- Sorting: `sort` is `due_date` (default), `assigned_at`, `learner`, `course` or `priority`, with `order` `asc` (default) or `desc`.
+- `open` means not started or in progress, including overdue.
+
+### Compliance calculation
+
+- **Applicable mandatory assignments:** for each active learner who is still a member of the organisation, the latest mandatory assignment that is not cancelled, per course. Older assignments are history, so a renewal never counts twice. Cancelled and optional assignments are never applicable.
+- **Each applicable assignment has exactly one state:**
+  - `completed`: completed and still valid.
+  - `expired`: completed, but its validity ended and no valid certificate replaced it.
+  - `overdue`
+  - `in_progress`
+  - `not_started`
+- **`compliancePercentage`** = completed (including expired) ÷ applicable × 100, rounded to 2 decimals. This is the MP10 formula. It is **`null` when applicable is 0**.
+- **`currentCompliancePercentage`** = completed and still valid ÷ applicable × 100, also `null` at 0.
+- **`pending`** = in progress + not started. Overdue is counted separately.
+- **A learner is fully compliant** when every applicable mandatory assignment is completed and still valid.
+
+```
+Overview: { asOf, expiringSoonDays, filters { organisationId, courseId },
+  mandatory { applicable, completed, completedValid, expired, pending, inProgress, notStarted, overdue,
+              compliancePercentage, currentCompliancePercentage },
+  learners { withMandatoryTraining, fullyCompliant, outstanding },
+  optional { open, completed },
+  certificates { valid, expiringSoon, expired, renewalPending } }       // current certificates of active learners
+LearnerRow: { learner { id, fullName, email, role }, organisationId, organisationName,
+  complianceStatus: compliant|outstanding|no_mandatory_training,
+  mandatory { applicable, completed, completedValid, expired, overdue, inProgress, notStarted,
+              compliancePercentage, currentCompliancePercentage },
+  nextDueDate | null, certificates { expired, expiringSoon } }
+LearnerRecord: LearnerRow + { asOf, assignments: [Assignment] (newest 100), assignmentsTotal,
+                              certificates: [CertificateExpiry] (100), certificatesTotal }
+CourseRow: { course { id, title, courseType, certificateValidityMonths }, applicable, completed, completedValid, expired,
+             pending, inProgress, notStarted, overdue, compliancePercentage, currentCompliancePercentage }
+```
+
+### Certificate expiry (MP10 vocabulary)
+
+`expiryStatus` is derived and never stored:
+
+| Value | Meaning |
+|---|---|
+| `valid` | Not expiring soon, or a certificate that never expires. |
+| `expiring_soon` | Expires within `CERTIFICATE_EXPIRING_SOON_DAYS` (inclusive of today). |
+| `expired` | Past its expiry date. |
+| `renewal_pending` | Expiring soon or expired, **and** the learner has an open assignment for the course. |
+| `renewed` | Superseded by a newer certificate for the course. |
+| `revoked` | Revoked. |
+
+`lifecycleStatus` keeps the D1-MP6 status (`active`/`expiring_soon`/`expired`/`revoked`/`superseded`). Expiry dates are calculated on the server when a certificate is issued. A historical certificate without an expiry date keeps `expiresOn: null`, because the backend never invents one.
+
+```
+CertificateExpiry: { id, certificateNumber, organisationId, organisationName, learner { id, fullName }, course { id, title },
+  source: session|elearning, expiryStatus, lifecycleStatus, isCurrent, issuedAt, issueDate, expiresOn | null,
+  validityMonths | null, renewalOpensOn | null (expiry − expiringSoonDays), renewalDueOn | null (= expiresOn),
+  daysUntilExpiry | null, renewalRequirement: pass_course_assessment|attend_training_session|none_non_expiring,
+  renewalAssignmentId | null, renewedByCertificateId | null, revokedAt | null }
+```
+
+The filters are `organisationId?` (staff only), `courseId?`, `userId?`, `expiryStatus?`, `expiresFrom?`/`expiresTo?` and `currentOnly?` (`true`/`false`; `true` excludes renewed and revoked certificates). Results are sorted soonest expiry first, and certificates that never expire come last.
+
+### Learner dashboard
+
+```
+{ asOf, expiringSoonDays,
+  assignments { notStarted, inProgress, overdue, completed, cancelled, mandatoryOutstanding },
+  compliance { ...same totals as Overview.mandatory, for this learner },
+  upcomingDeadlines: [Assignment]     // up to 5, open and NOT overdue, soonest due first
+  overdueAssignments: [Assignment]    // up to 20
+  certificates { valid, expiringSoon, expired, renewalPending },
+  renewalsDue: [CertificateExpiry] }  // current certificates expiring soon, expired or renewal pending
+```
+
+### Reminders, notifications and email
+
+**Daily job:** run `node src/scripts/training-assignment-reminders.js` once a day from cron. Each run:
+1. Re-evaluates the open assignments that were checked longest ago (`TRAINING_ASSIGNMENT_RECONCILE_BATCH_SIZE`).
+2. Sends the deadline reminders and overdue escalations.
+
+D1-MP11 runs the same code as two registered jobs:
+- `mandatory_training_reminders`: step 1, plus the reminders before and on the due day.
+- `overdue_training_notifications`: step 1, plus the overdue reminders and escalations.
+
+They run inside the server only when `CRON_ENABLED=1` (off by default), or through `node src/scripts/run-jobs.js`. Running the script and the jobs together is safe, because the reminder rows prevent duplicates.
+
+**Timing:**
+- Reminders go out `TRAINING_ASSIGNMENT_REMINDER_OFFSETS_DAYS` days before the due date (default `14,7,1,0`; `0` is the due day).
+- Overdue reminders go out `TRAINING_ASSIGNMENT_OVERDUE_ESCALATION_DAYS` days after the due date (default `1,7,14`; `0` disables them).
+- Missed days are not caught up.
+
+**Recipients:**
+- The learner gets every reminder.
+- For **mandatory** assignments that are overdue, the escalation also goes to the organisation's client admins, directors and training coordinators (never project-restricted managers), and to the person who assigned the training while they still have access.
+- Optional assignments are never escalated.
+
+**Delivery:**
+- One reminder row per assignment, recipient, offset and due date, so repeated or parallel runs never duplicate anything.
+- The in-app notification is created once.
+- Since D1-MP11, emails go through the tracked email-delivery ledger and its templates (see the D1-MP11 section). The outcome is still recorded on the reminder as `emailStatus`:
+  - `not_enabled`: the type is not in `NOTIFICATION_EMAIL_TYPES`.
+  - `opted_out`: the user turned the type off in `/me/preferences`.
+  - `no_address`
+  - `sent`: the mail transport accepted it. This is not a delivery receipt.
+  - `failed`: not sent yet. The D1-MP11 `email_delivery_retry` job re-sends it with backoff and then marks the reminder `sent`. Later reminder runs re-check the delivery but never send a duplicate, and the in-app notification is never repeated. If only the standalone script is scheduled, failed emails are not retried, so schedule the D1-MP11 jobs as well.
+
+Completed, cancelled and closed assignments are never reminded. A changed due date starts a new cycle. D1-MP6 certificate reminders now also record `opted_out`.
+
+**New notification types:** the link is always `/training`. In-app titles are generic, with no course or learner names; the D1-MP11 email templates add the course title and the recipient's name to the email body.
+
+| Type | Sent when |
+|---|---|
+| `training.assignment_created` | Assigned. |
+| `training.assignment_updated` | The due date changed. |
+| `training.assignment_cancelled` | The assignment was cancelled. |
+| `training.assignment_due_soon` | Before the due date. |
+| `training.assignment_due` | On the due day. |
+| `training.assignment_overdue` | The learner, after the due date. |
+| `training.assignment_overdue_escalation` | Managers. |
+
+> **Frontend:** Developer 2 added these 7 types to `NOTIFICATION_TYPES` in `frontend/src/constants.js` in D2-MP11 (`500feb1`). The D2-MP9 test `frontend NOTIFICATION_TYPES matches backend consulting constants exactly` passes again.
+
+### Reports
+
+There are two new report types, through the existing `GET /admin/reports/:type` and `GET /client/reports/:type`. They support `format=json|csv|xlsx|pdf` with the existing headers and a 10,000-row export limit. Permissions are `report.training.read` for staff and `client.reports.training.read` for clients (client_admin, director, training coordinator; managers and learners get `403`).
+
+| Type | Rows | `status` values | Extra filters | Summary |
+|---|---|---|---|---|
+| `training-assignments` | Every assignment in scope, with its effective status | `not_started`, `in_progress`, `overdue`, `completed`, `cancelled` | `overdue=true/false`, `courseId`, `userId`, `from`/`to` on the assignment date | `total`, `notStarted`, `inProgress`, `overdue`, `completed`, `cancelled`, `mandatory`, `optional`, `distinctLearners`, `asOf` |
+| `training-compliance` | Applicable mandatory assignments, with `complianceState` | `completed`, `expired`, `overdue`, `in_progress`, `not_started` | `courseId`, `userId`, `from`/`to` | Overview mandatory totals, plus `learners`, `learnersFullyCompliant`, `learnersOutstanding`, `asOf` |
+
 ## Certificate PDF Generation, Email Delivery Tracking & Cron Jobs (D1-MP11)
 
 Extends D1-MP6 and D1-MP10 additively. No permissions were added to `ROLE_PERMISSIONS.md` / `authorize.js`.
