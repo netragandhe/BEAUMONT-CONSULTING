@@ -764,7 +764,15 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
           )}
           {activePage === "actions" && <ActionsPage user={user} token={token} permissions={permissions} />}
           {activePage === "meetings" && <MeetingsPage user={user} token={token} permissions={permissions} />}
-          {activePage === "training" && <TrainingPage user={user} token={token} permissions={permissions} />}
+          {activePage === "training" && (
+            <TrainingPage
+              user={user}
+              token={token}
+              permissions={permissions}
+              sessionId={resolvedRoute.sessionId}
+              onNavigate={navigate}
+            />
+          )}
           {activePage === "messages" && (
             <MessagesPage user={user} token={token} permissions={permissions} threadId={resolvedRoute.threadId} onNavigate={onNavigate} />
           )}
@@ -1847,9 +1855,11 @@ function ClientDashboard({ user, data, permissions, onNavigate }) {
         eyebrow={`${data.organisation?.name || "CLIENT WORKSPACE"} · ${roleLabel.toUpperCase()}`}
         title={`Welcome, ${data.welcomeName || user.fullName.split(" ")[0]}.`}
         subtitle={
-          user.clientRole === "client_training_coordinator"
-            ? "Your training sessions, attendance, certificates and shared documents at a glance."
-            : "Your projects, deliverables and next steps at a glance."
+          user.clientRole === "client_learner"
+            ? "Your training sessions, attendance and earned certificates at a glance."
+            : user.clientRole === "client_training_coordinator"
+              ? "Your training sessions, attendance, certificates and shared documents at a glance."
+              : "Your projects, deliverables and next steps at a glance."
         }
       />
       <QuickActions actions={quickActions} />
