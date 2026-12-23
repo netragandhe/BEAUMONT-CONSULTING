@@ -32,6 +32,17 @@ import {
 } from "./ManagerTrainingViews";
 import { CourseDetailLmsView, QuizAttemptView } from "./CourseLmsViewer";
 import {
+  CertificateCompliancePanel,
+  LearnerQuizHistoryPanel,
+  LearnerRenewalsPanel,
+} from "./TrainingLifecycleViews";
+import {
+  canAccessOrgCompliance,
+  certStatusLabel,
+  certStatusTone,
+  splitCoursesByMandatory,
+} from "../trainingRecordsUtils";
+import {
   EmptyState,
   NoticeBanner,
   PageHeading,
@@ -95,11 +106,19 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
   const canBookClient = !isStaff && permissions.has("client.training.book");
   const canDownloadDocs = permissions.has(isStaff ? "document.read" : "client.documents.read");
   const hasTrainingReport = permissions.has(isStaff ? "report.training.read" : "client.reports.training.read");
+  const canSelfCerts = !isStaff && permissions.has("client.training.certificates.self.read");
+  const canSelfQuizHistory = !isStaff && permissions.has("client.training.self.read");
+  const canViewCompliance = canAccessOrgCompliance(user, permissions);
+  const canRevokeCert = isStaff && permissions.has("training.course.manage");
 
   const [tab, setTab] = useState("overview");
   const [courses, setCourses] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [certificates, setCertificates] = useState([]);
+  const [renewals, setRenewals] = useState([]);
+  const [renewalsError, setRenewalsError] = useState("");
+  const [certVerification, setCertVerification] = useState({});
+  const [downloadingCertId, setDownloadingCertId] = useState("");
   const [dashboardTraining, setDashboardTraining] = useState(null);
   const [staffDashboard, setStaffDashboard] = useState(null);
   const [reportAttendanceRows, setReportAttendanceRows] = useState([]);
@@ -121,6 +140,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
   const [courseSearch, setCourseSearch] = useState("");
   const [courseCategory, setCourseCategory] = useState("");
   const [courseStatus, setCourseStatus] = useState("");
+  const [courseRequirementFilter, setCourseRequirementFilter] = useState("");
   const [courseSort, setCourseSort] = useState("title_asc");
   const [expandedCourseId, setExpandedCourseId] = useState(null);
 
@@ -167,6 +187,16 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
     if (!isStaff) {
       calls.push(apiRequest("/client/training/certificates", { token, signal: controller.signal }).catch(trackError("Certificates", { data: [] })));
       calls.push(apiRequest("/client/dashboard", { token, signal: controller.signal }).catch(() => ({ data: null })));
+      calls.push(
+        canSelfCerts
+          ? apiRequest("/client/training/renewals", { token, signal: controller.signal }).catch((err) => {
+              if (!controller.signal.aborted && err?.name !== "AbortError") {
+                setRenewalsError(err?.message || "Unable to load renewal reminders.");
+              }
+              return { data: [] };
+            })
+          : Promise.resolve({ data: [] }),
+      );
     } else {
       calls.push(apiRequest("/admin/organisations?page=1&pageSize=100", { token, signal: controller.signal }).catch(() => ({ data: [] })));
       calls.push(
@@ -180,6 +210,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
       }
     }
 
+    setRenewalsError("");
     Promise.all(calls)
       .then(([cRes, sRes, third, fourth, fifth, sixth]) => {
         if (controller.signal.aborted) return;
@@ -202,6 +233,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
         } else {
           setCertificates(third?.data || []);
           setDashboardTraining(fourth?.data?.training || null);
+          setRenewals(Array.isArray(fifth?.data) ? fifth.data : []);
         }
         if (loadErrors.length > 0) {
           setError(`Some training data failed to load (${loadErrors.join("; ")}).`);
@@ -216,7 +248,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
       });
 
     return () => controller.abort();
-  }, [hasTrainingReport, isStaff, permissions, reload, token]);
+  }, [canSelfCerts, hasTrainingReport, isStaff, permissions, reload, token]);
 
   // Sync deep-linked /training/sessions/:sessionId route.
   useEffect(() => {
@@ -469,6 +501,35 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
     }
   }
 
+  async function downloadLearnerCertificatePdf(cert) {
+    setError("");
+    setNotice("");
+    setDownloadingCertId(cert.id);
+    try {
+      const info = await apiDownload(`/client/training/certificates/${encodeURIComponent(cert.id)}/download`, {
+        token,
+        fallbackFilename: `certificate-${cert.certificateNumber || cert.id}.pdf`,
+      });
+      setNotice(`Downloaded "${info.filename}".`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDownloadingCertId("");
+    }
+  }
+
+  async function loadCertVerification(cert) {
+    setError("");
+    try {
+      const res = await apiRequest(`/client/training/certificates/${encodeURIComponent(cert.id)}/verification`, { token });
+      if (res?.data?.verificationCode) {
+        setCertVerification((prev) => ({ ...prev, [cert.id]: res.data.verificationCode }));
+      }
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   const courseCategories = useMemo(() => {
     const set = new Set();
     for (const c of courses) {
@@ -482,6 +543,8 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
     const list = courses.filter((c) => {
       if (courseCategory && c.category !== courseCategory) return false;
       if (isStaff && courseStatus && c.status !== courseStatus) return false;
+      if (courseRequirementFilter === "mandatory" && !c.isMandatory) return false;
+      if (courseRequirementFilter === "optional" && c.isMandatory) return false;
       if (q) {
         const hay = `${c.title || ""} ${c.description || ""} ${c.category || ""} ${c.learningObjectives || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -494,7 +557,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
     else if (courseSort === "duration_desc") sorted.sort((a, b) => (Number(b.durationMinutes) || 0) - (Number(a.durationMinutes) || 0));
     else if (courseSort === "newest") sorted.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
     return sorted;
-  }, [courseCategory, courseSearch, courseSort, courseStatus, courses, isStaff]);
+  }, [courseCategory, courseRequirementFilter, courseSearch, courseSort, courseStatus, courses, isStaff]);
 
   const filteredSessions = useMemo(() => {
     const q = sessionSearch.trim().toLowerCase();
@@ -516,9 +579,14 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
       .sort((a, b) => new Date(a.startsAt || 0) - new Date(b.startsAt || 0));
   }, [sessions]);
 
+  const { mandatory: mandatoryCourses, optional: optionalCourses } = useMemo(
+    () => splitCoursesByMandatory(courses),
+    [courses],
+  );
+
   const overviewStats = useMemo(() => {
     const stats = [
-      { label: "Available courses", value: courses.length, note: "Active catalogue", tone: "blue" },
+      { label: "Available courses", value: courses.length, note: `${mandatoryCourses.length} mandatory · ${optionalCourses.length} optional`, tone: "blue" },
       { label: "Training sessions", value: sessions.length, note: `${upcomingSessions.length} upcoming`, tone: "violet" },
     ];
     if (dashboardTraining) {
@@ -531,19 +599,19 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
       stats.push({
         label: "Certificates earned",
         value: dashboardTraining.certificatesIssued ?? certificates.length,
-        note: "Issued completions",
+        note: `${renewals.length} renewal${renewals.length === 1 ? "" : "s"} due`,
         tone: "green",
       });
     } else {
       stats.push({
         label: "Certificates earned",
         value: certificates.length,
-        note: "Issued completions",
+        note: `${renewals.length} renewal${renewals.length === 1 ? "" : "s"} due`,
         tone: "green",
       });
     }
     return stats;
-  }, [certificates.length, courses.length, dashboardTraining, sessions.length, upcomingSessions.length]);
+  }, [certificates.length, courses.length, dashboardTraining, mandatoryCourses.length, optionalCourses.length, renewals.length, sessions.length, upcomingSessions.length]);
 
   const tabs = isStaff
     ? [
@@ -562,6 +630,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
         { id: "sessions", label: "Sessions" },
         { id: "records", label: "Training records" },
         ...(hasTrainingReport ? [{ id: "progress", label: "Team progress" }] : []),
+        ...(canViewCompliance ? [{ id: "compliance", label: "Compliance" }] : []),
         { id: "certificates", label: "Certificates" },
         { id: "lms", label: "Modules & quizzes" },
       ];
@@ -879,6 +948,20 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
         <>
           <StatGrid stats={overviewStats} />
 
+          {canSelfCerts && (
+            <div style={{ marginTop: 18 }}>
+              <LearnerRenewalsPanel
+                renewals={renewals}
+                loading={false}
+                error={renewalsError}
+                token={token}
+                onNavigate={onNavigate}
+                onError={setError}
+                onNotice={setNotice}
+              />
+            </div>
+          )}
+
           <div className="dashboard-grid training-overview-grid">
             <section className="panel module-panel">
               <PanelHeading
@@ -1174,6 +1257,16 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
                 <option value="">All categories</option>
                 {courseCategories.map((cat) => <option key={cat} value={cat}>{label(cat)}</option>)}
               </select>
+              <select
+                className="organisation-control"
+                value={courseRequirementFilter}
+                onChange={(e) => setCourseRequirementFilter(e.target.value)}
+                aria-label="Filter by requirement"
+              >
+                <option value="">All types</option>
+                <option value="mandatory">Mandatory</option>
+                <option value="optional">Optional</option>
+              </select>
               {isStaff && (
                 <select
                   className="organisation-control"
@@ -1208,7 +1301,10 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
                   <article className="course-card" key={c.id}>
                     <div className="course-card-top">
                       <span className="course-icon-badge" aria-hidden="true"><BookOpenIcon size={17} /></span>
-                      <StatusPill status={c.status} />
+                      <div className="button-row">
+                        {c.isMandatory && <span className="status-pill status-on_hold">Mandatory</span>}
+                        <StatusPill status={c.status} />
+                      </div>
                     </div>
                     <h3>{c.title}</h3>
                     <p className="course-card-desc">
@@ -1274,7 +1370,8 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
       )}
 
       {!loading && tab === "records" && !isStaff && (
-        <section className="panel table-panel">
+        <>
+          <section className="panel table-panel">
           <PanelHeading
             title="Training records"
             subtitle="Real booking, attendance, and certificate records across your visible training sessions."
@@ -1348,19 +1445,16 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
             )
           )}
         </section>
+          {canSelfQuizHistory && <LearnerQuizHistoryPanel token={token} onNavigate={onNavigate} />}
+        </>
       )}
 
       {!loading && tab === "certificates" && !isStaff && (
         <section className="panel table-panel">
           <PanelHeading
             title="Certificates"
-            subtitle="Official Beaumont certificates issued for verified attendance. Expiry and renewal dates are not yet tracked by the backend."
+            subtitle="Official Beaumont certificates with real expiry status, generated PDF downloads, and verification codes."
           />
-          {!canDownloadDocs && certificates.length > 0 && (
-            <div className="training-inline-note training-panel-note">
-              <LockIcon size={14} /> Certificate PDF downloads require document-read access on your role.
-            </div>
-          )}
           {certificates.length ? (
             <div className="table-scroll">
               <table>
@@ -1368,49 +1462,80 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
                   <tr>
                     <th>Course</th>
                     <th>Certificate number</th>
-                    <th>Attendee</th>
+                    <th>Source</th>
+                    <th>Status</th>
                     <th>Issued</th>
+                    <th>Expiry</th>
                     <th>Document</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {certificates.map((cert) => (
-                    <tr key={cert.id}>
-                      <td className="cell-strong">
-                        {cert.sessionId ? (
-                          <button type="button" className="table-link-button" onClick={() => openSession(cert.sessionId)}>
-                            {cert.courseTitle || "—"}
-                          </button>
-                        ) : (
-                          cert.courseTitle || "—"
-                        )}
-                      </td>
-                      <td><code>{cert.certificateNumber || "—"}</code></td>
-                      <td>{cert.attendeeName || "—"}</td>
-                      <td>{formatDate(cert.issuedAt)}</td>
-                      <td>
-                        {cert.documentId ? (
-                          <button
-                            type="button"
-                            className="button button-secondary button-small"
-                            disabled={!canDownloadDocs}
-                            onClick={() => downloadDocument(cert.documentId, `${cert.certificateNumber || "certificate"}.pdf`)}
-                          >
-                            <DownloadIcon size={14} /> Download
-                          </button>
-                        ) : (
-                          <span className="muted">No PDF attached</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                  {certificates.map((cert) => {
+                    const vCode = certVerification[cert.id];
+                    return (
+                      <tr key={cert.id}>
+                        <td className="cell-strong">
+                          {cert.sessionId ? (
+                            <button type="button" className="table-link-button" onClick={() => openSession(cert.sessionId)}>
+                              {cert.courseTitle || "—"}
+                            </button>
+                          ) : (
+                            cert.courseTitle || "—"
+                          )}
+                          {vCode && <div className="cell-sub">Code: <code>{vCode}</code></div>}
+                        </td>
+                        <td><code>{cert.certificateNumber || "—"}</code></td>
+                        <td>{label(cert.source || "session")}</td>
+                        <td>
+                          <StatusPill status={certStatusTone(cert.status)}>
+                            {certStatusLabel(cert.status)}
+                          </StatusPill>
+                        </td>
+                        <td>{formatDate(cert.issuedAt)}</td>
+                        <td>{cert.expiresOn || "No expiry"}</td>
+                        <td>
+                          <div className="button-row">
+                            {canSelfCerts && cert.status !== "revoked" ? (
+                              <button
+                                type="button"
+                                className="button button-secondary button-small"
+                                disabled={downloadingCertId === cert.id}
+                                onClick={() => downloadLearnerCertificatePdf(cert)}
+                              >
+                                <DownloadIcon size={14} /> {downloadingCertId === cert.id ? "PDF…" : "PDF"}
+                              </button>
+                            ) : cert.documentId && canDownloadDocs ? (
+                              <button
+                                type="button"
+                                className="button button-secondary button-small"
+                                onClick={() => downloadDocument(cert.documentId, `${cert.certificateNumber || "certificate"}.pdf`)}
+                              >
+                                <DownloadIcon size={14} /> Download
+                              </button>
+                            ) : (
+                              <span className="muted">{cert.status === "revoked" ? "Revoked" : "—"}</span>
+                            )}
+                            {canSelfCerts && !vCode && (
+                              <button
+                                type="button"
+                                className="button button-secondary button-small"
+                                onClick={() => loadCertVerification(cert)}
+                              >
+                                Verify
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           ) : (
             <EmptyState
               title="No certificates issued yet"
-              detail="Completed training certificates will appear here once issued by your trainer."
+              detail="Completed training certificates will appear here once issued by your trainer or passed assessment."
             />
           )}
         </section>
@@ -1441,8 +1566,24 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
         />
       )}
 
-      {!loading && tab === "compliance" && isStaff && (
-        <ComplianceDependenciesPanel />
+      {!loading && tab === "compliance" && (
+        <>
+          {canViewCompliance && (
+            <CertificateCompliancePanel
+              token={token}
+              isStaff={isStaff}
+              canRevoke={canRevokeCert}
+              orgs={orgs}
+              courses={courses}
+              onNotice={setNotice}
+            />
+          )}
+          {isStaff && (
+            <div style={canViewCompliance ? { marginTop: 18 } : undefined}>
+              <ComplianceDependenciesPanel />
+            </div>
+          )}
+        </>
       )}
 
       {!loading && tab === "lms" && !isStaff && (

@@ -4058,6 +4058,10 @@ td code {
   gap: var(--space-3);
 }
 
+.compliance-section {
+  min-width: 0;
+}
+
 .compliance-perm-tag {
   margin-top: auto;
   padding-top: var(--space-2);

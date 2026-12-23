@@ -72,6 +72,7 @@ export const PROJECT_TASK_STATUSES = ["open", "done"];
 
 export const COURSE_STATUSES = ["draft", "active", "archived"];
 export const TRAINING_SESSION_STATUSES = ["scheduled", "completed", "cancelled"];
+export const CERTIFICATE_LIFECYCLE_STATUSES = ["active", "expiring_soon", "expired", "revoked", "superseded"];
 
 export const NOTIFICATION_TYPES = [
   "document.version_uploaded",
@@ -86,6 +87,12 @@ export const NOTIFICATION_TYPES = [
   "support.request_created",
   "support.reply_added",
   "support.status_changed",
+  "training.certificate_issued",
+  "training.certificate_renewed",
+  "training.certificate_revoked",
+  "training.certificate_expiring",
+  "training.certificate_expired",
+  "training.renewal_overdue",
 ];
 
 export const SUPPORT_STATUSES = ["open", "in_progress", "resolved", "closed"];
