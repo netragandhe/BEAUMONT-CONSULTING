@@ -93,6 +93,7 @@ export default function DeliverablesPage({ user, token, permissions, deliverable
         canApprove={canApprove}
         token={token}
         onBack={() => onNavigate("/deliverables")}
+        onNavigate={onNavigate}
       />
     );
   }
@@ -196,7 +197,7 @@ export default function DeliverablesPage({ user, token, permissions, deliverable
   );
 }
 
-function DeliverableDetail({ deliverableId, isStaff, canWrite, canFeedback, canApprove, token, onBack }) {
+function DeliverableDetail({ deliverableId, isStaff, canWrite, canFeedback, canApprove, token, onBack, onNavigate }) {
   const [state, setState] = useState({ status: "loading", data: null, error: "" });
   const [reload, setReload] = useState(0);
   const [nextStatus, setNextStatus] = useState("");
@@ -280,7 +281,17 @@ function DeliverableDetail({ deliverableId, isStaff, canWrite, canFeedback, canA
       <section className="panel module-panel">
         <dl className="organisation-detail-grid">
           <div className="organisation-detail-field"><dt>Status</dt><dd><StatusPill status={d.status} /></dd></div>
-          <div className="organisation-detail-field"><dt>Project</dt><dd>{d.projectTitle || "—"}</dd></div>
+          <div className="organisation-detail-field">
+            <dt>Project</dt>
+            <dd>
+              {d.projectId && onNavigate ? (
+                <button type="button" className="link-btn" onClick={() => onNavigate(`/projects/${encodeURIComponent(d.projectId)}`)}>
+                  {d.projectTitle || "View project"}
+                </button>
+              ) : (d.projectTitle || "—")}
+            </dd>
+          </div>
+          <div className="organisation-detail-field"><dt>Consultant</dt><dd>{d.consultantName || "—"}</dd></div>
           <div className="organisation-detail-field"><dt>Due date</dt><dd>{formatDate(d.dueDate)}</dd></div>
           <div className="organisation-detail-field"><dt>Completed</dt><dd>{formatDate(d.completedDate)}</dd></div>
         </dl>
@@ -320,7 +331,7 @@ function DeliverableDetail({ deliverableId, isStaff, canWrite, canFeedback, canA
                 <StatusPill status={f.decision} />
                 <div className="activity-copy">
                   <strong>{f.comment || label(f.decision)}</strong>
-                  <span>{f.authorName || "User"}</span>
+                  <span>{f.userName || f.authorName || "User"}</span>
                 </div>
                 <time>{formatDateTime(f.createdAt)}</time>
               </div>

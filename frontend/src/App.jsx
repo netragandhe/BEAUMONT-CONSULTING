@@ -10,6 +10,7 @@ import ResetPasswordPage from "./components/ResetPasswordPage";
 import StaffAssignmentsSection from "./components/StaffAssignmentsSection";
 import StaffManagement from "./components/StaffManagement";
 import RolesPermissionsPage from "./components/RolesPermissionsPage";
+import ClientOrganisationPage from "./components/ClientOrganisationPage";
 import DocumentsPage from "./components/DocumentsPage";
 import ProjectsPage from "./components/ProjectsPage";
 import DeliverablesPage from "./components/DeliverablesPage";
@@ -741,7 +742,9 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
             />
           )}
           {activePage === "roles" && <RolesPermissionsPage token={token} />}
-          {activePage === "organisation" && <ClientOrganisation token={token} />}
+          {activePage === "organisation" && (
+            <ClientOrganisationPage token={token} permissions={permissions} />
+          )}
           {activePage === "projects" && (
             <ProjectsPage user={user} token={token} permissions={permissions} projectId={resolvedRoute.projectId} onNavigate={onNavigate} />
           )}
@@ -1859,14 +1862,19 @@ function ClientDashboard({ user, data, permissions, onNavigate }) {
               {data.activeProjects.length ? (
                 <div className="client-project-list">
                   {data.activeProjects.map((project) => (
-                    <div className="client-project" key={project.id}>
+                    <button
+                      type="button"
+                      className="client-project client-project-btn"
+                      key={project.id}
+                      onClick={() => onNavigate(`/projects/${encodeURIComponent(project.id)}`)}
+                    >
                       <div className="project-title-line">
                         <div><strong>{project.title}</strong><span>{label(project.status)}</span></div>
                         <span className="project-percent">{project.progressPercent ?? 0}%</span>
                       </div>
                       <ProgressBar value={project.progressPercent} />
                       <div className="project-foot"><span>Expected completion</span><strong>{formatDate(project.expectedCompletionDate)}</strong></div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               ) : <EmptyState title="No active projects" detail="Your project updates will show here." />}
@@ -1878,11 +1886,16 @@ function ClientDashboard({ user, data, permissions, onNavigate }) {
               {data.deliverablesAwaitingYourReview.length ? (
                 <div className="compact-list">
                   {data.deliverablesAwaitingYourReview.slice(0, 5).map((item) => (
-                    <div className="compact-row" key={item.id}>
+                    <button
+                      type="button"
+                      className="compact-row compact-row-btn"
+                      key={item.id}
+                      onClick={() => onNavigate(`/deliverables/${encodeURIComponent(item.id)}`)}
+                    >
                       <span className="file-mark" aria-hidden="true"><FileTextIcon size={16} /></span>
                       <div><strong>{item.title}</strong><span>{item.projectTitle || "Project"}</span></div>
                       <span className="status-pill status-review">{label(item.status)}</span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               ) : <EmptyState title="Nothing to review" detail="We’ll let you know when a deliverable is ready." />}
@@ -1896,11 +1909,16 @@ function ClientDashboard({ user, data, permissions, onNavigate }) {
           <PanelHeading title="Upcoming deadlines" subtitle={`Deliverables due in the next ${data.upcomingDeadlinesDays ?? 30} days.`} />
           <div className="compact-list">
             {data.upcomingDeadlines.slice(0, 6).map((item) => (
-              <div className="compact-row" key={item.id}>
+              <button
+                type="button"
+                className="compact-row compact-row-btn"
+                key={item.id}
+                onClick={() => onNavigate(`/deliverables/${encodeURIComponent(item.id)}`)}
+              >
                 <span className="file-mark" aria-hidden="true"><FileTextIcon size={16} /></span>
                 <div><strong>{item.title}</strong><span>{item.projectTitle || "Project"} · Due {formatDate(item.dueDate)}</span></div>
                 <span className={`status-pill status-${item.status}`}>{label(item.status)}</span>
-              </div>
+              </button>
             ))}
           </div>
         </section>
