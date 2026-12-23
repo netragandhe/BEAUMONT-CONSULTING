@@ -332,3 +332,67 @@ Replies are append-only (no edit/delete routes). Support events notify via `noti
 | Staff | `GET /admin/support/requests/:requestId` | `support.read` | Detail + `replies[]` (`404` out of scope) |
 | Staff | `PATCH /admin/support/requests/:requestId` | `support.write` | Body `{ status?, assignedTo? }` |
 | Staff | `POST /admin/support/requests/:requestId/replies` | `support.write` | Append-only reply |
+
+
+## Training LMS — Courses, Content & Online Quizzes (D1-MP5)
+
+Extends the existing `/admin` and `/client` training routers additively without breaking any existing course, session, booking, attendance, or certificate contracts. Course `status` keeps `ENUM('draft','active','archived')` (`active` = published).
+
+### Configurable Course Categories
+| Area | Method & path | Permission | Notes |
+|---|---|---|---|
+| Staff | `GET /admin/course-categories?activeOnly=&search=&page=&pageSize=` | `training.course.read` | Paginated global categories |
+| Staff | `POST /admin/course-categories` | `training.course.manage` | `{ name, slug?, description?, sortOrder?, isActive? }` → `201` (`409` duplicate slug) |
+| Staff | `PATCH /admin/course-categories/:categoryId` | `training.course.manage` | Partial update (`409` duplicate slug) |
+| Client | `GET /client/training/categories` | `client.training.read` | Active categories only |
+
+### Extended Courses & Lifecycle
+Existing `GET /admin/courses`, `POST /admin/courses`, `PATCH /admin/courses/:courseId`, and `GET /client/training/courses` preserve all previous fields and accept optional `code`, `categoryId`, `courseType` (`mandatory|professional_development|compliance|induction|general`), `isMandatory`, `difficultyLevel` (`beginner|intermediate|advanced|all_levels`), and `prerequisiteCourseId` (plus list filters `categoryId`, `courseType`, `isMandatory`, `difficultyLevel`).
+
+| Area | Method & path | Permission | Notes |
+|---|---|---|---|
+| Staff | `GET /admin/courses/:courseId` | `training.course.read` | Course detail + `modules[]` (nested `lessons[]`, `materials[]`) + `quizzes[]` summary |
+| Staff | `POST /admin/courses/:courseId/publish` | `training.course.manage` | Transitions to `status: "active"` and sets `publishedAt` |
+| Staff | `POST /admin/courses/:courseId/unpublish` | `training.course.manage` | Transitions to `status: "draft"` |
+| Staff | `POST /admin/courses/:courseId/archive` | `training.course.manage` | Transitions to `status: "archived"`, sets `archivedAt`; preserves all historical records |
+| Client | `GET /client/training/courses/:courseId` | `client.training.read` | Published (`active`) courses only (`404` otherwise); published/active modules/lessons, org-safe shared materials, active quizzes without answer keys |
+
+### Modules, Lessons & Learning Materials
+External URLs (`externalUrl`) must use `http://` or `https://`. Private file materials reuse Developer 3's `documentService.upload` and `storage.js` (zero duplicate storage engine, full AV scan/quarantine, no `storageKey` exposed). Document-linked lesson materials record the owning `organisationId` and are strictly isolated per tenant.
+
+| Area | Method & path | Permission | Notes |
+|---|---|---|---|
+| Staff | `GET /admin/courses/:courseId/modules` | `training.course.read` | Modules with nested lessons & materials |
+| Staff | `POST /admin/courses/:courseId/modules` | `training.course.manage` | `{ title, description?, sortOrder?, isPublished?, isActive? }` → `201` |
+| Staff | `PATCH /admin/courses/:courseId/modules/:moduleId` | `training.course.manage` | Partial update |
+| Staff | `PUT /admin/courses/:courseId/modules/reorder` | `training.course.manage` | `{ moduleIds: [uuid...] }` |
+| Staff | `POST /admin/courses/:courseId/modules/:moduleId/lessons` | `training.course.manage` | `{ title, description?, contentType, textContent?, externalUrl?, durationMinutes?, sortOrder?, isPublished?, isActive? }` → `201` |
+| Staff | `PATCH /admin/courses/:courseId/lessons/:lessonId` | `training.course.manage` | Partial update |
+| Staff | `PUT /admin/courses/:courseId/modules/:moduleId/lessons/reorder` | `training.course.manage` | `{ lessonIds: [uuid...] }` |
+| Staff | `POST /admin/courses/:courseId/lessons/:lessonId/materials` | `training.course.manage` | Link existing `documentId` (org-scoped) or `externalUrl`/`text` → `201` |
+| Staff | `POST /admin/courses/:courseId/lessons/:lessonId/materials/upload` | `training.course.manage`, `document.write` | Multipart `file` + `{ organisationId, title?, description?, materialType?, visibility?, sortOrder? }` (`uploadRateLimit` applied) → `201` |
+| Staff | `PATCH /admin/courses/:courseId/lessons/:lessonId/materials/:materialId` | `training.course.manage` | Partial update |
+| Staff | `GET /admin/courses/:courseId/lessons/:lessonId/materials/:materialId/download` | `training.course.read` | Streams private doc with `attachment`, `nosniff`, `sandbox` CSP, `private, no-store` |
+| Client | `GET /client/training/courses/:courseId/lessons/:lessonId` | `client.training.read` | Published/active course, module & lesson only; org-safe shared materials |
+| Client | `GET /client/training/courses/:courseId/lessons/:lessonId/materials/:materialId/download` | `client.training.read` | Published/active lesson + active shared material in caller's org only (`404` otherwise); honours `REQUIRE_CLEAN_SCAN` |
+
+### Online Quiz Engine
+Question types: `single_choice`, `multiple_choice`, `true_false`, `short_answer`. Correct answers (`isCorrect`) and `explanation` are **never** exposed to learners or non-managing staff before submission. Short-answer questions transition attempts to `pending_manual_review` (`percentage: null`, `passed: null`).
+
+| Area | Method & path | Permission | Notes |
+|---|---|---|---|
+| Staff | `GET /admin/courses/:courseId/quizzes` | `training.course.read` | List quizzes with `questionCount` and `totalMarks` |
+| Staff | `POST /admin/courses/:courseId/quizzes` | `training.course.manage` | `{ title, description?, lessonId?, passingPercentage?, maxAttempts?, timeLimitMinutes?, shuffleQuestions?, showResultsImmediately?, showCorrectAnswersAfterSubmit?, status? }` → `201` |
+| Staff | `GET /admin/quizzes/:quizId` | `training.course.read` | Includes `isCorrect`/`explanation` **only** for `training.course.manage` |
+| Staff | `PATCH /admin/quizzes/:quizId` | `training.course.manage` | Update config & status (`draft|active|archived`) |
+| Staff | `POST /admin/quizzes/:quizId/questions` | `training.course.manage` | `{ questionText, questionType, marks?, sortOrder?, explanation?, isActive?, options? }` → `201` |
+| Staff | `PATCH /admin/quizzes/:quizId/questions/:questionId` | `training.course.manage` | Changing type/options after answers exist returns `409` |
+| Staff | `PUT /admin/quizzes/:quizId/questions/reorder` | `training.course.manage` | `{ questionIds: [uuid...] }` |
+| Staff | `GET /admin/quizzes/:quizId/attempts?organisationId=&userId=&status=&page=&pageSize=` | `training.compliance.read` | Scoped by `orgScope` |
+| Client | `GET /client/training/courses/:courseId/quizzes` | `client.training.read` | Active quizzes on published courses |
+| Client | `GET /client/training/quizzes/:quizId` | `client.training.read` | Learner-safe quiz + active questions/options (no answer keys) + `attemptsUsed`/`attemptsRemaining` |
+| Client | `POST /client/training/quizzes/:quizId/attempts` | `client.training.self.complete` | `{ idempotencyKey? }` → `201` (or `200` on matching idempotency key); serialized per user for `maxAttempts` |
+| Client | `POST /client/training/quiz-attempts/:attemptId/submit` | `client.training.self.complete` | `{ answers: [{ questionId, selectedOptionIds?, textAnswer? }] }`; server-side grading, timer check, duplicate/race lock |
+| Client | `GET /client/training/quiz-attempts/:attemptId` | `client.training.self.read` | Caller's own attempt in own org only (`404` otherwise); respects result/answer visibility flags |
+| Client | `GET /client/training/quizzes/:quizId/attempts` | `client.training.self.read` | Caller's own attempt history (preserved even if course/quiz archived) |
+| Client | `GET /client/training/my-quiz-attempts` | `client.training.self.read` | Paginated history across all caller attempts |

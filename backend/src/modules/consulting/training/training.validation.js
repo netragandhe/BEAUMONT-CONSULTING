@@ -2,6 +2,7 @@
 
 const C = require('../../../core/constants/consulting');
 const { z, uuid, email, trimmed, optionalText, pagination, idParam } = require('../common.validation');
+const lmsV = require('./training.lms.validation');
 
 const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const isoDateTime = z
@@ -14,10 +15,16 @@ const isoDateTime = z
 
 const createCourse = z
   .object({
+    code: lmsV.courseCodeSchema.nullable().optional(),
     title: trimmed(200),
     description: optionalText(10000),
     learningObjectives: optionalText(10000),
     category: optionalText(100),
+    categoryId: uuid.nullable().optional(),
+    courseType: z.enum(lmsV.COURSE_TYPES).optional(),
+    isMandatory: z.boolean().optional(),
+    difficultyLevel: z.enum(lmsV.COURSE_DIFFICULTIES).nullable().optional(),
+    prerequisiteCourseId: uuid.nullable().optional(),
     durationMinutes: z.number().int().min(1).max(10000).nullable().optional(),
     status: z.enum(C.COURSE_STATUSES).optional(),
   })
@@ -25,10 +32,16 @@ const createCourse = z
 
 const updateCourse = z
   .object({
+    code: lmsV.courseCodeSchema.nullable().optional(),
     title: trimmed(200).optional(),
     description: optionalText(10000),
     learningObjectives: optionalText(10000),
     category: optionalText(100),
+    categoryId: uuid.nullable().optional(),
+    courseType: z.enum(lmsV.COURSE_TYPES).optional(),
+    isMandatory: z.boolean().optional(),
+    difficultyLevel: z.enum(lmsV.COURSE_DIFFICULTIES).nullable().optional(),
+    prerequisiteCourseId: uuid.nullable().optional(),
     durationMinutes: z.number().int().min(1).max(10000).nullable().optional(),
     status: z.enum(C.COURSE_STATUSES).optional(),
   })
@@ -40,6 +53,10 @@ const listCourses = z
     ...pagination,
     status: z.enum(C.COURSE_STATUSES).optional(),
     category: z.string().trim().max(100).optional(),
+    categoryId: uuid.optional(),
+    courseType: z.enum(lmsV.COURSE_TYPES).optional(),
+    isMandatory: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
+    difficultyLevel: z.enum(lmsV.COURSE_DIFFICULTIES).optional(),
     search: z.string().trim().max(100).optional(),
   })
   .strict();
