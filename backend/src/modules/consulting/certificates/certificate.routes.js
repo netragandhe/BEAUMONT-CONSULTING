@@ -12,6 +12,7 @@ function sendPdf(res, certificateNumber, buffer) {
   res.setHeader('Content-Disposition', `attachment; filename="certificate-${certificateNumber}.pdf"`);
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
   res.send(buffer);
 }
 
