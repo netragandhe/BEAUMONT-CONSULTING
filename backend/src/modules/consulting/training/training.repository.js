@@ -18,19 +18,24 @@ const isTrainer = (principal) => principal?.userType === 'staff' && principal.st
  * WHERE fragment for sessions visible to the caller (alias `s` by default):
  *  - organisation scope enforced on every query
  *  - trainers see ONLY sessions assigned to them (trainer_id = principal.id)
+ *  - client_learner sees ONLY sessions where they have a booking (user_id = scope.clientUserId)
  */
 function visibleSessionFilter(scope, principal, alias = 's') {
   return db.and(
     orgScope(scope, `${alias}.organisation_id`),
     isTrainer(principal) ? sql`${db.id(`${alias}.trainer_id`)} = ${principal.id}` : empty,
+    scope.restrictToSelfTraining
+      ? sql`EXISTS (SELECT 1 FROM ct_training_bookings lb WHERE lb.session_id = ${db.id(`${alias}.id`)} AND lb.organisation_id = ${db.id(`${alias}.organisation_id`)} AND lb.user_id = ${scope.clientUserId})`
+      : empty,
   );
 }
 
-/** WHERE fragment for bookings visible to the caller (alias `b` by default): only bookings on visible sessions. */
+/** WHERE fragment for bookings visible to the caller (alias `b` by default): only bookings on visible sessions, and own bookings only for client_learner. */
 function visibleBookingFilter(scope, principal, alias = 'b') {
   return db.and(
     orgScope(scope, `${alias}.organisation_id`),
     sql`${db.id(`${alias}.session_id`)} IN (SELECT vs.id FROM ct_training_sessions vs WHERE ${visibleSessionFilter(scope, principal, 'vs')})`,
+    scope.restrictToSelfTraining ? sql`${db.id(`${alias}.user_id`)} = ${scope.clientUserId}` : empty,
   );
 }
 
@@ -77,7 +82,7 @@ function listMaterials(scope, sessionId, c) {
     ORDER BY d.title ASC`, c);
 }
 
-function listBookingsForSession(sessionId, c) {
+function listBookingsForSession(sessionId, c, { onlyUserId = null } = {}) {
   return db.query(sql`
     SELECT b.id, b.organisation_id, b.session_id, b.user_id, u.full_name AS user_full_name, u.email AS user_email,
            b.attendee_name, b.attendee_email, b.status, b.created_at, b.updated_at,
@@ -88,7 +93,7 @@ function listBookingsForSession(sessionId, c) {
     LEFT JOIN ct_users u ON u.id = b.user_id
     LEFT JOIN ct_attendance a ON a.booking_id = b.id
     LEFT JOIN ct_certificates c ON c.booking_id = b.id
-    WHERE b.session_id = ${sessionId}
+    WHERE b.session_id = ${sessionId}${onlyUserId ? sql` AND b.user_id = ${onlyUserId}` : empty}
     ORDER BY b.created_at ASC`, c);
 }
 

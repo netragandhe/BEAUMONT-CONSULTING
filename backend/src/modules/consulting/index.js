@@ -147,6 +147,7 @@ function buildRolesPermissionsPayload(principal) {
       { key: 'client_director', label: 'Client Director', scope: 'Own organisation (full)', permissions: CLIENT_PERMISSIONS.client_director },
       { key: 'client_manager', label: 'Client Manager', scope: 'Assigned projects + org-wide shared docs', permissions: CLIENT_PERMISSIONS.client_manager },
       { key: 'client_training_coordinator', label: 'Client Training Coordinator', scope: 'Own organisation (training focus)', permissions: CLIENT_PERMISSIONS.client_training_coordinator },
+      { key: 'client_learner', label: 'Client Learner', scope: 'Own organisation (own training records only)', permissions: CLIENT_PERMISSIONS.client_learner },
     ],
   };
 }

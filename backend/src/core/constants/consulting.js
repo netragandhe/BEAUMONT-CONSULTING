@@ -12,6 +12,7 @@ const CLIENT_ROLES = Object.freeze([
   'client_director',
   'client_manager',
   'client_training_coordinator',
+  'client_learner',
 ]);
 
 const USER_STATUSES = Object.freeze(['invited', 'active', 'deactivated']);

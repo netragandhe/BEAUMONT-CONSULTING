@@ -17,6 +17,7 @@ The frontend hides controls by `permissions` from `/auth/me`. That's only for us
 | consultant, trainer | Only those in `ct_staff_assignments` (the lead consultant is added automatically) |
 | Any client user | Only their own organisation, taken from `ct_memberships` (one organisation per client user) |
 | client_manager | Own organisation **and** only projects where they're in `ct_project_members`. Deliverables follow their project. |
+| client_learner | Own organisation **and** only their own training bookings, attendance, certificates, and dashboard training counts. No consulting projects, deliverables, documents, actions, meetings, messages, or org-wide training reports. |
 
 A client account stops working immediately if the user is deactivated, if their organisation is archived, or if their session is revoked (logout, role or status change).
 
@@ -34,6 +35,7 @@ A client account stops working immediately if the user is deactivated, if their 
 | project.read / project.write | ✓ | ✓ | ✓ (assigned) | |
 | deliverable.read / deliverable.write | ✓ | ✓ | ✓ (assigned) | |
 | report.activity.read (Client activity report) | ✓ | | ✓ (assigned) | |
+| training.assign / training.compliance.read | ✓ | ✓ | compliance only (assigned) | ✓ (assigned) |
 | audit.read | ✓ | ✓ | | |
 
 The table lists the core permissions. Training, messages, notifications, reports, settings and support permissions are in `authorize.js` (trainers: course and session read, session manage, attendance, certificates, training reports, documents read).
@@ -44,16 +46,22 @@ The table lists the core permissions. Training, messages, notifications, reports
 
 ## Client permissions (`/api/consulting/client`)
 
-| Permission | client_admin | client_director | client_manager | client_training_coordinator |
-|---|:-:|:-:|:-:|:-:|
-| client.dashboard | ✓ | ✓ | ✓ | ✓ |
-| client.org.read | ✓ | ✓ | ✓ | ✓ |
-| client.users.read | ✓ | ✓ | | |
-| client.users.manage | ✓ | | | |
-| client.projects.read | ✓ | ✓ | ✓ (member projects) | |
-| client.deliverables.read | ✓ | ✓ | ✓ (member projects) | |
-| client.deliverables.feedback (comment, request amendments) | ✓ | ✓ | ✓ | |
-| client.deliverables.approve | ✓ | ✓ | | |
+| Permission | client_admin | client_director | client_manager | client_training_coordinator | client_learner |
+|---|:-:|:-:|:-:|:-:|:-:|
+| client.dashboard | ✓ | ✓ | ✓ | ✓ | ✓ |
+| client.org.read | ✓ | ✓ | ✓ | ✓ | ✓ |
+| client.users.read | ✓ | ✓ | | | |
+| client.users.manage | ✓ | | | | |
+| client.projects.read | ✓ | ✓ | ✓ (member projects) | | |
+| client.deliverables.read | ✓ | ✓ | ✓ (member projects) | | |
+| client.deliverables.feedback (comment, request amendments) | ✓ | ✓ | ✓ | | |
+| client.deliverables.approve | ✓ | ✓ | | | |
+| client.training.read | ✓ | ✓ | ✓ | ✓ | ✓ (own booked sessions) |
+| client.training.book | ✓ | ✓ | | ✓ | |
+| client.training.assign | ✓ | ✓ | | ✓ | |
+| client.training.compliance.read | ✓ | ✓ | ✓ | ✓ | |
+| client.training.self.read / self.complete / certificates.self.read | ✓ | ✓ | ✓ | ✓ | ✓ (own records only) |
+| client.notifications.read / preferences.manage / support.read / support.write | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 ## Rules that stop privilege escalation
 

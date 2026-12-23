@@ -117,7 +117,7 @@ async function getSession(scope, principal, sessionId) {
   if (!row) throw AppError.notFound();
   const [materials, bookings] = await Promise.all([
     repo.listMaterials(scope, sessionId),
-    repo.listBookingsForSession(sessionId),
+    repo.listBookingsForSession(sessionId, null, { onlyUserId: scope.restrictToSelfTraining ? scope.clientUserId : null }),
   ]);
   return {
     ...sessionToApi(row),
@@ -446,6 +446,7 @@ async function issueCertificate(req, bookingId, body) {
 }
 
 async function listClientCertificates(scope) {
+  const selfOnly = scope.restrictToSelfTraining ? db.sql` AND b.user_id = ${scope.clientUserId}` : db.empty;
   const rows = await db.query(db.sql`
     SELECT c.id, c.organisation_id, c.booking_id, c.certificate_number, c.issued_at, c.document_id,
            s.id AS session_id, co.title AS course_title, u.full_name AS user_full_name, b.attendee_name
@@ -454,7 +455,7 @@ async function listClientCertificates(scope) {
     JOIN ct_training_sessions s ON s.id = b.session_id
     JOIN ct_courses co ON co.id = s.course_id
     LEFT JOIN ct_users u ON u.id = b.user_id
-    WHERE c.organisation_id = ${scope.organisationIds[0]}
+    WHERE c.organisation_id = ${scope.organisationIds[0]}${selfOnly}
     ORDER BY c.issued_at DESC`);
   return rows.map((r) => ({
     ...toDto(r, ['id', 'organisation_id', 'booking_id', 'session_id', 'course_title', 'certificate_number', 'document_id']),
