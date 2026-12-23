@@ -46,10 +46,12 @@ test("extractPublicVerifyCode parses valid verification routes and rejects malfo
   assert.equal(extractPublicVerifyCode("/overview"), null);
 });
 
-test("CertificateDetailModal and VerifyCertificatePage enforce Escape, safe links, and no raw HTML", () => {
+test("CertificateDetailModal and VerifyCertificatePage enforce Escape, safe links, staff/learner PDF download, and no raw HTML", () => {
   const lifecycleSrc = fs.readFileSync(path.resolve(import.meta.dirname, "../src/components/TrainingLifecycleViews.jsx"), "utf8");
   const verifySrc = fs.readFileSync(path.resolve(import.meta.dirname, "../src/components/VerifyCertificatePage.jsx"), "utf8");
   assert.equal(lifecycleSrc.includes("CertificateDetailModal"), true);
+  assert.equal(lifecycleSrc.includes("/admin/certificates/${encodeURIComponent(cert.id)}/download"), true);
+  assert.equal(lifecycleSrc.includes("/client/training/certificates/${encodeURIComponent(cert.id)}/download"), true);
   assert.equal(lifecycleSrc.includes('rel="noopener noreferrer"'), true);
   assert.equal(verifySrc.includes("/verify/certificates/"), true);
   assert.equal(verifySrc.includes("dangerouslySetInnerHTML"), false);

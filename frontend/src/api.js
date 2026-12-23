@@ -248,8 +248,8 @@ export async function apiFetchBlobUrl(path, { token, signal, timeoutMs = 60000 }
     response = await fetch(`${API_BASE}${path}`, { method: "GET", headers, signal: mergedSignal });
   } catch (err) {
     cleanup();
-    if (err?.name === "AbortError") throw new ApiError(signal?.aborted ? "Request cancelled" : "Request timed out", 0, "ABORTED");
-    throw new ApiError("Unable to reach the server. Check your connection and try again.", 0, "NETWORK_ERROR");
+    if (err?.name === "AbortError") throw new ApiError(signal?.aborted ? "Request cancelled" : "Request timed out", 0, null, "ABORTED");
+    throw new ApiError("Unable to reach the server. Check your connection and try again.", 0, null, "NETWORK_ERROR");
   }
   cleanup();
 

@@ -34,38 +34,38 @@ const COMPLIANCE_BACKEND_DEPENDENCIES = [
   {
     capability: "Individual & group course assignments",
     permission: "training.assign / client.training.assign",
-    status: "Awaiting backend",
-    detail: "Permissions are registered in authorize.js, but no assignment table or CRUD endpoints exist yet.",
+    status: "Backend ready · UI pending",
+    detail: "D1-MP10 assignment APIs exist in main (requires pending migration 20261224120000_ct_training_assignments_compliance and RBAC sync).",
   },
   {
     capability: "Mandatory vs optional classification",
     permission: "training.assign",
-    status: "Awaiting backend",
-    detail: "Courses currently expose status, category, and duration only — no mandatory/optional flag.",
+    status: "Wired",
+    detail: "Courses expose isMandatory (D1-MP5); Courses & Overview tabs display mandatory vs optional filters and badges.",
   },
   {
     capability: "Due dates & overdue training tracking",
     permission: "training.compliance.read",
-    status: "Awaiting backend",
-    detail: "Requires assignment due dates and backend-defined overdue evaluation logic.",
+    status: "Backend ready · UI pending",
+    detail: "D1-MP10 assignment due dates and overdue escalation reminders exist on the backend; frontend UI is pending.",
   },
   {
     capability: "Staff compliance status rollups",
     permission: "training.compliance.read / client.training.compliance.read",
-    status: "Awaiting backend",
-    detail: "No backend compliance summary endpoint exists; frontend will not fabricate compliant/non-compliant labels.",
+    status: "Backend ready · RBAC/DB gated",
+    detail: "Certificate compliance summary is wired above; D1-MP10 learner/course rollups require migration and RBAC sync.",
   },
   {
-    capability: "Certificate expiry dates & renewal reminders",
-    permission: "report.training.read",
-    status: "Awaiting backend",
-    detail: "ct_certificates stores issuedAt only. Expiry dates and renewal scheduling require schema and API updates.",
+    capability: "Certificate expiry dates, PDFs & renewal reminders",
+    permission: "training.compliance.read",
+    status: "Wired · DB/RBAC gated",
+    detail: "D1-MP6/D1-MP11 expiry, revocation, QR verification, staff/learner PDF downloads, and cron jobs exist in main.",
   },
   {
     capability: "Self-paced completion & online quiz scores",
     permission: "client.training.self.complete",
-    status: "Awaiting backend",
-    detail: "Session attendance and certificates are supported today; lesson completion and quiz APIs are pending.",
+    status: "Partially wired",
+    detail: "Quiz attempts and scores are wired in the LMS viewer; D1-MP10 lesson progress UI checkboxes are pending.",
   },
 ];
 
@@ -1022,7 +1022,7 @@ export function ComplianceDependenciesPanel() {
     <section className="panel module-panel">
       <PanelHeading
         title="Compliance & training assignments"
-        subtitle="These manager workflows are held back until their corresponding backend APIs and database tables are implemented. No simulated assignments or invented compliance labels are shown."
+        subtitle="Integration status of manager training workflows against the current backend API, database migrations, and RBAC configuration. No simulated assignments or invented compliance labels are shown."
       />
       <div className="lms-roadmap-grid">
         {COMPLIANCE_BACKEND_DEPENDENCIES.map((item) => (

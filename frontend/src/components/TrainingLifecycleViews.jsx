@@ -316,7 +316,10 @@ export function CertificateDetailModal({
     setDownloading(true);
     setDlError("");
     try {
-      await apiDownload(`/client/training/certificates/${encodeURIComponent(cert.id)}/download`, {
+      const downloadPath = isStaff
+        ? `/admin/certificates/${encodeURIComponent(cert.id)}/download`
+        : `/client/training/certificates/${encodeURIComponent(cert.id)}/download`;
+      await apiDownload(downloadPath, {
         token,
         fallbackFilename: `certificate-${cert.certificateNumber || cert.id}.pdf`,
       });
@@ -400,17 +403,11 @@ export function CertificateDetailModal({
                 </div>
               </div>
             )}
-
-            {isStaff && (
-              <p className="muted" style={{ fontSize: "var(--text-xs)", margin: "6px 0 0" }}>
-                Note: Staff-side generated PDF download is not exposed by the backend yet (only learner download exists); use CSV/Excel/PDF exports for registers.
-              </p>
-            )}
           </div>
         )}
 
         <div className="confirm-dialog-actions">
-          {!isStaff && canDownloadLearnerPdf && cert && cert.status !== "revoked" && (
+          {(isStaff || canDownloadLearnerPdf) && cert && cert.status !== "revoked" && (
             <button type="button" className="button button-primary button-small" disabled={downloading} onClick={handleDownload}>
               <DownloadIcon size={14} /> {downloading ? "Downloading…" : "Download PDF"}
             </button>
@@ -682,7 +679,7 @@ export function CertificateCompliancePanel({
       <div className="training-inline-note" style={{ marginTop: 18 }}>
         <ShieldCheckIcon size={16} />
         <span>
-          Certificate lifecycle metrics above are real backend data. <strong>Per-user course assignment CRUD</strong> (assigned vs overdue employee training) is not yet available in the backend API.
+          Certificate lifecycle metrics above are real backend data. <strong>Per-user course assignment APIs</strong> (D1-MP10) now exist in the backend, while the frontend assignment management UI is not yet integrated.
         </span>
       </div>
 

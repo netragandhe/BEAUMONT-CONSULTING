@@ -420,7 +420,7 @@ export function CourseDetailLmsView({
           )}
 
           <p className="muted lms-note-small">
-            Note: Lesson-level completion checkboxes and server-side resume positions are not yet exposed by the backend API.
+            Note: Backend lesson progress APIs now exist (D1-MP10); frontend completion checkboxes and server-side video resume positions are not yet integrated.
           </p>
         </aside>
 

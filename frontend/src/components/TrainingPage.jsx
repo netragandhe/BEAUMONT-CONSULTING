@@ -75,23 +75,23 @@ function getDownloadErrorMessage(err) {
 const LMS_PENDING_CAPABILITIES = [
   {
     title: "Structured modules, lessons & quizzes (wired)",
-    detail: "Backend APIs (D1-MP5) are integrated under My courses -> Open course. Requires applying D1-MP5/MP6 Prisma migrations to beaumont_dev.",
+    detail: "Backend APIs (D1-MP5/D1-MP9) are integrated under My courses -> Open course. Quiz-lesson type requires applying pending migration 20261224100000_ct_lms_quiz_lesson_type.",
   },
   {
-    title: "Private video streaming endpoint",
-    detail: "External YouTube/Vimeo and direct http(s) videos play inline. Uploaded private video files download securely until a streaming endpoint is added.",
+    title: "Private video playback streaming",
+    detail: "External YouTube/Vimeo and direct http(s) videos play inline. Backend D1-MP9 playback-token byte-range streaming is ready; frontend player wiring is pending.",
   },
   {
-    title: "Per-lesson completion & resume position",
-    detail: "No backend lesson-progress endpoint exists yet; quiz attempts and scores are tracked server-side.",
+    title: "Per-lesson completion tracking",
+    detail: "Backend D1-MP10 lesson progress APIs exist; frontend completion checkboxes and server-side video resume positions are pending.",
   },
   {
     title: "Per-user course assignments & due dates",
-    detail: "Courses support isMandatory (D1-MP5), but individual/group assignment CRUD and overdue logic are still pending.",
+    detail: "Backend D1-MP10 assignment and compliance APIs exist (pending migration 20261224120000_ct_training_assignments_compliance); frontend assignment UI is pending.",
   },
   {
-    title: "Certificate renewals & reminders (backend D1-MP6)",
-    detail: "Backend lifecycle/PDF/reminder endpoints exist in main; awaiting DB migration on beaumont_dev and frontend integration.",
+    title: "Certificate renewals, PDFs & reminders",
+    detail: "Backend D1-MP6/D1-MP11 lifecycle, branded PDF download (learner & staff), QR verification, and cron jobs exist (pending migration 20261224150000_ct_d1_mp11_pdf_emails_jobs and RBAC sync).",
   },
 ];
 
@@ -1603,14 +1603,14 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
         <section className="panel module-panel">
           <PanelHeading
             title="Self-paced LMS capabilities"
-            subtitle="These features are intentionally held back until their corresponding backend APIs and database tables are implemented."
+            subtitle="Current integration status of backend LMS, assignment, and certificate lifecycle capabilities."
           />
           <div className="lms-roadmap-grid">
             {LMS_PENDING_CAPABILITIES.map((cap) => (
               <article className="lms-roadmap-card" key={cap.title}>
                 <div className="lms-roadmap-top">
                   <span className="lms-lock-badge" aria-hidden="true"><LockIcon size={15} /></span>
-                  <span className="status-pill status-draft">Awaiting backend</span>
+                  <span className="status-pill status-draft">Integration status</span>
                 </div>
                 <h3>{cap.title}</h3>
                 <p>{cap.detail}</p>

@@ -93,6 +93,13 @@ export const NOTIFICATION_TYPES = [
   "training.certificate_expiring",
   "training.certificate_expired",
   "training.renewal_overdue",
+  "training.assignment_created",
+  "training.assignment_updated",
+  "training.assignment_cancelled",
+  "training.assignment_due_soon",
+  "training.assignment_due",
+  "training.assignment_overdue",
+  "training.assignment_overdue_escalation",
 ];
 
 export const SUPPORT_STATUSES = ["open", "in_progress", "resolved", "closed"];
