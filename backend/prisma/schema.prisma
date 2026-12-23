@@ -110,6 +110,30 @@ enum CourseStatus {
   archived
 }
 
+enum CertificateSource {
+  session
+  elearning
+}
+
+enum CertificateReminderRecipient {
+  learner
+  manager
+}
+
+enum CertificateReminderStatus {
+  processing
+  sent
+  failed
+  cancelled
+}
+
+enum CertificateReminderEmailStatus {
+  not_enabled
+  no_address
+  sent
+  failed
+}
+
 enum TrainingSessionStatus {
   scheduled
   completed
@@ -126,6 +150,49 @@ enum SupportStatus {
   in_progress
   resolved
   closed
+}
+
+enum CourseType {
+  mandatory
+  professional_development
+  compliance
+  induction
+  general
+}
+
+enum CourseDifficulty {
+  beginner
+  intermediate
+  advanced
+  all_levels
+}
+
+enum LessonContentType {
+  video
+  pdf
+  document
+  text
+  external_link
+}
+
+enum QuizStatus {
+  draft
+  active
+  archived
+}
+
+enum QuizQuestionType {
+  single_choice
+  multiple_choice
+  true_false
+  short_answer
+}
+
+enum QuizAttemptStatus {
+  in_progress
+  submitted
+  pending_manual_review
+  expired
 }
 
 model User {
@@ -174,6 +241,19 @@ model User {
   assignedProjectTasks    ProjectTask[]         @relation("ProjectTaskAssignee")
   mfaRecoveryCodes        MfaRecoveryCode[]
   createdCourses          Course[]              @relation("CourseCreator")
+  updatedCourses          Course[]              @relation("CourseUpdater")
+  createdCourseCategories CourseCategory[]      @relation("CourseCategoryCreator")
+  createdCourseModules    CourseModule[]        @relation("CourseModuleCreator")
+  updatedCourseModules    CourseModule[]        @relation("CourseModuleUpdater")
+  createdCourseLessons    CourseLesson[]        @relation("CourseLessonCreator")
+  updatedCourseLessons    CourseLesson[]        @relation("CourseLessonUpdater")
+  createdLessonMaterials  LessonMaterial[]      @relation("LessonMaterialCreator")
+  createdQuizzes          Quiz[]                @relation("QuizCreator")
+  updatedQuizzes          Quiz[]                @relation("QuizUpdater")
+  quizAttempts            QuizAttempt[]         @relation("QuizAttemptUser")
+  certificates            Certificate[]         @relation("CertificateUser")
+  revokedCertificates     Certificate[]         @relation("CertificateRevoker")
+  certificateReminders    CertificateReminder[] @relation("CertificateReminderRecipient")
   trainedSessions         TrainingSession[]     @relation("SessionTrainer")
   createdTrainingSessions TrainingSession[]     @relation("SessionCreator")
   trainingBookings        TrainingBooking[]     @relation("BookingUser")
@@ -242,6 +322,10 @@ model Organisation {
   notifications    Notification[]
   supportRequests  SupportRequest[]
   supportReplies   SupportReply[]
+  lessonMaterials  LessonMaterial[]
+  quizAttempts     QuizAttempt[]
+  certificateReminders CertificateReminder[]
+  quizAnswers      QuizAnswer[]
 
   @@index([status])
   @@map("ct_organisations")
@@ -482,8 +566,9 @@ model Document {
   actionLinks  ActionDocument[]
   agendaFor    Meeting[]
   sessionMats  SessionMaterial[]
-  certificates Certificate[]
-  threads      MessageThread[]
+  certificates    Certificate[]
+  threads         MessageThread[]
+  lessonMaterials LessonMaterial[]
 
   @@index([organisationId, folderId])
   @@index([organisationId, projectId])
@@ -682,24 +767,267 @@ model MfaRecoveryCode {
   @@map("ct_mfa_recovery_codes")
 }
 
-// Global training course catalogue.
-model Course {
-  id                 String       @id @db.VarChar(36)
-  title              String       @db.VarChar(200)
-  description        String?      @db.Text
-  learningObjectives String?      @map("learning_objectives") @db.Text
-  category           String?      @db.VarChar(100)
-  durationMinutes    Int?         @map("duration_minutes")
-  status             CourseStatus @default(active)
-  createdBy          String?      @map("created_by") @db.VarChar(36)
-  createdAt          DateTime     @map("created_at") @db.DateTime(3)
-  updatedAt          DateTime     @map("updated_at") @db.DateTime(3)
+// Configurable global training course categories (D1-MP5).
+model CourseCategory {
+  id          String   @id @db.VarChar(36)
+  name        String   @db.VarChar(100)
+  slug        String   @unique @db.VarChar(100)
+  description String?  @db.VarChar(500)
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdBy   String?  @map("created_by") @db.VarChar(36)
+  createdAt   DateTime @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime @map("updated_at") @db.DateTime(3)
 
-  creator  User?             @relation("CourseCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  sessions TrainingSession[]
+  creator User?    @relation("CourseCategoryCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  courses Course[]
+
+  @@index([isActive, sortOrder])
+  @@map("ct_course_categories")
+}
+
+// Global training course catalogue (extended additively for D1-MP5).
+model Course {
+  id                   String            @id @db.VarChar(36)
+  code                 String?           @unique @db.VarChar(50)
+  title                String            @db.VarChar(200)
+  description          String?           @db.Text
+  learningObjectives   String?           @map("learning_objectives") @db.Text
+  category             String?           @db.VarChar(100)
+  categoryId           String?           @map("category_id") @db.VarChar(36)
+  courseType           CourseType        @default(general) @map("course_type")
+  isMandatory          Boolean           @default(false) @map("is_mandatory")
+  difficultyLevel      CourseDifficulty? @map("difficulty_level")
+  prerequisiteCourseId String?           @map("prerequisite_course_id") @db.VarChar(36)
+  durationMinutes      Int?              @map("duration_minutes")
+  certificateValidityMonths Int?              @map("certificate_validity_months")
+  status               CourseStatus      @default(active)
+  createdBy            String?           @map("created_by") @db.VarChar(36)
+  updatedBy            String?           @map("updated_by") @db.VarChar(36)
+  publishedAt          DateTime?         @map("published_at") @db.DateTime(3)
+  archivedAt           DateTime?         @map("archived_at") @db.DateTime(3)
+  createdAt            DateTime          @map("created_at") @db.DateTime(3)
+  updatedAt            DateTime          @map("updated_at") @db.DateTime(3)
+
+  creator            User?             @relation("CourseCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updater            User?             @relation("CourseUpdater", fields: [updatedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  categoryRef        CourseCategory?   @relation(fields: [categoryId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  prerequisiteCourse Course?           @relation("CoursePrerequisite", fields: [prerequisiteCourseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  dependentCourses   Course[]          @relation("CoursePrerequisite")
+  sessions           TrainingSession[]
+  modules            CourseModule[]
+  lessons            CourseLesson[]
+  lessonMaterials    LessonMaterial[]
+  quizzes            Quiz[]
+  quizAttempts       QuizAttempt[]
+  certificates       Certificate[]
 
   @@index([status, category])
+  @@index([categoryId])
+  @@index([prerequisiteCourseId])
   @@map("ct_courses")
+}
+
+model CourseModule {
+  id          String   @id @db.VarChar(36)
+  courseId    String   @map("course_id") @db.VarChar(36)
+  title       String   @db.VarChar(200)
+  description String?  @db.Text
+  sortOrder   Int      @default(0) @map("sort_order")
+  isPublished Boolean  @default(false) @map("is_published")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdBy   String?  @map("created_by") @db.VarChar(36)
+  updatedBy   String?  @map("updated_by") @db.VarChar(36)
+  createdAt   DateTime @map("created_at") @db.DateTime(3)
+  updatedAt   DateTime @map("updated_at") @db.DateTime(3)
+
+  course  Course         @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator User?          @relation("CourseModuleCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updater User?          @relation("CourseModuleUpdater", fields: [updatedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lessons CourseLesson[]
+
+  @@index([courseId, sortOrder])
+  @@map("ct_course_modules")
+}
+
+model CourseLesson {
+  id              String            @id @db.VarChar(36)
+  courseId        String            @map("course_id") @db.VarChar(36)
+  moduleId        String            @map("module_id") @db.VarChar(36)
+  title           String            @db.VarChar(200)
+  description     String?           @db.Text
+  contentType     LessonContentType @map("content_type")
+  textContent     String?           @map("text_content") @db.LongText
+  externalUrl     String?           @map("external_url") @db.VarChar(1000)
+  durationMinutes Int?              @map("duration_minutes")
+  sortOrder       Int               @default(0) @map("sort_order")
+  isPublished     Boolean           @default(false) @map("is_published")
+  isActive        Boolean           @default(true) @map("is_active")
+  createdBy       String?           @map("created_by") @db.VarChar(36)
+  updatedBy       String?           @map("updated_by") @db.VarChar(36)
+  createdAt       DateTime          @map("created_at") @db.DateTime(3)
+  updatedAt       DateTime          @map("updated_at") @db.DateTime(3)
+
+  course    Course           @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  module    CourseModule     @relation(fields: [moduleId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator   User?            @relation("CourseLessonCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updater   User?            @relation("CourseLessonUpdater", fields: [updatedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  materials LessonMaterial[]
+  quizzes   Quiz[]
+
+  @@index([moduleId, sortOrder])
+  @@index([courseId])
+  @@map("ct_course_lessons")
+}
+
+model LessonMaterial {
+  id             String            @id @db.VarChar(36)
+  lessonId       String            @map("lesson_id") @db.VarChar(36)
+  courseId       String            @map("course_id") @db.VarChar(36)
+  organisationId String?           @map("organisation_id") @db.VarChar(36)
+  documentId     String?           @map("document_id") @db.VarChar(36)
+  materialType   LessonContentType @map("material_type")
+  title          String            @db.VarChar(200)
+  description    String?           @db.Text
+  externalUrl    String?           @map("external_url") @db.VarChar(1000)
+  sortOrder      Int               @default(0) @map("sort_order")
+  isActive       Boolean           @default(true) @map("is_active")
+  createdBy      String?           @map("created_by") @db.VarChar(36)
+  createdAt      DateTime          @map("created_at") @db.DateTime(3)
+  updatedAt      DateTime          @map("updated_at") @db.DateTime(3)
+
+  lesson       CourseLesson  @relation(fields: [lessonId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  course       Course        @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  organisation Organisation? @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  document     Document?     @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator      User?         @relation("LessonMaterialCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([lessonId, sortOrder])
+  @@index([courseId])
+  @@index([documentId])
+  @@index([organisationId])
+  @@map("ct_lesson_materials")
+}
+
+model Quiz {
+  id                            String     @id @db.VarChar(36)
+  courseId                      String     @map("course_id") @db.VarChar(36)
+  lessonId                      String?    @map("lesson_id") @db.VarChar(36)
+  title                         String     @db.VarChar(200)
+  description                   String?    @db.Text
+  passingPercentage             Int        @default(80) @map("passing_percentage")
+  maxAttempts                   Int?       @map("max_attempts")
+  timeLimitMinutes              Int?       @map("time_limit_minutes")
+  shuffleQuestions              Boolean    @default(false) @map("shuffle_questions")
+  showResultsImmediately        Boolean    @default(true) @map("show_results_immediately")
+  showCorrectAnswersAfterSubmit Boolean    @default(false) @map("show_correct_answers_after_submit")
+  status                        QuizStatus @default(draft)
+  createdBy                     String?    @map("created_by") @db.VarChar(36)
+  updatedBy                     String?    @map("updated_by") @db.VarChar(36)
+  createdAt                     DateTime   @map("created_at") @db.DateTime(3)
+  updatedAt                     DateTime   @map("updated_at") @db.DateTime(3)
+
+  course    Course         @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  lesson    CourseLesson?  @relation(fields: [lessonId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  creator   User?          @relation("QuizCreator", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  updater   User?          @relation("QuizUpdater", fields: [updatedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  questions QuizQuestion[]
+  attempts  QuizAttempt[]
+
+  @@index([courseId, status])
+  @@index([lessonId])
+  @@map("ct_quizzes")
+}
+
+model QuizQuestion {
+  id           String           @id @db.VarChar(36)
+  quizId       String           @map("quiz_id") @db.VarChar(36)
+  questionText String           @map("question_text") @db.Text
+  questionType QuizQuestionType @map("question_type")
+  marks        Int              @default(1)
+  sortOrder    Int              @default(0) @map("sort_order")
+  explanation  String?          @db.Text
+  isActive     Boolean          @default(true) @map("is_active")
+  createdAt    DateTime         @map("created_at") @db.DateTime(3)
+  updatedAt    DateTime         @map("updated_at") @db.DateTime(3)
+
+  quiz    Quiz                 @relation(fields: [quizId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  options QuizQuestionOption[]
+  answers QuizAnswer[]
+
+  @@index([quizId, sortOrder])
+  @@map("ct_quiz_questions")
+}
+
+model QuizQuestionOption {
+  id         String   @id @db.VarChar(36)
+  questionId String   @map("question_id") @db.VarChar(36)
+  optionText String   @map("option_text") @db.VarChar(1000)
+  isCorrect  Boolean  @default(false) @map("is_correct")
+  sortOrder  Int      @default(0) @map("sort_order")
+  createdAt  DateTime @map("created_at") @db.DateTime(3)
+
+  question QuizQuestion @relation(fields: [questionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([questionId, sortOrder])
+  @@map("ct_quiz_question_options")
+}
+
+model QuizAttempt {
+  id                String            @id @db.VarChar(36)
+  organisationId    String            @map("organisation_id") @db.VarChar(36)
+  quizId            String            @map("quiz_id") @db.VarChar(36)
+  courseId          String            @map("course_id") @db.VarChar(36)
+  userId            String            @map("user_id") @db.VarChar(36)
+  attemptNumber     Int               @map("attempt_number")
+  status            QuizAttemptStatus @default(in_progress)
+  startedAt         DateTime          @map("started_at") @db.DateTime(3)
+  expiresAt         DateTime?         @map("expires_at") @db.DateTime(3)
+  submittedAt       DateTime?         @map("submitted_at") @db.DateTime(3)
+  awardedMarks      Int?              @map("awarded_marks")
+  totalMarks        Int               @default(0) @map("total_marks")
+  percentage        Decimal?          @db.Decimal(5, 2)
+  passed            Boolean?
+  questionOrderJson String?           @map("question_order_json") @db.Text
+  idempotencyKey    String?           @map("idempotency_key") @db.VarChar(100)
+  createdAt         DateTime          @map("created_at") @db.DateTime(3)
+  updatedAt         DateTime          @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  quiz         Quiz         @relation(fields: [quizId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  course       Course       @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user         User         @relation("QuizAttemptUser", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  answers      QuizAnswer[]
+  certificate  Certificate?
+
+  @@unique([quizId, userId, attemptNumber])
+  @@unique([quizId, userId, idempotencyKey])
+  @@index([organisationId, quizId])
+  @@index([userId, quizId, status])
+  @@index([courseId])
+  @@map("ct_quiz_attempts")
+}
+
+model QuizAnswer {
+  id                    String   @id @db.VarChar(36)
+  organisationId        String   @map("organisation_id") @db.VarChar(36)
+  attemptId             String   @map("attempt_id") @db.VarChar(36)
+  questionId            String   @map("question_id") @db.VarChar(36)
+  selectedOptionIdsJson String?  @map("selected_option_ids_json") @db.Text
+  textAnswer            String?  @map("text_answer") @db.Text
+  isCorrect             Boolean? @map("is_correct")
+  awardedMarks          Int?     @map("awarded_marks")
+  requiresManualReview  Boolean  @default(false) @map("requires_manual_review")
+  answeredAt            DateTime @map("answered_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  attempt      QuizAttempt  @relation(fields: [attemptId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  question     QuizQuestion @relation(fields: [questionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([attemptId, questionId])
+  @@index([organisationId])
+  @@index([questionId])
+  @@map("ct_quiz_answers")
 }
 
 model TrainingSession {
@@ -785,17 +1113,74 @@ model Attendance {
 model Certificate {
   id                String   @id @db.VarChar(36)
   organisationId    String   @map("organisation_id") @db.VarChar(36)
-  bookingId         String   @unique @map("booking_id") @db.VarChar(36)
+  bookingId                 String?           @unique @map("booking_id") @db.VarChar(36)
   certificateNumber String   @unique @map("certificate_number") @db.VarChar(40)
   issuedAt          DateTime @map("issued_at") @db.DateTime(3)
   documentId        String?  @map("document_id") @db.VarChar(36)
+  userId                    String?           @map("user_id") @db.VarChar(36)
+  courseId                  String?           @map("course_id") @db.VarChar(36)
+  source                    CertificateSource @default(session)
+  sourceAttemptId           String?           @unique @map("source_attempt_id") @db.VarChar(36)
+  completedAt               DateTime?         @map("completed_at") @db.DateTime(3)
+  expiryDate                DateTime?         @map("expiry_date") @db.Date
+  verificationCode          String?           @unique @map("verification_code") @db.VarChar(64)
+  revokedAt                 DateTime?         @map("revoked_at") @db.DateTime(3)
+  revokedBy                 String?           @map("revoked_by") @db.VarChar(36)
+  revokeReason              String?           @map("revoke_reason") @db.VarChar(500)
+  supersededByCertificateId String?           @map("superseded_by_certificate_id") @db.VarChar(36)
+  supersededAt              DateTime?         @map("superseded_at") @db.DateTime(3)
 
   organisation Organisation    @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  booking      TrainingBooking @relation(fields: [bookingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  booking       TrainingBooking?      @relation(fields: [bookingId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   document     Document?       @relation(fields: [documentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user          User?                 @relation("CertificateUser", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  course        Course?               @relation(fields: [courseId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  sourceAttempt QuizAttempt?          @relation(fields: [sourceAttemptId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  revoker       User?                 @relation("CertificateRevoker", fields: [revokedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  supersededBy  Certificate?          @relation("CertificateSupersession", fields: [supersededByCertificateId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  supersedes    Certificate[]         @relation("CertificateSupersession")
+  reminders     CertificateReminder[]
 
   @@index([organisationId])
+  @@index([userId, courseId])
+  @@index([courseId])
+  @@index([organisationId, expiryDate])
+  @@index([revokedBy])
+  @@index([supersededByCertificateId])
   @@map("ct_certificates")
+}
+
+/// D1-MP6: one row per (certificate, recipient, reminder offset, expiry cycle). The UNIQUE key makes
+/// reminder delivery idempotent across retries, repeated runs and multiple job instances.
+model CertificateReminder {
+  id               String                          @id @db.VarChar(36)
+  organisationId   String                          @map("organisation_id") @db.VarChar(36)
+  certificateId    String                          @map("certificate_id") @db.VarChar(36)
+  recipientUserId  String                          @map("recipient_user_id") @db.VarChar(36)
+  recipientRole    CertificateReminderRecipient    @map("recipient_role")
+  offsetDays       Int                             @map("offset_days")
+  expiryDate        DateTime                        @map("expiry_date") @db.Date
+  dueDate              DateTime                        @map("due_date") @db.Date
+  notificationType String                          @map("notification_type") @db.VarChar(60)
+  status           CertificateReminderStatus       @default(processing)
+  inAppCreated     Boolean                         @default(false) @map("in_app_created")
+  emailStatus      CertificateReminderEmailStatus? @map("email_status")
+  attempts         Int                             @default(0)
+  lastError        String?                         @map("last_error") @db.VarChar(200)
+  lockedUntil      DateTime?                       @map("locked_until") @db.DateTime(3)
+  processedAt      DateTime?                       @map("processed_at") @db.DateTime(3)
+  createdAt        DateTime                        @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime                        @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  certificate  Certificate  @relation(fields: [certificateId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recipient    User         @relation("CertificateReminderRecipient", fields: [recipientUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([certificateId, recipientUserId, offsetDays, expiryDate])
+  @@index([status, lockedUntil])
+  @@index([organisationId])
+  @@index([recipientUserId])
+  @@map("ct_certificate_reminders")
 }
 
 model MessageThread {

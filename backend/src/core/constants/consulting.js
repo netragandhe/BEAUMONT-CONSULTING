@@ -75,6 +75,13 @@ const NOTIFICATION_TYPES = Object.freeze([
   'support.request_created',
   'support.reply_added',
   'support.status_changed',
+  // D1-MP6 certificate lifecycle and renewal reminders.
+  'training.certificate_issued',
+  'training.certificate_renewed',
+  'training.certificate_revoked',
+  'training.certificate_expiring',
+  'training.certificate_expired',
+  'training.renewal_overdue',
 ]);
 
 const SUPPORT_STATUSES = Object.freeze(['open', 'in_progress', 'resolved', 'closed']);

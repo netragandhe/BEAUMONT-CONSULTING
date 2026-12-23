@@ -39,16 +39,36 @@ function visibleBookingFilter(scope, principal, alias = 'b') {
   );
 }
 
-async function listCourses({ page, pageSize, status, category, search }, { activeOnly = false } = {}) {
+const COURSE_FROM = sql`ct_courses co
+  LEFT JOIN ct_course_categories cc ON cc.id = co.category_id`;
+const COURSE_SELECT = sql`co.*, cc.name AS category_name`;
+
+async function listCourses({ page, pageSize, status, category, categoryId, courseType, isMandatory, difficultyLevel, search }, { activeOnly = false } = {}) {
   let statusPart = empty;
-  if (activeOnly) statusPart = sql`status = 'active'`;
-  else if (status) statusPart = sql`status = ${status}`;
+  if (activeOnly) statusPart = sql`co.status = 'active'`;
+  else if (status) statusPart = sql`co.status = ${status}`;
+  let searchPart = empty;
+  if (search) {
+    const pattern = db.likeContains(search.toLowerCase());
+    searchPart = sql`(LOWER(co.title) LIKE ${pattern} ESCAPE '!' OR LOWER(COALESCE(co.code, '')) LIKE ${pattern} ESCAPE '!')`;
+  }
   const filter = db.and(
     statusPart,
-    category ? sql`category = ${category}` : empty,
-    search ? sql`LOWER(title) LIKE ${db.likeContains(search.toLowerCase())} ESCAPE '!'` : empty,
+    category ? sql`co.category = ${category}` : empty,
+    categoryId ? sql`co.category_id = ${categoryId}` : empty,
+    courseType ? sql`co.course_type = ${courseType}` : empty,
+    isMandatory === true ? sql`co.is_mandatory = TRUE` : empty,
+    isMandatory === false ? sql`co.is_mandatory = FALSE` : empty,
+    difficultyLevel ? sql`co.difficulty_level = ${difficultyLevel}` : empty,
+    searchPart,
   );
-  return db.paginate({ from: sql`ct_courses`, filter, orderBy: sql`title ASC` }, { page, pageSize });
+  return db.paginate({ select: COURSE_SELECT, from: COURSE_FROM, filter, orderBy: sql`co.title ASC` }, { page, pageSize });
+}
+
+function findCourseById(courseId, { activeOnly = false } = {}, c) {
+  return db.first(sql`SELECT ${COURSE_SELECT} FROM ${COURSE_FROM}
+    WHERE co.id = ${courseId}${activeOnly ? sql` AND co.status = 'active'` : empty}
+    LIMIT 1`, c);
 }
 
 const SESSION_FROM = sql`ct_training_sessions s
@@ -112,6 +132,7 @@ module.exports = {
   visibleSessionFilter,
   visibleBookingFilter,
   listCourses,
+  findCourseById,
   listSessions,
   findVisibleSession,
   listMaterials,

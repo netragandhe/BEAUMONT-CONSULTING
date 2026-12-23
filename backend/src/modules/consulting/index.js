@@ -46,6 +46,7 @@ const documentReviews = require('./document-reviews/document-review.routes');
 const actions = require('./actions/action.routes');
 const meetings = require('./meetings/meeting.routes');
 const training = require('./training/training.routes');
+const certificates = require('./certificates/certificate.routes');
 const messages = require('./messages/message.routes');
 const notifications = require('./notifications/notification.routes');
 const reports = require('./reports/report.routes');
@@ -96,6 +97,7 @@ function notifyOnDocumentVersion(req, res, next) {
 const router = express.Router();
 
 router.use('/auth', authRoutes);
+router.use('/verify', certificates.publicRouter);
 
 // ---- Staff area ---------------------------------------------------------------------------------
 const admin = express.Router();
@@ -224,6 +226,7 @@ admin.use(documentReviews.adminRouter);
 admin.use(actions.adminRouter);
 admin.use(meetings.adminRouter);
 admin.use(training.adminRouter);
+admin.use(certificates.adminRouter);
 admin.use(messages.adminRouter);
 admin.use(notifications.adminRouter);
 admin.use(reports.adminRouter);
@@ -280,6 +283,7 @@ client.use(documentReviews.clientRouter);
 client.use(actions.clientRouter);
 client.use(meetings.clientRouter);
 client.use(training.clientRouter);
+client.use(certificates.clientRouter);
 client.use(messages.clientRouter);
 client.use(notifications.clientRouter);
 client.use(reports.clientRouter);
