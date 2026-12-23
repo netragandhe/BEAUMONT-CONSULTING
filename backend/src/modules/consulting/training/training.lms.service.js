@@ -2,10 +2,13 @@
 
 const crypto = require('node:crypto');
 const db = require('../../../database/db');
+const jwt = require('jsonwebtoken');
+const env = require('../../../config/environment');
 const storage = require('../../../config/storage');
 const av = require('../../../config/antivirus');
 const AppError = require('../../../core/errors/AppError');
-const { hasPermission } = require('../../../core/middleware/authorize');
+const { hasPermission, buildScope, scopeIncludes } = require('../../../core/middleware/authorize');
+const { loadPrincipal } = require('../../../core/middleware/authenticate');
 const { audit } = require('../../../core/middleware/auditLogger');
 const { newId, nowSql, toDto, compact } = require('../../../core/utils');
 const documentRepo = require('../documents/document.repository');
@@ -14,6 +17,7 @@ const lmsRepo = require('./training.lms.repository');
 const certificateService = require('../certificates/certificate.service');
 const notificationService = require('../notifications/notification.service');
 const { validateQuestionOptions } = require('./training.lms.validation');
+const { parseByteRange } = require('./training.media');
 
 const CATEGORY_COLS = ['id', 'name', 'slug', 'description', 'sort_order', 'is_active', 'created_by', 'created_at', 'updated_at'];
 const MODULE_COLS = ['id', 'course_id', 'title', 'description', 'sort_order', 'is_published', 'is_active', 'created_by', 'updated_by', 'created_at', 'updated_at'];
@@ -372,6 +376,11 @@ async function createLesson(req, courseId, moduleId, body) {
 async function updateLesson(req, courseId, lessonId, body) {
   const existing = await db.findOne(lmsRepo.LESSONS, { id: lessonId, course_id: courseId });
   if (!existing) throw AppError.notFound();
+  // D1-MP9: a lesson may move only to another module of the same course.
+  if (body.moduleId !== undefined && body.moduleId !== existing.module_id) {
+    const target = await db.findOne(lmsRepo.MODULES, { id: body.moduleId, course_id: courseId });
+    if (!target) throw AppError.notFound('Module not found in this course');
+  }
   const nextContentType = body.contentType ?? existing.content_type;
   const nextExternalUrl = body.externalUrl !== undefined ? body.externalUrl : existing.external_url;
   if (nextContentType === 'external_link' && !nextExternalUrl) {
@@ -380,6 +389,7 @@ async function updateLesson(req, courseId, lessonId, body) {
   const patch = compact({
     title: body.title,
     description: body.description,
+    module_id: body.moduleId,
     content_type: body.contentType,
     text_content: body.textContent,
     external_url: body.externalUrl,
@@ -542,6 +552,10 @@ async function uploadLessonMaterial(req, courseId, lessonId, rawFile, body) {
 async function updateLessonMaterial(req, courseId, lessonId, materialId, body) {
   const existing = await db.findOne(lmsRepo.LESSON_MATERIALS, { id: materialId, lesson_id: lessonId, course_id: courseId });
   if (!existing) throw AppError.notFound();
+  // D1-MP9: a document-backed (private) material must never carry a public URL.
+  if (existing.document_id && body.externalUrl) {
+    throw AppError.validation([{ field: 'body.externalUrl', message: 'A document-backed material cannot have an externalUrl' }]);
+  }
   const patch = compact({
     title: body.title,
     description: body.description,
@@ -565,7 +579,7 @@ async function updateLessonMaterial(req, courseId, lessonId, materialId, body) {
   return materialToApi(rows.find((r) => r.id === materialId));
 }
 
-async function prepareLessonMaterialDownload(req, courseId, lessonId, materialId, { isClient = false } = {}) {
+async function prepareLessonMaterialDownload(req, courseId, lessonId, materialId, { isClient = false, rangeHeader = null, source = 'lesson_material' } = {}) {
   const mat = await lmsRepo.findLessonMaterialForAccess(req.scope, { courseId, lessonId, materialId, isClient });
   if (!mat || !mat.document_id || !mat.current_version_id) throw AppError.notFound();
 
@@ -595,21 +609,36 @@ async function prepareLessonMaterialDownload(req, courseId, lessonId, materialId
     }
   }
 
-  const stream = await storage.openReadStream(version.storage_key, mat.organisation_id);
-  await audit(req, {
-    action: 'document.downloaded',
-    organisationId: mat.organisation_id,
-    entityType: 'document',
-    entityId: mat.document_id,
-    metadata: { versionId: version.id, source: 'lesson_material', materialId },
-  });
+  // D1-MP9: optional single byte range for media playback (206). An unsatisfiable range never opens storage.
+  const totalSize = Number(version.size_bytes);
+  const range = parseByteRange(rangeHeader, totalSize);
+  if (range && range.unsatisfiable) {
+    return { rangeNotSatisfiable: true, sizeBytes: totalSize };
+  }
+
+  const stream = await storage.openReadStream(
+    version.storage_key,
+    mat.organisation_id,
+    range ? { start: range.start, end: range.end } : undefined,
+  );
+  // One audit entry per download or playback: a full request, or the first byte range of a ranged one.
+  if (!range || range.start === 0) {
+    await audit(req, {
+      action: 'document.downloaded',
+      organisationId: mat.organisation_id,
+      entityType: 'document',
+      entityId: mat.document_id,
+      metadata: { versionId: version.id, source, materialId },
+    });
+  }
   return {
     stream,
     filename: version.original_filename,
     mimeType: version.mime_type,
-    sizeBytes: Number(version.size_bytes),
+    sizeBytes: totalSize,
     sha256Checksum: version.sha256_checksum,
     versionNumber: version.version_number,
+    range: range || null,
   };
 }
 
@@ -1292,6 +1321,292 @@ async function listAdminQuizAttempts(scope, quizId, query) {
   };
 }
 
+// ---- D1-MP9: safe deletion ---------------------------------------------------------------------
+// Deletion is refused (409) while anything still depends on the row, so no learner record is lost.
+
+async function deleteModule(req, courseId, moduleId) {
+  await db.transaction(async (trx) => {
+    const mod = await db.findOne(lmsRepo.MODULES, { id: moduleId, course_id: courseId }, trx, { forUpdate: true });
+    if (!mod) throw AppError.notFound();
+    const lessons = await db.count(lmsRepo.LESSONS, { module_id: moduleId }, trx);
+    if (lessons > 0) throw AppError.conflict('Move or delete the lessons in this module before deleting it');
+    await db.remove(lmsRepo.MODULES, { id: moduleId, course_id: courseId }, trx);
+    await audit(req, {
+      action: 'training.module_deleted',
+      entityType: 'course_module',
+      entityId: moduleId,
+      metadata: { courseId },
+    }, trx);
+  });
+  return { id: moduleId, deleted: true };
+}
+
+async function deleteLesson(req, courseId, lessonId) {
+  await db.transaction(async (trx) => {
+    const lesson = await db.findOne(lmsRepo.LESSONS, { id: lessonId, course_id: courseId }, trx, { forUpdate: true });
+    if (!lesson) throw AppError.notFound();
+    const materials = await db.count(lmsRepo.LESSON_MATERIALS, { lesson_id: lessonId }, trx);
+    if (materials > 0) throw AppError.conflict('Remove the materials of this lesson before deleting it');
+    const quizzes = await db.count(lmsRepo.QUIZZES, { lesson_id: lessonId }, trx);
+    if (quizzes > 0) throw AppError.conflict('Detach or delete the quizzes linked to this lesson before deleting it');
+    await db.remove(lmsRepo.LESSONS, { id: lessonId, course_id: courseId }, trx);
+    await audit(req, {
+      action: 'training.lesson_deleted',
+      entityType: 'course_lesson',
+      entityId: lessonId,
+      metadata: { courseId, moduleId: lesson.module_id },
+    }, trx);
+  });
+  return { id: lessonId, deleted: true };
+}
+
+/** Removes the lesson link only. A linked document stays in the document store, untouched. */
+async function deleteLessonMaterial(req, courseId, lessonId, materialId) {
+  await db.transaction(async (trx) => {
+    const mat = await db.findOne(lmsRepo.LESSON_MATERIALS, { id: materialId, lesson_id: lessonId, course_id: courseId }, trx, { forUpdate: true });
+    if (!mat) throw AppError.notFound();
+    if (mat.organisation_id && !scopeIncludes(req.scope, mat.organisation_id)) throw AppError.notFound();
+    await db.remove(lmsRepo.LESSON_MATERIALS, { id: materialId, lesson_id: lessonId, course_id: courseId }, trx);
+    await audit(req, {
+      action: 'training.lesson_material_removed',
+      organisationId: mat.organisation_id,
+      entityType: 'lesson_material',
+      entityId: materialId,
+      metadata: { courseId, lessonId, documentId: mat.document_id, documentKept: Boolean(mat.document_id) },
+    }, trx);
+  });
+  return { id: materialId, deleted: true };
+}
+
+async function deleteQuiz(req, quizId) {
+  await db.transaction(async (trx) => {
+    const quiz = await db.findOne(lmsRepo.QUIZZES, { id: quizId }, trx, { forUpdate: true });
+    if (!quiz) throw AppError.notFound();
+    const attempts = await db.count(lmsRepo.ATTEMPTS, { quiz_id: quizId }, trx);
+    if (attempts > 0) throw AppError.conflict('This quiz has learner attempts; archive it instead of deleting it');
+    const questions = await db.findMany(lmsRepo.QUESTIONS, { quiz_id: quizId }, trx, { columns: ['id'] });
+    if (questions.length) {
+      await db.execute(db.sql`DELETE FROM ct_quiz_question_options WHERE ${db.inList('question_id', questions.map((q) => q.id))}`, trx);
+      await db.remove(lmsRepo.QUESTIONS, { quiz_id: quizId }, trx);
+    }
+    await db.remove(lmsRepo.QUIZZES, { id: quizId }, trx);
+    await audit(req, {
+      action: 'training.quiz_deleted',
+      entityType: 'quiz',
+      entityId: quizId,
+      metadata: { courseId: quiz.course_id, questionCount: questions.length },
+    }, trx);
+  });
+  return { id: quizId, deleted: true };
+}
+
+async function deleteQuestion(req, quizId, questionId) {
+  await db.transaction(async (trx) => {
+    const question = await db.findOne(lmsRepo.QUESTIONS, { id: questionId, quiz_id: quizId }, trx, { forUpdate: true });
+    if (!question) throw AppError.notFound();
+    const answers = await db.count(lmsRepo.ANSWERS, { question_id: questionId }, trx);
+    if (answers > 0) throw AppError.conflict('Learners have answered this question; deactivate it instead of deleting it');
+    const inProgress = await db.count(lmsRepo.ATTEMPTS, { quiz_id: quizId, status: 'in_progress' }, trx);
+    if (inProgress > 0) throw AppError.conflict('Learners are taking this quiz now; deactivate the question instead of deleting it');
+    await db.remove(lmsRepo.OPTIONS, { question_id: questionId }, trx);
+    await db.remove(lmsRepo.QUESTIONS, { id: questionId, quiz_id: quizId }, trx);
+    await audit(req, {
+      action: 'training.quiz_question_deleted',
+      entityType: 'quiz_question',
+      entityId: questionId,
+      metadata: { quizId },
+    }, trx);
+  });
+  return { id: questionId, deleted: true };
+}
+
+// ---- D1-MP9: manual grading of short-answer questions ------------------------------------------
+
+function staffAttemptToApi(row) {
+  return {
+    id: row.id,
+    organisationId: row.organisation_id,
+    quizId: row.quiz_id,
+    courseId: row.course_id,
+    userId: row.user_id,
+    attemptNumber: Number(row.attempt_number),
+    status: row.status,
+    submittedAt: row.submitted_at ? toDto({ x_at: row.submitted_at }, ['x_at']).xAt : null,
+    awardedMarks: row.awarded_marks == null ? null : Number(row.awarded_marks),
+    totalMarks: Number(row.total_marks ?? 0),
+    percentage: row.percentage == null ? null : Number(row.percentage),
+    passed: row.passed == null ? null : Boolean(row.passed),
+  };
+}
+
+/**
+ * Grade every manual-review answer of one attempt, then finalise the score on the server.
+ * Auto-graded answers keep the marks given at submission. A passing course-level attempt
+ * issues the e-learning certificate exactly as an auto-graded pass does.
+ */
+async function gradeAttempt(req, attemptId, body) {
+  let updated = null;
+  let pendingEmails = [];
+
+  await db.transaction(async (trx) => {
+    const attempt = await lmsRepo.findAttemptForStaff(req.scope, attemptId, trx, { forUpdate: true });
+    if (!attempt) throw AppError.notFound();
+    if (attempt.status !== 'pending_manual_review') {
+      throw AppError.conflict('Only attempts awaiting manual review can be graded');
+    }
+    const quiz = await db.findOne(lmsRepo.QUIZZES, { id: attempt.quiz_id }, trx);
+    if (!quiz) throw AppError.notFound();
+
+    const answers = await lmsRepo.listAnswersForAttempt(attempt.id, attempt.organisation_id, trx);
+    const manualByQ = new Map(answers.filter((a) => Boolean(a.requires_manual_review)).map((a) => [a.question_id, a]));
+    const questionRows = manualByQ.size
+      ? await db.query(db.sql`SELECT id, marks FROM ct_quiz_questions WHERE ${db.inList('id', [...manualByQ.keys()])}`, trx)
+      : [];
+    const maxByQ = new Map(questionRows.map((q) => [q.id, Number(q.marks)]));
+
+    const issues = [];
+    const gradeByQ = new Map();
+    for (const g of body.grades) {
+      if (gradeByQ.has(g.questionId)) {
+        issues.push({ field: 'body.grades', message: `Duplicate grade for question ${g.questionId}` });
+      } else if (!manualByQ.has(g.questionId)) {
+        issues.push({ field: 'body.grades', message: `Question ${g.questionId} does not need manual grading in this attempt` });
+      } else if (g.awardedMarks > (maxByQ.get(g.questionId) ?? 0)) {
+        issues.push({ field: 'body.grades', message: `awardedMarks for question ${g.questionId} cannot exceed ${maxByQ.get(g.questionId) ?? 0}` });
+      }
+      gradeByQ.set(g.questionId, g.awardedMarks);
+    }
+    for (const questionId of manualByQ.keys()) {
+      if (!gradeByQ.has(questionId)) issues.push({ field: 'body.grades', message: `Missing grade for question ${questionId}` });
+    }
+    if (issues.length) throw AppError.validation(issues);
+
+    for (const [questionId, awarded] of gradeByQ) {
+      const max = maxByQ.get(questionId) ?? 0;
+      await db.update(lmsRepo.ANSWERS, { id: manualByQ.get(questionId).id }, {
+        awarded_marks: awarded,
+        is_correct: max > 0 && awarded === max,
+      }, trx);
+    }
+
+    const awardedMarks = answers.reduce(
+      (sum, a) => sum + (gradeByQ.has(a.question_id) ? gradeByQ.get(a.question_id) : Number(a.awarded_marks ?? 0)),
+      0,
+    );
+    const totalMarks = Number(attempt.total_marks ?? 0);
+    const percentage = totalMarks > 0 ? Math.round((awardedMarks / totalMarks) * 10000) / 100 : 0;
+    const passed = percentage >= Number(quiz.passing_percentage);
+
+    const changed = await db.update(lmsRepo.ATTEMPTS, { id: attempt.id, status: 'pending_manual_review' }, {
+      status: 'submitted',
+      awarded_marks: awardedMarks,
+      percentage,
+      passed,
+      updated_at: nowSql(),
+    }, trx);
+    if (!changed) throw AppError.conflict('This attempt has already been graded');
+
+    await audit(req, {
+      action: 'training.quiz_attempt_graded',
+      organisationId: attempt.organisation_id,
+      entityType: 'quiz_attempt',
+      entityId: attempt.id,
+      metadata: { quizId: quiz.id, gradedQuestions: gradeByQ.size, passed },
+    }, trx);
+
+    if (passed) {
+      const course = await db.findOne('ct_courses', { id: quiz.course_id }, trx);
+      const issuance = await certificateService.issueFromPassedAttempt(trx, req, {
+        attempt: { ...attempt, passed },
+        quiz,
+        course,
+      });
+      pendingEmails = issuance.pendingEmails || [];
+    }
+
+    updated = await db.findOne(lmsRepo.ATTEMPTS, { id: attempt.id }, trx);
+  });
+
+  await notificationService.dispatchEmails(pendingEmails);
+  return staffAttemptToApi(updated);
+}
+
+// ---- D1-MP9: protected playback of private lesson materials -----------------------------------
+// A media element cannot send the Authorization header, so a learner exchanges their session for a
+// short-lived token bound to one material. The token is re-checked against live access on every use,
+// and the stream supports byte ranges. Storage keys and paths are never exposed.
+
+const PLAYBACK_AUDIENCE = 'beaumont-lms-playback';
+const PLAYBACK_TOKEN_TYPE = 'lms_playback';
+
+function playbackTtlSeconds() {
+  const raw = Number(process.env.LMS_PLAYBACK_TOKEN_TTL_SECONDS);
+  if (!Number.isInteger(raw)) return 300;
+  return Math.min(3600, Math.max(60, raw));
+}
+
+async function issuePlaybackToken(req, courseId, lessonId, materialId) {
+  const mat = await lmsRepo.findLessonMaterialForAccess(req.scope, { courseId, lessonId, materialId, isClient: true });
+  if (!mat || !mat.document_id || !mat.current_version_id) throw AppError.notFound();
+
+  const ttl = playbackTtlSeconds();
+  const token = jwt.sign({
+    typ: PLAYBACK_TOKEN_TYPE,
+    tv: req.principal.tokenVersion,
+    org: req.principal.organisationId,
+    cid: courseId,
+    lid: lessonId,
+    mid: materialId,
+  }, env.jwt.secret, {
+    algorithm: 'HS256',
+    audience: PLAYBACK_AUDIENCE,
+    subject: req.principal.id,
+    expiresIn: ttl,
+  });
+
+  await audit(req, {
+    action: 'training.material_playback_issued',
+    organisationId: mat.organisation_id,
+    entityType: 'lesson_material',
+    entityId: materialId,
+    metadata: { courseId, lessonId, ttlSeconds: ttl },
+  });
+
+  return {
+    url: `/api/consulting/playback/${token}`,
+    expiresInSeconds: ttl,
+    expiresAt: new Date(Date.now() + ttl * 1000).toISOString(),
+  };
+}
+
+async function preparePlayback(req, token) {
+  const invalid = () => AppError.unauthenticated('Invalid or expired playback link');
+  let claims;
+  try {
+    claims = jwt.verify(token, env.jwt.secret, { algorithms: ['HS256'], audience: PLAYBACK_AUDIENCE });
+  } catch {
+    throw invalid();
+  }
+  if (claims.typ !== PLAYBACK_TOKEN_TYPE || !claims.sub || !claims.org || !claims.cid || !claims.lid || !claims.mid) {
+    throw invalid();
+  }
+
+  // The learner must still be active, in the same organisation, unchanged session version, still permitted.
+  const principal = await loadPrincipal(claims.sub);
+  if (!principal || principal.userType !== 'client' || principal.tokenVersion !== claims.tv
+    || principal.organisationId !== claims.org || !hasPermission(principal, 'client.training.read')) {
+    throw invalid();
+  }
+  req.principal = principal;
+  req.scope = await buildScope(principal);
+
+  return prepareLessonMaterialDownload(req, claims.cid, claims.lid, claims.mid, {
+    isClient: true,
+    rangeHeader: req.get('range'),
+    source: 'lesson_material_playback',
+  });
+}
+
 module.exports = {
   listCategories,
   createCategory,
@@ -1321,4 +1636,13 @@ module.exports = {
   submitAttempt,
   listClientQuizAttempts,
   listAdminQuizAttempts,
+  deleteModule,
+  deleteLesson,
+  deleteLessonMaterial,
+  deleteQuiz,
+  deleteQuestion,
+  gradeAttempt,
+  issuePlaybackToken,
+  preparePlayback,
+  PLAYBACK_AUDIENCE,
 };

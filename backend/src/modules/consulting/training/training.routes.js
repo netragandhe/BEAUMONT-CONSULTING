@@ -11,34 +11,62 @@ const lmsV = require('./training.lms.validation');
 const service = require('./training.service');
 const lmsService = require('./training.lms.service');
 
+/**
+ * Stream a prepared lesson material. Supports one HTTP byte range (206) for media playback;
+ * an unsatisfiable range gets 416 without opening storage. Without a Range header the response
+ * is the same full download as before, plus "Accept-Ranges: bytes".
+ */
+function streamPreparedMaterial(res, next, file, { extraHeaders = {} } = {}) {
+  if (file.rangeNotSatisfiable) {
+    res.set({
+      'Content-Range': `bytes */${file.sizeBytes}`,
+      'Accept-Ranges': 'bytes',
+      'Cache-Control': 'private, no-store',
+      ...extraHeaders,
+    });
+    return res.status(416).end();
+  }
+  const cleanupStream = () => {
+    if (file?.stream && !file.stream.destroyed) file.stream.destroy();
+  };
+  const length = file.range ? file.range.end - file.range.start + 1 : file.sizeBytes;
+  res.set({
+    'Content-Type': file.mimeType,
+    'Content-Length': String(length),
+    'Content-Disposition': storage.buildContentDisposition(file.filename),
+    'Accept-Ranges': 'bytes',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cache-Control': 'private, no-store',
+    'X-Document-Version': String(file.versionNumber),
+    ETag: `"${file.sha256Checksum}"`,
+    ...extraHeaders,
+  });
+  if (file.range) {
+    res.status(206);
+    res.set('Content-Range', `bytes ${file.range.start}-${file.range.end}/${file.sizeBytes}`);
+  }
+  res.once('close', () => {
+    if (!res.writableEnded) cleanupStream();
+  });
+  res.once('error', cleanupStream);
+  file.stream.once('error', (err) => {
+    cleanupStream();
+    if (!res.headersSent) return next(err);
+    if (!res.destroyed) res.destroy();
+    return undefined;
+  });
+  return file.stream.pipe(res);
+}
+
 async function sendMaterialDownload(req, res, next, { courseId, lessonId, materialId, isClient }) {
   let file;
   try {
-    file = await lmsService.prepareLessonMaterialDownload(req, courseId, lessonId, materialId, { isClient });
-    const cleanupStream = () => {
-      if (file?.stream && !file.stream.destroyed) file.stream.destroy();
-    };
-    res.set({
-      'Content-Type': file.mimeType,
-      'Content-Length': String(file.sizeBytes),
-      'Content-Disposition': storage.buildContentDisposition(file.filename),
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
-      'Cache-Control': 'private, no-store',
-      'X-Document-Version': String(file.versionNumber),
-      ETag: `"${file.sha256Checksum}"`,
+    file = await lmsService.prepareLessonMaterialDownload(req, courseId, lessonId, materialId, {
+      isClient,
+      rangeHeader: req.get('range'),
     });
-    res.once('close', () => {
-      if (!res.writableEnded) cleanupStream();
-    });
-    res.once('error', cleanupStream);
-    file.stream.once('error', (err) => {
-      cleanupStream();
-      if (!res.headersSent) return next(err);
-      if (!res.destroyed) res.destroy();
-      return undefined;
-    });
-    return file.stream.pipe(res);
+    return streamPreparedMaterial(res, next, file);
   } catch (err) {
     if (file?.stream && !file.stream.destroyed) file.stream.destroy();
     return next(err);
@@ -177,6 +205,34 @@ adminRouter.get('/quizzes/:quizId/attempts', requirePermission('training.complia
   res.json(await lmsService.listAdminQuizAttempts(req.scope, req.valid.params.quizId, req.valid.query));
 });
 
+// ---- D1-MP9: safe deletion and manual grading ---------------------------------------------------
+// Deletes are refused with 409 while learner data or child rows still depend on the item.
+adminRouter.delete('/courses/:courseId/modules/:moduleId', requirePermission('training.course.manage'), validate({ params: lmsV.courseModuleParams }), async (req, res) => {
+  res.json({ data: await lmsService.deleteModule(req, req.valid.params.courseId, req.valid.params.moduleId) });
+});
+
+adminRouter.delete('/courses/:courseId/lessons/:lessonId', requirePermission('training.course.manage'), validate({ params: lmsV.courseLessonParams }), async (req, res) => {
+  res.json({ data: await lmsService.deleteLesson(req, req.valid.params.courseId, req.valid.params.lessonId) });
+});
+
+adminRouter.delete('/courses/:courseId/lessons/:lessonId/materials/:materialId', requirePermission('training.course.manage'), validate({ params: lmsV.courseMaterialParams }), async (req, res) => {
+  res.json({ data: await lmsService.deleteLessonMaterial(req, req.valid.params.courseId, req.valid.params.lessonId, req.valid.params.materialId) });
+});
+
+adminRouter.delete('/quizzes/:quizId', requirePermission('training.course.manage'), validate({ params: lmsV.quizIdParam }), async (req, res) => {
+  res.json({ data: await lmsService.deleteQuiz(req, req.valid.params.quizId) });
+});
+
+adminRouter.delete('/quizzes/:quizId/questions/:questionId', requirePermission('training.course.manage'), validate({ params: lmsV.quizQuestionParams }), async (req, res) => {
+  res.json({ data: await lmsService.deleteQuestion(req, req.valid.params.quizId, req.valid.params.questionId) });
+});
+
+// Grading can issue a certificate, so it uses the existing certificate-issuing permission
+// (super_admin, admin, trainer); staff outside the attempt's organisation scope get 404.
+adminRouter.post('/quiz-attempts/:attemptId/grade', requirePermission('training.certificate.issue'), validate({ params: lmsV.attemptIdParam, body: lmsV.gradeAttempt }), async (req, res) => {
+  res.json({ data: await lmsService.gradeAttempt(req, req.valid.params.attemptId, req.valid.body) });
+});
+
 adminRouter.get('/training-sessions', requirePermission('training.session.read'), validate({ query: v.listSessionsAdmin }), async (req, res) => {
   res.json(await service.listSessions(req.scope, req.principal, req.valid.query));
 });
@@ -273,6 +329,13 @@ clientRouter.get('/training/courses/:courseId/lessons/:lessonId/materials/:mater
   sendMaterialDownload(req, res, next, { ...req.valid.params, isClient: true })
 ));
 
+// D1-MP9: short-lived playback link for a private material (media elements cannot send the bearer token).
+clientRouter.post('/training/courses/:courseId/lessons/:lessonId/materials/:materialId/playback-token', requirePermission('client.training.read'), validate({ params: lmsV.courseMaterialParams }), async (req, res) => {
+  res.status(201).json({
+    data: await lmsService.issuePlaybackToken(req, req.valid.params.courseId, req.valid.params.lessonId, req.valid.params.materialId),
+  });
+});
+
 clientRouter.get('/training/courses/:courseId/quizzes', requirePermission('client.training.read'), validate({ params: v.courseIdParam }), async (req, res) => {
   res.json({ data: await lmsService.listQuizzes(req.valid.params.courseId, { activeOnly: true }) });
 });
@@ -323,4 +386,21 @@ clientRouter.get('/training/certificates', requirePermission('client.training.re
   res.json({ data: await service.listClientCertificates(req.scope) });
 });
 
-module.exports = { adminRouter, clientRouter };
+// ---- D1-MP9 playback: mounted at /api/consulting/playback (no session header) -----------------
+// The path token is the credential: short-lived, bound to one learner and one material, and
+// re-checked against live access on every request.
+const playbackRouter = express.Router();
+
+playbackRouter.get('/:token', validate({ params: lmsV.playbackTokenParam }), async (req, res, next) => {
+  let file;
+  try {
+    file = await lmsService.preparePlayback(req, req.valid.params.token);
+    // Attachment disposition, as for every document download; media elements still play it.
+    return streamPreparedMaterial(res, next, file, { extraHeaders: { 'Referrer-Policy': 'no-referrer' } });
+  } catch (err) {
+    if (file?.stream && !file.stream.destroyed) file.stream.destroy();
+    return next(err);
+  }
+});
+
+module.exports = { adminRouter, clientRouter, playbackRouter };
