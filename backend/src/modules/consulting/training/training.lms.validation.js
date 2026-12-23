@@ -17,13 +17,16 @@ const COURSE_DIFFICULTIES = Object.freeze([
   'all_levels',
 ]);
 
-const LESSON_CONTENT_TYPES = Object.freeze([
+const MATERIAL_TYPES = Object.freeze([
   'video',
   'pdf',
   'document',
   'text',
   'external_link',
 ]);
+
+// D1-MP9: "quiz" is a lesson type only (a quiz attached to a lesson); it is not a file material type.
+const LESSON_CONTENT_TYPES = Object.freeze([...MATERIAL_TYPES, 'quiz']);
 
 const QUIZ_STATUSES = Object.freeze(['draft', 'active', 'archived']);
 const QUIZ_QUESTION_TYPES = Object.freeze([
@@ -147,6 +150,7 @@ const updateLesson = z
   .object({
     title: trimmed(200).optional(),
     description: optionalText(5000),
+    moduleId: uuid.optional(),
     contentType: z.enum(LESSON_CONTENT_TYPES).optional(),
     textContent: z.string().max(100000).nullable().optional(),
     externalUrl: optionalExternalUrl,
@@ -166,7 +170,7 @@ const reorderLessons = z
 
 const linkLessonMaterial = z
   .object({
-    materialType: z.enum(LESSON_CONTENT_TYPES),
+    materialType: z.enum(MATERIAL_TYPES),
     title: trimmed(200),
     description: optionalText(2000),
     documentId: uuid.nullable().optional(),
@@ -178,6 +182,10 @@ const linkLessonMaterial = z
   .refine(
     (v) => Boolean(v.documentId) || Boolean(v.externalUrl) || v.materialType === 'text',
     'Provide documentId for file materials, externalUrl for external_link/video materials, or use materialType text',
+  )
+  .refine(
+    (v) => !(v.documentId && v.externalUrl),
+    { message: 'A material cannot have both documentId and externalUrl', path: ['externalUrl'] },
   );
 
 const uploadLessonMaterialFields = z
@@ -198,7 +206,7 @@ const updateLessonMaterial = z
   .object({
     title: trimmed(200).optional(),
     description: optionalText(2000),
-    materialType: z.enum(LESSON_CONTENT_TYPES).optional(),
+    materialType: z.enum(MATERIAL_TYPES).optional(),
     externalUrl: optionalExternalUrl,
     sortOrder: z.number().int().min(0).max(10000).optional(),
     isActive: z.boolean().optional(),
@@ -354,10 +362,26 @@ const listMyAttempts = z
   })
   .strict();
 
+// D1-MP9: grade the short-answer (manual review) questions of one attempt.
+const gradeAttempt = z
+  .object({
+    grades: z.array(
+      z.object({
+        questionId: uuid,
+        awardedMarks: z.number().int().min(0).max(10000),
+      }).strict(),
+    ).min(1).max(500),
+  })
+  .strict();
+
+// D1-MP9: short-lived playback token issued to a learner for one permitted material.
+const playbackTokenParam = z.object({ token: z.string().min(20).max(4000) }).strict();
+
 module.exports = {
   COURSE_TYPES,
   COURSE_DIFFICULTIES,
   LESSON_CONTENT_TYPES,
+  MATERIAL_TYPES,
   QUIZ_STATUSES,
   QUIZ_QUESTION_TYPES,
   QUIZ_ATTEMPT_STATUSES,
@@ -393,4 +417,6 @@ module.exports = {
   submitAttempt,
   listAdminAttempts,
   listMyAttempts,
+  gradeAttempt,
+  playbackTokenParam,
 };

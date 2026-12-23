@@ -173,6 +173,7 @@ enum LessonContentType {
   document
   text
   external_link
+  quiz
 }
 
 enum QuizStatus {

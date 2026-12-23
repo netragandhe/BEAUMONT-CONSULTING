@@ -167,6 +167,14 @@ function listAnswersForAttempt(attemptId, organisationId, c) {
     WHERE attempt_id = ${attemptId} AND organisation_id = ${organisationId}`, c);
 }
 
+// D1-MP9: one attempt inside the staff member's organisation scope (out-of-scope reads as not found).
+function findAttemptForStaff(scope, attemptId, c, { forUpdate = false } = {}) {
+  return db.first(sql`
+    SELECT * FROM ct_quiz_attempts
+    WHERE id = ${attemptId} AND ${orgScope(scope, 'organisation_id')}
+    LIMIT 1${forUpdate ? sql` FOR UPDATE` : empty}`, c);
+}
+
 function listAdminAttempts(scope, { page, pageSize, quizId, organisationId, userId, status }) {
   const filter = db.and(
     orgScope(scope, 'a.organisation_id'),
@@ -228,6 +236,7 @@ module.exports = {
   countAttemptsForUserQuiz,
   maxAttemptNumber,
   listAnswersForAttempt,
+  findAttemptForStaff,
   listAdminAttempts,
   listClientAttempts,
 };

@@ -98,6 +98,7 @@ const router = express.Router();
 
 router.use('/auth', authRoutes);
 router.use('/verify', certificates.publicRouter);
+router.use('/playback', training.playbackRouter);
 
 // ---- Staff area ---------------------------------------------------------------------------------
 const admin = express.Router();

@@ -397,6 +397,30 @@ Question types: `single_choice`, `multiple_choice`, `true_false`, `short_answer`
 | Client | `GET /client/training/quizzes/:quizId/attempts` | `client.training.self.read` | Caller's own attempt history (preserved even if course/quiz archived) |
 | Client | `GET /client/training/my-quiz-attempts` | `client.training.self.read` | Paginated history across all caller attempts |
 
+## LMS Structure, Safe Deletion, Manual Grading & Protected Playback (D1-MP9)
+
+Builds on the D1-MP5 LMS. Uses existing permissions only (no change to `ROLE_PERMISSIONS.md`). All responses keep the existing D1-MP5 shapes; the items below are additions.
+
+**Lesson types:** `contentType` accepts `video`, `pdf`, `document`, `text`, `external_link` and, new in D1-MP9, `quiz` (a lesson whose content is a quiz linked through `lessonId`). `quiz` is **not** a material type: `materialType` on material link/update stays `video|pdf|document|text|external_link` (`422` otherwise).
+
+**Material URL rule:** a material cannot carry both `documentId` and `externalUrl` (`422`), and a document-backed (private) material can never be given an `externalUrl` later (`422`). Private files are only reachable through the authenticated download or a playback token.
+
+| Area | Method & path | Permission | Notes |
+|---|---|---|---|
+| Staff | `PATCH /admin/courses/:courseId/lessons/:lessonId` | `training.course.manage` | Now also accepts `moduleId` to move the lesson to another module **of the same course** (`404` for a module of another course) |
+| Staff | `DELETE /admin/courses/:courseId/modules/:moduleId` | `training.course.manage` | `409` while the module has lessons → `200 { data: { id, deleted: true } }` |
+| Staff | `DELETE /admin/courses/:courseId/lessons/:lessonId` | `training.course.manage` | `409` while the lesson has materials or linked quizzes |
+| Staff | `DELETE /admin/courses/:courseId/lessons/:lessonId/materials/:materialId` | `training.course.manage` | Removes the lesson link only; a linked document is kept in the document store |
+| Staff | `DELETE /admin/quizzes/:quizId` | `training.course.manage` | `409` once any learner attempt exists (archive instead); otherwise deletes the quiz with its questions and options |
+| Staff | `DELETE /admin/quizzes/:quizId/questions/:questionId` | `training.course.manage` | `409` if learners answered it or an attempt is in progress (deactivate instead) |
+| Staff | `POST /admin/quiz-attempts/:attemptId/grade` | `training.certificate.issue` (super_admin, admin, trainer) | `{ grades: [{ questionId, awardedMarks }] }` for every `short_answer` answer of an attempt in `pending_manual_review`. `422` for missing, duplicate, unknown or auto-graded questions, or marks above the question's maximum. `404` outside the caller's organisation scope; `409` if not awaiting review (grading is final). Returns `{ id, organisationId, quizId, courseId, userId, attemptNumber, status: "submitted", submittedAt, awardedMarks, totalMarks, percentage, passed }`. A passing course-level attempt issues the e-learning certificate exactly like an auto-graded pass |
+| Client | `POST /client/training/courses/:courseId/lessons/:lessonId/materials/:materialId/playback-token` | `client.training.read` | Same access rules as the client download (`404` otherwise). → `201 { data: { url: "/api/consulting/playback/<token>", expiresInSeconds, expiresAt } }` |
+| Public (token) | `GET /api/consulting/playback/:token` | the token | Streams the material. No `Authorization` header needed (for `<video>`/`<audio>`/viewers). Token: HS256, audience `beaumont-lms-playback`, bound to one learner, organisation and material, lifetime `LMS_PLAYBACK_TOKEN_TTL_SECONDS` (default 300, 60–3600). Re-checked on every request: user active, same organisation, unchanged session version (logout/password change revokes it), permission held, lesson/module/course still published, document still shared. Invalid/expired/tampered → `401`; malformed → `422`; access lost → `404`. Session tokens are not accepted here, and playback tokens are not accepted as sessions |
+
+**Byte ranges (both the authenticated material downloads and playback):** responses include `Accept-Ranges: bytes`. A single `Range: bytes=a-b`, `bytes=a-` or `bytes=-n` returns `206` with `Content-Range: bytes a-b/size`. A range starting beyond the end returns `416` with `Content-Range: bytes */size`. Multiple ranges, other units or invalid ranges are ignored (full `200`). Without a `Range` header the response is unchanged. Headers stay `attachment`, `nosniff`, `sandbox` CSP and `private, no-store`; playback adds `Referrer-Policy: no-referrer`. One `document.downloaded` audit entry is written per full request or per first range (`start = 0`), not for every seek.
+
+**Video upload:** the document pipeline accepts document types only (no `mp4`/`webm`). Video lessons can use `external_link`/`video` materials with an external URL, or private files once video types are approved for the document store (Developer 3 / security decision). Playback and byte ranges already work for any private file type.
+
 ## Certificates, Expiry & Renewal Reminders (D1-MP6)
 
 Permissions use existing roles only (no change to `ROLE_PERMISSIONS.md` permissions). Dates are UTC `YYYY-MM-DD`. Timestamps are UTC ISO strings.
