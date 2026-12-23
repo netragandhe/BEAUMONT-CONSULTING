@@ -544,5 +544,6 @@ module.exports = {
   cancelPendingReminders,
   CERT_SELECT,
   CERT_FROM,
+  STATUS_CASE,
   certificateToApi,
 };
