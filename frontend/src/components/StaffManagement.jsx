@@ -181,7 +181,7 @@ export default function StaffManagement({ token, currentUser, canManage }) {
                   <th scope="col">Job title</th>
                   <th scope="col">Status</th>
                   <th scope="col">Last login</th>
-                  {canManage && <th scope="col"><span className="visually-hidden">Actions</span></th>}
+                  {canManage && <th scope="col">Actions</th>}
                 </tr>
               </thead>
               <tbody>
