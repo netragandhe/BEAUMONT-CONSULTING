@@ -31,7 +31,11 @@ import {
   SessionEditForm,
 } from "./ManagerTrainingViews";
 import { CourseDetailLmsView, QuizAttemptView } from "./CourseLmsViewer";
-import LearnerDashboardPanel from "./LearnerDashboardPanel";
+import CourseBuilderPage from "./course-builder/CourseBuilderPage";
+import LearnerDashboard from "./LearnerDashboard";
+import TrainingAssignments from "./TrainingAssignments";
+import { canShowLearnerDashboard } from "../learnerDashboardUtils";
+import { canManageTrainingAssignments, canReadTrainingAssignments } from "../trainingAssignmentsUtils";
 import {
   CertificateCompliancePanel,
   CertificateDetailModal,
@@ -73,9 +77,33 @@ function getDownloadErrorMessage(err) {
   return err?.message || "Unable to download file.";
 }
 
-export default function TrainingPage({ user, token, permissions, sessionId = null, courseId = null, lessonId = null, quizId = null, onNavigate = null }) {
+const LMS_PENDING_CAPABILITIES = [
+  {
+    title: "Structured modules, lessons & quizzes (wired)",
+    detail: "Backend APIs (D1-MP5/D1-MP9) are integrated under My courses -> Open course. Quiz-lesson type requires applying pending migration 20261224100000_ct_lms_quiz_lesson_type.",
+  },
+  {
+    title: "Private video playback streaming",
+    detail: "External YouTube/Vimeo and direct http(s) videos play inline. Backend D1-MP9 playback-token byte-range streaming is ready; frontend player wiring is pending.",
+  },
+  {
+    title: "Per-lesson completion tracking",
+    detail: "Backend D1-MP10 lesson progress APIs exist; frontend completion checkboxes and server-side video resume positions are pending.",
+  },
+  {
+    title: "Per-user course assignments & due dates",
+    detail: "Backend D1-MP10 assignment and compliance APIs exist (pending migration 20261224120000_ct_training_assignments_compliance); frontend assignment UI is pending.",
+  },
+  {
+    title: "Certificate renewals, PDFs & reminders",
+    detail: "Backend D1-MP6/D1-MP11 lifecycle, branded PDF download (learner & staff), QR verification, and cron jobs exist (pending migration 20261224150000_ct_d1_mp11_pdf_emails_jobs and RBAC sync).",
+  },
+];
+
+export default function TrainingPage({ user, token, permissions, sessionId = null, courseId = null, lessonId = null, quizId = null, builderMode = false, onNavigate = null }) {
   const isStaff = user.userType === "staff";
   const isLearner = !isStaff && user.clientRole === "client_learner";
+  const showLearnerDashboard = canShowLearnerDashboard(user, permissions);
   const canManageCourses = isStaff && permissions.has("training.course.manage");
   const canCreateSession = isStaff && permissions.has("training.session.create");
   const canManageSession = isStaff && permissions.has("training.session.manage");
@@ -88,6 +116,9 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
   const canSelfCerts = !isStaff && permissions.has("client.training.certificates.self.read");
   const canSelfQuizHistory = !isStaff && permissions.has("client.training.self.read");
   const canViewCompliance = canAccessOrgCompliance(user, permissions);
+  const canReadAssignments = canReadTrainingAssignments(user, permissions);
+  const canManageAssignments = canManageTrainingAssignments(user, permissions);
+  const canShowAssignmentsTab = canReadAssignments || canManageAssignments;
   const canRevokeCert = isStaff && permissions.has("training.course.manage");
 
   const [tab, setTab] = useState("overview");
@@ -167,12 +198,12 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
     if (!isStaff) {
       calls.push(apiRequest("/client/training/certificates", { token, signal: controller.signal }).catch(trackError("Certificates", { data: [] })));
       calls.push(
-        permissions.has("client.dashboard")
+        !isLearner && permissions.has("client.dashboard")
           ? apiRequest("/client/dashboard", { token, signal: controller.signal }).catch(() => ({ data: null }))
           : Promise.resolve({ data: null }),
       );
       calls.push(
-        canSelfCerts
+        canSelfCerts && !showLearnerDashboard
           ? apiRequest("/client/training/renewals", { token, signal: controller.signal }).catch((err) => {
               if (!controller.signal.aborted && err?.name !== "AbortError") {
                 setRenewalsError(err?.message || "Unable to load renewal reminders.");
@@ -606,15 +637,17 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
           { id: "progress", label: "Attendance & progress" },
           { id: "certificates", label: "Certificates" },
         ] : []),
-        { id: "compliance", label: "Compliance & assignments" },
+        { id: "compliance", label: "Compliance & certificates" },
+        ...(canShowAssignmentsTab ? [{ id: "assignments", label: "Assignments" }] : []),
       ]
     : [
-        { id: "overview", label: "Overview" },
-        { id: "courses", label: "My courses" },
+        { id: "overview", label: showLearnerDashboard ? "My dashboard" : "Overview" },
+        { id: "courses", label: showLearnerDashboard ? "Course catalogue" : "My courses" },
         { id: "sessions", label: "Sessions" },
         { id: "records", label: "Training records" },
         ...(hasTrainingReport ? [{ id: "progress", label: "Team progress" }] : []),
         ...(canViewCompliance ? [{ id: "compliance", label: "Compliance" }] : []),
+        ...(canShowAssignmentsTab ? [{ id: "assignments", label: "Assignments" }] : []),
         { id: "certificates", label: "Certificates" },
       ];
 
@@ -623,6 +656,19 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
     setSessionStatusFilter("");
     setSessionSearch("");
     setTab("sessions");
+  }
+
+  // Dedicated route-synced Course Builder (Stage 1: Units & Lessons)
+  if (courseId && builderMode) {
+    return (
+      <CourseBuilderPage
+        courseId={courseId}
+        isStaff={isStaff}
+        permissions={permissions}
+        token={token}
+        onNavigate={onNavigate || (() => {})}
+      />
+    );
   }
 
   // Dedicated route-synced Course / Lesson LMS Viewer (D2-MP8)
@@ -927,22 +973,17 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
         />
       )}
 
-      {!loading && tab === "overview" && isLearner && (
-        <LearnerDashboardPanel
+      {!loading && tab === "overview" && showLearnerDashboard && (
+        <LearnerDashboard
           token={token}
+          permissions={permissions}
           certificates={certificates}
-          renewals={renewals}
-          renewalsError={renewalsError}
-          canSelfCerts={canSelfCerts}
           onNavigate={onNavigate}
-          onOpenCert={setSelectedLearnerCert}
-          onOpenTab={setTab}
-          onError={setError}
-          onNotice={setNotice}
+          onOpenCertificatesTab={() => setTab("certificates")}
         />
       )}
 
-      {!loading && tab === "overview" && !isStaff && !isLearner && (
+      {!loading && tab === "overview" && !isStaff && !showLearnerDashboard && (
         <>
           <StatGrid stats={overviewStats} />
 
@@ -1343,13 +1384,22 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
                         View sessions
                       </button>
                       {canManageCourses && (
-                        <button
-                          type="button"
-                          className="button button-secondary button-small"
-                          onClick={() => setEditingCourse(c)}
-                        >
-                          <EditIcon size={14} /> Edit
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            className="button button-primary button-small"
+                            onClick={() => onNavigate && onNavigate(`/training/courses/${encodeURIComponent(c.id)}/builder`)}
+                          >
+                            Course builder
+                          </button>
+                          <button
+                            type="button"
+                            className="button button-secondary button-small"
+                            onClick={() => setEditingCourse(c)}
+                          >
+                            <EditIcon size={14} /> Edit
+                          </button>
+                        </>
                       )}
                     </div>
                   </article>
@@ -1595,6 +1645,39 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
         </>
       )}
 
+      {!loading && tab === "assignments" && canShowAssignmentsTab && (
+        <TrainingAssignments
+          token={token}
+          isStaff={isStaff}
+          canRead={canReadAssignments}
+          canManage={canManageAssignments}
+          orgs={orgs}
+          courses={courses}
+          onNotice={setNotice}
+          onError={setError}
+        />
+      )}
+
+      {!loading && tab === "lms" && !isStaff && (
+        <section className="panel module-panel">
+          <PanelHeading
+            title="Self-paced LMS capabilities"
+            subtitle="Current integration status of backend LMS, assignment, and certificate lifecycle capabilities."
+          />
+          <div className="lms-roadmap-grid">
+            {LMS_PENDING_CAPABILITIES.map((cap) => (
+              <article className="lms-roadmap-card" key={cap.title}>
+                <div className="lms-roadmap-top">
+                  <span className="lms-lock-badge" aria-hidden="true"><LockIcon size={15} /></span>
+                  <span className="status-pill status-draft">Integration status</span>
+                </div>
+                <h3>{cap.title}</h3>
+                <p>{cap.detail}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
       {editingCourse && canManageCourses && (
         <CourseEditModal
           course={editingCourse}
