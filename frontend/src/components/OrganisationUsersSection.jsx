@@ -7,6 +7,7 @@ const CLIENT_ROLES = [
   "client_director",
   "client_manager",
   "client_training_coordinator",
+  "client_learner",
 ];
 const EDITABLE_STATUSES = ["active", "deactivated"];
 

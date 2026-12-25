@@ -4505,3 +4505,222 @@ td code {
     grid-template-columns: 1fr;
   }
 }
+
+/* Learner Dashboard (client_learner) */
+.learner-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.learner-overdue-panel {
+  border-color: var(--danger, #c62828);
+  background: color-mix(in srgb, var(--danger, #c62828) 5%, var(--surface-card, #ffffff));
+}
+
+.learner-overdue-mark {
+  color: var(--danger, #c62828);
+}
+
+.learner-assignment-row {
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.learner-assignment-info {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.learner-filter-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.learner-course-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.learner-course-card {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 10px);
+  background: var(--surface-card, #ffffff);
+}
+
+.learner-course-card-overdue {
+  border-left: 4px solid var(--danger, #c62828);
+}
+
+.learner-course-card-main {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.learner-course-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.learner-course-card-header h3 {
+  margin: 0;
+  font-size: var(--text-md, 1rem);
+}
+
+.learner-course-meta {
+  margin: 4px 0 0;
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--text-muted);
+}
+
+.learner-course-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.learner-course-progress-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-sm, 0.875rem);
+}
+
+.learner-progress-na {
+  margin: 0;
+  font-size: var(--text-sm, 0.875rem);
+}
+
+.learner-course-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+@media (max-width: 480px) {
+  .learner-course-card {
+    padding: var(--space-3);
+  }
+  .learner-course-card-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+/* Training Assignments Picker & Form Helpers */
+.picker-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.checkbox-group-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: 6px;
+}
+
+.checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.learner-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-card, #ffffff);
+}
+
+.learner-picker-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.learner-picker-item:hover {
+  background: var(--surface-hover, rgba(0, 0, 0, 0.03));
+}
+
+.skipped-learners-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+/* Course Builder (Stage 1) */
+.builder-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.35fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.builder-unit-card {
+  padding: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface-card, #ffffff);
+}
+
+.builder-unit-card-active {
+  border-color: var(--brand-primary, #1f4e79);
+  box-shadow: 0 0 0 1px var(--brand-primary, #1f4e79);
+}
+
+.builder-item-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.builder-select-btn {
+  text-align: left;
+  font-weight: 600;
+}
+
+.builder-item-desc {
+  margin: 6px 0 0;
+  font-size: var(--text-sm, 0.875rem);
+}
+
+.builder-item-meta {
+  margin-top: 6px;
+  font-size: var(--text-sm, 0.875rem);
+  color: var(--text-muted);
+}
+
+@media (max-width: 860px) {
+  .builder-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -182,6 +182,13 @@ export function resolvePortalRoute(pathname, isStaff, permissions) {
     const ok = isStaff ? permissions.has("training.session.read") : permissions.has("client.training.read");
     return ok ? { page: "training", sessionId: decodeURIComponent(trnMatch[1]), courseId: null, lessonId: null, quizId: null, path } : { page: "unauthorized", path };
   }
+  const trnBuilderMatch = path.match(/^\/training\/courses\/([^/]+)\/builder$/);
+  if (trnBuilderMatch) {
+    const ok = isStaff && permissions.has("training.course.manage");
+    return ok
+      ? { page: "training", sessionId: null, courseId: decodeURIComponent(trnBuilderMatch[1]), lessonId: null, quizId: null, builderMode: true, path }
+      : { page: "unauthorized", path };
+  }
   const trnLessonMatch = path.match(/^\/training\/courses\/([^/]+)\/lessons\/([^/]+)$/);
   if (trnLessonMatch) {
     const ok = isStaff ? permissions.has("training.course.read") : permissions.has("client.training.read");
