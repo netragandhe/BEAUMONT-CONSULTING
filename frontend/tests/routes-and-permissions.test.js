@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { availableReports, buildNavigation, resolvePortalRoute } from "../src/routes.js";
+import { availableReports, buildNavigation, defaultRouteForUser, resolvePortalRoute } from "../src/routes.js";
 
 // Load backend authorize.js directly so frontend role checks are verified against the real backend registry.
 const require = createRequire(import.meta.url);
@@ -77,18 +77,34 @@ test("client navigation and route guards match backend permissions for all 4 cli
 test("client_learner navigation and route guards match backend permissions", () => {
   const perms = new Set(CLIENT_PERMISSIONS.client_learner);
   const navIds = buildNavigation(false, perms).map((i) => i.id);
-  for (const id of ["dashboard", "organisation", "training", "notifications", "support", "settings"]) {
+  for (const id of ["organisation", "training", "notifications", "support", "settings"]) {
     assert.ok(navIds.includes(id), `client_learner should see ${id}`);
   }
-  for (const id of ["projects", "deliverables", "documents", "actions", "meetings", "messages", "reports"]) {
+  for (const id of ["dashboard", "projects", "deliverables", "documents", "actions", "meetings", "messages", "reports"]) {
     assert.equal(navIds.includes(id), false, `client_learner must not see ${id}`);
   }
+  assert.equal(resolvePortalRoute("/overview", false, perms).page, "unauthorized");
   assert.equal(resolvePortalRoute("/training", false, perms).page, "training");
   assert.equal(resolvePortalRoute("/training/sessions/sess-1", false, perms).page, "training");
   assert.equal(resolvePortalRoute("/training/sessions/sess-1", false, perms).sessionId, "sess-1");
   assert.equal(resolvePortalRoute("/projects", false, perms).page, "unauthorized");
   assert.equal(resolvePortalRoute("/documents", false, perms).page, "unauthorized");
   assert.equal(resolvePortalRoute("/organisations", false, perms).page, "unauthorized");
+});
+
+test("clients cannot access /overview and default routes send them to projects or training", () => {
+  assert.equal(defaultRouteForUser(true, new Set(STAFF_PERMISSIONS.super_admin)), "/overview");
+  for (const role of ["client_admin", "client_director", "client_manager", "client_training_coordinator", "client_learner"]) {
+    const perms = new Set(CLIENT_PERMISSIONS[role]);
+    assert.equal(perms.has("client.dashboard"), false, `${role} must not have client.dashboard`);
+    assert.equal(buildNavigation(false, perms).some((i) => i.id === "dashboard"), false, `${role} nav must exclude dashboard`);
+    assert.equal(resolvePortalRoute("/overview", false, perms).page, "unauthorized", `${role} must be blocked from /overview`);
+  }
+  assert.equal(defaultRouteForUser(false, new Set(CLIENT_PERMISSIONS.client_admin)), "/projects");
+  assert.equal(defaultRouteForUser(false, new Set(CLIENT_PERMISSIONS.client_director)), "/projects");
+  assert.equal(defaultRouteForUser(false, new Set(CLIENT_PERMISSIONS.client_manager)), "/projects");
+  assert.equal(defaultRouteForUser(false, new Set(CLIENT_PERMISSIONS.client_training_coordinator)), "/training");
+  assert.equal(defaultRouteForUser(false, new Set(CLIENT_PERMISSIONS.client_learner)), "/training");
 });
 
 test("notification deep links resolve cleanly for authorized roles", () => {

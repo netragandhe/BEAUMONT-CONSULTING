@@ -12,10 +12,23 @@ export function availableReports(isStaff, permissions) {
   });
 }
 
+export function defaultRouteForUser(isStaff, permissions) {
+  if (isStaff) {
+    if (permissions.has("dashboard.admin")) return "/overview";
+    return buildNavigation(true, permissions)[0]?.path || "/security";
+  }
+  if (permissions.has("client.projects.read")) return "/projects";
+  if (permissions.has("client.training.read")) return "/training";
+  if (permissions.has("client.documents.read")) return "/documents";
+  return buildNavigation(false, permissions)[0]?.path || "/security";
+}
+
 export function buildNavigation(isStaff, permissions) {
   const canReports = availableReports(isStaff, permissions).length > 0;
   const items = [
-    { id: "dashboard", path: "/overview", title: "Overview", code: "OV", allowed: permissions.has(isStaff ? "dashboard.admin" : "client.dashboard") },
+    ...(isStaff
+      ? [{ id: "dashboard", path: "/overview", title: "Overview", code: "OV", allowed: permissions.has("dashboard.admin") }]
+      : []),
     ...(isStaff
       ? [
           { id: "organisations", path: "/organisations", title: "Organisations", code: "OR", allowed: permissions.has("org.read") },
@@ -52,7 +65,7 @@ export function resolvePortalRoute(pathname, isStaff, permissions) {
   const path = normalizePath(pathname);
 
   if (path === "/overview") {
-    return permissions.has(isStaff ? "dashboard.admin" : "client.dashboard")
+    return isStaff && permissions.has("dashboard.admin")
       ? { page: "dashboard", path }
       : { page: "unauthorized", path };
   }

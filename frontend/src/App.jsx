@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest, formatDate, initials, label, setUnauthorizedHandler, TOKEN_KEY } from "./api";
-import { buildNavigation, normalizePath, resolvePortalRoute } from "./routes";
+import { buildNavigation, defaultRouteForUser, normalizePath, resolvePortalRoute } from "./routes";
 import AcceptInvitePage from "./components/AcceptInvitePage";
 import ForgotPasswordPage from "./components/ForgotPasswordPage";
 import VerifyCertificatePage from "./components/VerifyCertificatePage";
@@ -266,7 +266,9 @@ function App() {
     setAuthAttempt(0);
     setAuthStatus("signed-in");
     if (pathname === "/" || pathname === "/accept-invite" || pathname === "/forgot-password" || pathname === "/reset-password") {
-      navigateTo("/overview", { replace: true });
+      const nextIsStaff = result.user.userType === "staff";
+      const nextPerms = new Set(Array.isArray(result.user.permissions) ? result.user.permissions : []);
+      navigateTo(defaultRouteForUser(nextIsStaff, nextPerms), { replace: true });
     }
   }
 
@@ -641,7 +643,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
     : fullNavigation;
   const navGroups = useMemo(() => groupNavigationItems(navigation), [navigation]);
 
-  const fallbackPath = mfaLocked ? "/security" : (navigation[0]?.path || "/overview");
+  const fallbackPath = mfaLocked ? "/security" : defaultRouteForUser(isStaff, permissions);
   const rawResolved = resolvePortalRoute(pathname, isStaff, permissions);
   const resolvedRoute = mfaLocked
     ? (rawResolved?.page === "security" ? rawResolved : null)
@@ -754,7 +756,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
           >
             {menuOpen ? <CloseIcon size={18} /> : <MenuIcon size={19} />}
           </button>
-          <div className="breadcrumbs"><button type="button" className="breadcrumb-link" onClick={() => navigate("/overview")}>Workspace</button><span className="breadcrumb-separator">/</span><strong>{activePage === "unauthorized" ? "Access restricted" : (currentPage?.title || "Overview")}</strong></div>
+          <div className="breadcrumbs"><button type="button" className="breadcrumb-link" onClick={() => navigate(fallbackPath)}>Workspace</button><span className="breadcrumb-separator">/</span><strong>{activePage === "unauthorized" ? "Access restricted" : (currentPage?.title || "Workspace")}</strong></div>
           <div className="topbar-right">
             <div className="topbar-date">{new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" }).format(new Date())}</div>
             {canNotifications && <NotificationBell isStaff={isStaff} token={token} onOpen={() => navigate("/notifications")} />}
@@ -770,7 +772,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
             </div>
           )}
           {activePage === "unauthorized" && <UnauthorizedPanel onGoHome={() => navigate(fallbackPath)} />}
-          {activePage === "dashboard" && <Dashboard user={user} token={token} permissions={permissions} onNavigate={navigate} />}
+          {activePage === "dashboard" && isStaff && <Dashboard user={user} token={token} permissions={permissions} onNavigate={navigate} />}
           {activePage === "organisations" && (
             <OrganisationManagement
               token={token}
