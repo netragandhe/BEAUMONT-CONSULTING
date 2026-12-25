@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiDownload, apiRequest, apiUpload, formatDate, label } from "../api";
+import { DownloadIcon, EyeIcon } from "./Icons";
 import {
   ALLOWED_UPLOAD_EXTENSIONS,
   CLIENT_DOCUMENT_REVIEW_ACTIONS,
@@ -454,12 +455,26 @@ export default function DocumentsPage({ user, token, permissions, documentId, on
                         <td>{formatBytes(doc.sizeBytes)}</td>
                         <td>{formatDate(doc.lastUploadedAt)}<div className="cell-sub">{doc.lastUploadedByName || "—"}</div></td>
                         <td>
-                          <div className="button-row">
-                            <button type="button" className="button button-secondary button-small" onClick={() => onNavigate(`/documents/${encodeURIComponent(doc.id)}`)}>
-                              Open
+                          <div className="button-row" style={{ flexWrap: "nowrap" }}>
+                            <button
+                              type="button"
+                              className="button button-secondary button-small"
+                              style={{ padding: "6px 8px" }}
+                              title="Open document"
+                              aria-label={`Open ${doc.title}`}
+                              onClick={() => onNavigate(`/documents/${encodeURIComponent(doc.id)}`)}
+                            >
+                              <EyeIcon size={15} />
                             </button>
-                            <button type="button" className="button button-secondary button-small" onClick={() => handleQuickDownload(doc)}>
-                              Download
+                            <button
+                              type="button"
+                              className="button button-secondary button-small"
+                              style={{ padding: "6px 8px" }}
+                              title="Download document"
+                              aria-label={`Download ${doc.title}`}
+                              onClick={() => handleQuickDownload(doc)}
+                            >
+                              <DownloadIcon size={15} />
                             </button>
                           </div>
                         </td>

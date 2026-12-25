@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { apiDownload, apiRequest, apiUpload, formatDate, label } from "../api";
+import { DownloadIcon, EyeIcon } from "./Icons";
 import { DOCUMENT_CATEGORIES, DOCUMENT_VISIBILITIES, PROJECT_STATUSES, formatBytes, formatDateTime, validateUploadFile } from "../constants";
 import {
   EmptyState,
@@ -534,9 +535,27 @@ function ProjectDetail({ projectId, isStaff, canWrite, permissions, token, onBac
                       {isStaff && <td><StatusPill status={doc.visibility} /></td>}
                       <td>{formatBytes(doc.sizeBytes)}</td>
                       <td>
-                        <div className="button-row">
-                          <button type="button" className="button button-secondary button-small" onClick={() => onNavigate(`/documents/${encodeURIComponent(doc.id)}`)}>Open</button>
-                          <button type="button" className="button button-secondary button-small" onClick={() => downloadProjectDoc(doc)}>Download</button>
+                        <div className="button-row" style={{ flexWrap: "nowrap" }}>
+                          <button
+                            type="button"
+                            className="button button-secondary button-small"
+                            style={{ padding: "6px 8px" }}
+                            title="Open document"
+                            aria-label={`Open ${doc.title}`}
+                            onClick={() => onNavigate(`/documents/${encodeURIComponent(doc.id)}`)}
+                          >
+                            <EyeIcon size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="button button-secondary button-small"
+                            style={{ padding: "6px 8px" }}
+                            title="Download document"
+                            aria-label={`Download ${doc.title}`}
+                            onClick={() => downloadProjectDoc(doc)}
+                          >
+                            <DownloadIcon size={15} />
+                          </button>
                         </div>
                       </td>
                     </tr>
