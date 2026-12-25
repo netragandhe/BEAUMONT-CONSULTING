@@ -93,18 +93,20 @@ test("client_learner navigation and route guards match backend permissions", () 
 });
 
 test("clients cannot access /overview and default routes send them to projects or training", () => {
-  assert.equal(defaultRouteForUser(true, new Set(STAFF_PERMISSIONS.super_admin)), "/overview");
+  const saUser = { userType: "staff", staffRole: "super_admin" };
+  const saNav = buildNavigation(true, new Set(STAFF_PERMISSIONS.super_admin));
+  assert.equal(defaultRouteForUser(saUser, saNav), "/overview");
   for (const role of ["client_admin", "client_director", "client_manager", "client_training_coordinator", "client_learner"]) {
     const perms = new Set(CLIENT_PERMISSIONS[role]);
     assert.equal(perms.has("client.dashboard"), false, `${role} must not have client.dashboard`);
     assert.equal(buildNavigation(false, perms).some((i) => i.id === "dashboard"), false, `${role} nav must exclude dashboard`);
     assert.equal(resolvePortalRoute("/overview", false, perms).page, "unauthorized", `${role} must be blocked from /overview`);
   }
-  assert.equal(defaultRouteForUser(false, new Set(CLIENT_PERMISSIONS.client_admin)), "/projects");
-  assert.equal(defaultRouteForUser(false, new Set(CLIENT_PERMISSIONS.client_director)), "/projects");
-  assert.equal(defaultRouteForUser(false, new Set(CLIENT_PERMISSIONS.client_manager)), "/projects");
-  assert.equal(defaultRouteForUser(false, new Set(CLIENT_PERMISSIONS.client_training_coordinator)), "/training");
-  assert.equal(defaultRouteForUser(false, new Set(CLIENT_PERMISSIONS.client_learner)), "/training");
+  assert.equal(defaultRouteForUser({ userType: "client", clientRole: "client_admin" }, buildNavigation(false, new Set(CLIENT_PERMISSIONS.client_admin))), "/projects");
+  assert.equal(defaultRouteForUser({ userType: "client", clientRole: "client_director" }, buildNavigation(false, new Set(CLIENT_PERMISSIONS.client_director))), "/projects");
+  assert.equal(defaultRouteForUser({ userType: "client", clientRole: "client_manager" }, buildNavigation(false, new Set(CLIENT_PERMISSIONS.client_manager))), "/projects");
+  assert.equal(defaultRouteForUser({ userType: "client", clientRole: "client_training_coordinator" }, buildNavigation(false, new Set(CLIENT_PERMISSIONS.client_training_coordinator))), "/training");
+  assert.equal(defaultRouteForUser({ userType: "client", clientRole: "client_learner" }, buildNavigation(false, new Set(CLIENT_PERMISSIONS.client_learner))), "/training");
 });
 
 test("notification deep links resolve cleanly for authorized roles", () => {

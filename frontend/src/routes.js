@@ -5,22 +5,32 @@ export function normalizePath(pathname = "/") {
   return pathname.replace(/\/+$/, "") || "/";
 }
 
+export function isLearnerUser(user) {
+  return Boolean(user && user.userType === "client" && user.clientRole === "client_learner");
+}
+
+export function defaultRouteForUser(user, navigation = []) {
+  if (isLearnerUser(user)) {
+    const trainingItem = navigation.find((item) => item.id === "training");
+    if (trainingItem?.path) return trainingItem.path;
+  }
+  if (user?.userType === "staff") {
+    const dashboardItem = navigation.find((item) => item.id === "dashboard");
+    return dashboardItem?.path || navigation[0]?.path || "/security";
+  }
+  const preferredOrder = ["projects", "training", "documents"];
+  for (const id of preferredOrder) {
+    const item = navigation.find((entry) => entry.id === id);
+    if (item?.path) return item.path;
+  }
+  return navigation[0]?.path || "/security";
+}
+
 export function availableReports(isStaff, permissions) {
   return REPORT_DEFINITIONS.filter((report) => {
     const needed = isStaff ? report.staffPerm : report.clientPerm;
     return Boolean(needed && permissions.has(needed));
   });
-}
-
-export function defaultRouteForUser(isStaff, permissions) {
-  if (isStaff) {
-    if (permissions.has("dashboard.admin")) return "/overview";
-    return buildNavigation(true, permissions)[0]?.path || "/security";
-  }
-  if (permissions.has("client.projects.read")) return "/projects";
-  if (permissions.has("client.training.read")) return "/training";
-  if (permissions.has("client.documents.read")) return "/documents";
-  return buildNavigation(false, permissions)[0]?.path || "/security";
 }
 
 export function buildNavigation(isStaff, permissions) {
