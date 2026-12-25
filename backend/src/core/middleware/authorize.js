@@ -68,7 +68,7 @@ const STAFF_PERMISSIONS = {
 
 const CLIENT_PERMISSIONS = {
   client_admin: [
-    'client.org.read', 'client.users.read', 'client.users.manage',
+    'client.dashboard', 'client.org.read', 'client.users.read', 'client.users.manage',
     'client.projects.read', 'client.deliverables.read', 'client.deliverables.feedback', 'client.deliverables.approve',
     'client.documents.read', 'client.documents.upload', 'client.documents.review', 'client.documents.approve',
     'client.actions.read', 'client.actions.update', 'client.meetings.read',
@@ -81,7 +81,7 @@ const CLIENT_PERMISSIONS = {
     'client.preferences.manage', 'client.support.read', 'client.support.write',
   ],
   client_director: [
-    'client.org.read', 'client.users.read',
+    'client.dashboard', 'client.org.read', 'client.users.read',
     'client.projects.read', 'client.deliverables.read', 'client.deliverables.feedback', 'client.deliverables.approve',
     'client.documents.read', 'client.documents.upload', 'client.documents.review', 'client.documents.approve',
     'client.actions.read', 'client.actions.update', 'client.meetings.read',
@@ -94,7 +94,7 @@ const CLIENT_PERMISSIONS = {
     'client.preferences.manage', 'client.support.read', 'client.support.write',
   ],
   client_manager: [
-    'client.org.read',
+    'client.dashboard', 'client.org.read',
     'client.projects.read', 'client.deliverables.read', 'client.deliverables.feedback',
     'client.documents.read', 'client.documents.upload', 'client.documents.review',
     'client.actions.read', 'client.actions.update', 'client.meetings.read',
@@ -106,7 +106,7 @@ const CLIENT_PERMISSIONS = {
     'client.preferences.manage', 'client.support.read', 'client.support.write',
   ],
   client_training_coordinator: [
-    'client.org.read', 'client.documents.read',
+    'client.dashboard', 'client.org.read', 'client.documents.read',
     'client.training.read', 'client.training.book',
     'client.training.assign', 'client.training.compliance.read',
     'client.training.self.read', 'client.training.self.complete', 'client.training.certificates.self.read',
@@ -115,7 +115,7 @@ const CLIENT_PERMISSIONS = {
     'client.preferences.manage', 'client.support.read', 'client.support.write',
   ],
   client_learner: [
-    'client.org.read',
+    'client.dashboard', 'client.org.read',
     'client.training.read',
     'client.training.self.read', 'client.training.self.complete', 'client.training.certificates.self.read',
     'client.notifications.read',

@@ -1478,8 +1478,8 @@ model LearnerOutcomeProgress {
   assignment   TrainingAssignment? @relation(fields: [assignmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   assessor     User?               @relation("OutcomeProgressAssessor", fields: [assessedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
-  @@unique([organisationId, userId, outcomeId])
-  @@index([organisationId, courseId, userId])
+  @@unique([organisationId, userId, outcomeId], map: "ct_outcome_prog_org_user_outcome_uq")
+  @@index([organisationId, courseId, userId], map: "ct_outcome_prog_org_course_user_idx")
   @@index([outcomeId])
   @@index([assignmentId])
   @@index([userId])
