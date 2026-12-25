@@ -2,6 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { apiDownload, apiRequest, apiUpload, formatDate, label } from "../api";
 import { DownloadIcon, EyeIcon } from "./Icons";
 import {
+  buildDocumentUploadFields,
+  buildFolderPayload,
+  filterDeliverablesForProject,
+  formatScannerUploadError,
+  validateSubfolderProject,
+} from "../documentLinkUtils";
+import {
   ALLOWED_UPLOAD_EXTENSIONS,
   CLIENT_DOCUMENT_REVIEW_ACTIONS,
   DOCUMENT_CATEGORIES,
@@ -52,9 +59,11 @@ export default function DocumentsPage({ user, token, permissions, documentId, on
   const [error, setError] = useState("");
   const [showUpload, setShowUpload] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
+  const [newFolderProjectId, setNewFolderProjectId] = useState("");
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [editingFolder, setEditingFolder] = useState(null);
   const [editFolderName, setEditFolderName] = useState("");
+  const [editFolderProjectId, setEditFolderProjectId] = useState("");
 
   // Load org list (staff) and project list for selectors.
   useEffect(() => {
@@ -118,6 +127,20 @@ export default function DocumentsPage({ user, token, permissions, documentId, on
     () => (isStaff && selectedOrgId ? projects.filter((p) => p.organisationId === selectedOrgId) : projects),
     [isStaff, projects, selectedOrgId],
   );
+  const projectTitleById = useMemo(
+    () => new Map(projects.map((p) => [p.id, p.title])),
+    [projects],
+  );
+  const activeParentFolder = useMemo(
+    () => (selectedFolderId && selectedFolderId !== "root" ? flatFolders.find((f) => f.id === selectedFolderId) || null : null),
+    [flatFolders, selectedFolderId],
+  );
+
+  useEffect(() => {
+    if (activeParentFolder) {
+      setNewFolderProjectId(activeParentFolder.projectId || "");
+    }
+  }, [activeParentFolder]);
 
   async function handleCreateFolder(event) {
     event.preventDefault();
@@ -127,6 +150,12 @@ export default function DocumentsPage({ user, token, permissions, documentId, on
       setError("Select an organisation before creating a folder.");
       return;
     }
+    const effectiveProjectId = activeParentFolder ? (activeParentFolder.projectId || "") : newFolderProjectId;
+    const mismatchErr = validateSubfolderProject(activeParentFolder, effectiveProjectId);
+    if (mismatchErr) {
+      setError(mismatchErr);
+      return;
+    }
     setCreatingFolder(true);
     setError("");
     setNotice("");
@@ -134,10 +163,14 @@ export default function DocumentsPage({ user, token, permissions, documentId, on
       const path = isStaff
         ? `/admin/organisations/${encodeURIComponent(selectedOrgId)}/folders`
         : "/client/folders";
-      const body = { name };
-      if (selectedFolderId && selectedFolderId !== "root") body.parentId = selectedFolderId;
+      const body = buildFolderPayload({
+        name,
+        parentId: activeParentFolder ? activeParentFolder.id : undefined,
+        projectId: effectiveProjectId || undefined,
+      });
       await apiRequest(path, { token, method: "POST", body });
       setNewFolderName("");
+      if (!activeParentFolder) setNewFolderProjectId("");
       setNotice(`Folder "${name}" created.`);
       setReloadCount((c) => c + 1);
     } catch (err) {
@@ -150,16 +183,30 @@ export default function DocumentsPage({ user, token, permissions, documentId, on
   async function handleRenameFolder(event) {
     event.preventDefault();
     if (!editingFolder || !editFolderName.trim()) return;
+    const parent = editingFolder.parentId ? flatFolders.find((f) => f.id === editingFolder.parentId) || null : null;
+    const mismatchErr = validateSubfolderProject(parent, editFolderProjectId);
+    if (mismatchErr) {
+      setError(mismatchErr);
+      return;
+    }
     setError("");
     try {
+      const body = buildFolderPayload(
+        {
+          name: editFolderName.trim(),
+          projectId: editFolderProjectId || null,
+        },
+        { isEdit: true },
+      );
       await apiRequest(`/${isStaff ? "admin" : "client"}/folders/${encodeURIComponent(editingFolder.id)}`, {
         token,
         method: "PATCH",
-        body: { name: editFolderName.trim() },
+        body,
       });
       setEditingFolder(null);
       setEditFolderName("");
-      setNotice("Folder renamed.");
+      setEditFolderProjectId("");
+      setNotice("Folder updated.");
       setReloadCount((c) => c + 1);
     } catch (err) {
       setError(err.message);
@@ -292,41 +339,49 @@ export default function DocumentsPage({ user, token, permissions, documentId, on
             >
               Root (unfiled)
             </button>
-            {flatFolders.map((folder) => (
-              <div className="folder-row" key={folder.id} style={{ paddingLeft: folder.depth * 14 }}>
-                <button
-                  type="button"
-                  className={`folder-item ${selectedFolderId === folder.id ? "folder-item-active" : ""}`}
-                  onClick={() => { setSelectedFolderId(folder.id); setPage(1); }}
-                >
-                  {folder.name}
-                </button>
-                {canWrite && (
-                  <div className="folder-actions">
-                    <button
-                      type="button"
-                      className="link-btn"
-                      title="Rename folder"
-                      aria-label={`Rename ${folder.name}`}
-                      onClick={() => { setEditingFolder(folder); setEditFolderName(folder.name); }}
-                    >
-                      Edit
-                    </button>
-                    {isStaff && (
+            {flatFolders.map((folder) => {
+              const linkedProject = folder.projectTitle || (folder.projectId ? projectTitleById.get(folder.projectId) : "");
+              return (
+                <div className="folder-row" key={folder.id} style={{ paddingLeft: folder.depth * 14 }}>
+                  <button
+                    type="button"
+                    className={`folder-item ${selectedFolderId === folder.id ? "folder-item-active" : ""}`}
+                    onClick={() => { setSelectedFolderId(folder.id); setPage(1); }}
+                  >
+                    <span>{folder.name}</span>
+                    {linkedProject && <span className="cell-sub"> · {linkedProject}</span>}
+                  </button>
+                  {canWrite && (
+                    <div className="folder-actions">
                       <button
                         type="button"
-                        className="link-btn link-danger"
-                        title="Archive folder"
-                        aria-label={`Archive ${folder.name}`}
-                        onClick={() => handleArchiveFolder(folder)}
+                        className="link-btn"
+                        title="Edit folder"
+                        aria-label={`Edit ${folder.name}`}
+                        onClick={() => {
+                          setEditingFolder(folder);
+                          setEditFolderName(folder.name);
+                          setEditFolderProjectId(folder.projectId || "");
+                        }}
                       >
-                        Del
+                        Edit
                       </button>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
+                      {isStaff && (
+                        <button
+                          type="button"
+                          className="link-btn link-danger"
+                          title="Archive folder"
+                          aria-label={`Archive ${folder.name}`}
+                          onClick={() => handleArchiveFolder(folder)}
+                        >
+                          Del
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           {editingFolder && (
@@ -335,10 +390,22 @@ export default function DocumentsPage({ user, token, permissions, documentId, on
                 className="organisation-control"
                 value={editFolderName}
                 onChange={(e) => setEditFolderName(e.target.value)}
-                aria-label="New folder name"
+                aria-label="Folder name"
                 maxLength={150}
                 required
               />
+              <select
+                className="organisation-control"
+                aria-label="Linked project"
+                value={editFolderProjectId}
+                disabled={Boolean(editingFolder.parentId)}
+                onChange={(e) => setEditFolderProjectId(e.target.value)}
+              >
+                <option value="">No project link</option>
+                {orgProjects.map((p) => (
+                  <option key={p.id} value={p.id}>{p.title}</option>
+                ))}
+              </select>
               <div className="button-row">
                 <button type="submit" className="button button-primary button-small">Save</button>
                 <button type="button" className="button button-secondary button-small" onClick={() => setEditingFolder(null)}>Cancel</button>
@@ -357,6 +424,24 @@ export default function DocumentsPage({ user, token, permissions, documentId, on
                 onChange={(e) => setNewFolderName(e.target.value)}
                 maxLength={150}
               />
+              <label className="visually-hidden" htmlFor="new-folder-project">Linked project (optional)</label>
+              <select
+                id="new-folder-project"
+                className="organisation-control"
+                value={activeParentFolder ? (activeParentFolder.projectId || "") : newFolderProjectId}
+                disabled={Boolean(activeParentFolder)}
+                onChange={(e) => setNewFolderProjectId(e.target.value)}
+              >
+                <option value="">No project link</option>
+                {orgProjects.map((p) => (
+                  <option key={p.id} value={p.id}>{p.title}</option>
+                ))}
+              </select>
+              {activeParentFolder && (
+                <span className="muted" style={{ fontSize: "0.8rem" }}>
+                  Subfolder project matches parent ({activeParentFolder.projectId ? (projectTitleById.get(activeParentFolder.projectId) || "linked project") : "none"}).
+                </span>
+              )}
               <button
                 type="submit"
                 className="button button-secondary button-small"
@@ -507,11 +592,35 @@ function UploadDocumentPanel({ isStaff, token, orgs, selectedOrgId, folders, pro
   const [visibility, setVisibility] = useState("shared");
   const [folderId, setFolderId] = useState(defaultFolderId || "");
   const [projectId, setProjectId] = useState("");
+  const [deliverableId, setDeliverableId] = useState("");
+  const [projectDeliverables, setProjectDeliverables] = useState([]);
   const [changeNote, setChangeNote] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const [progress, setProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    setDeliverableId("");
+    if (!projectId) {
+      setProjectDeliverables([]);
+      return undefined;
+    }
+    const controller = new AbortController();
+    apiRequest(`/${isStaff ? "admin" : "client"}/deliverables?projectId=${encodeURIComponent(projectId)}&page=1&pageSize=100`, {
+      token,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setProjectDeliverables(filterDeliverablesForProject(res?.data || [], projectId));
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setProjectDeliverables([]);
+      });
+    return () => controller.abort();
+  }, [isStaff, projectId, token]);
 
   function pickFile(chosen) {
     setError("");
@@ -537,15 +646,22 @@ function UploadDocumentPanel({ isStaff, token, orgs, selectedOrgId, folders, pro
       return;
     }
 
+    const fields = buildDocumentUploadFields({
+      isStaff,
+      title,
+      description,
+      category,
+      visibility,
+      folderId,
+      projectId,
+      deliverableId,
+      changeNote,
+    });
     const formData = new FormData();
     formData.append("file", file);
-    if (title.trim()) formData.append("title", title.trim());
-    if (description.trim()) formData.append("description", description.trim());
-    if (category) formData.append("category", category);
-    if (isStaff) formData.append("visibility", visibility);
-    if (folderId) formData.append("folderId", folderId);
-    if (projectId) formData.append("projectId", projectId);
-    if (changeNote.trim()) formData.append("changeNote", changeNote.trim());
+    for (const [k, v] of Object.entries(fields)) {
+      formData.append(k, v);
+    }
 
     setUploading(true);
     setProgress(0);
@@ -557,13 +673,7 @@ function UploadDocumentPanel({ isStaff, token, orgs, selectedOrgId, folders, pro
       const result = await apiUpload(endpoint, { token, formData, onProgress: setProgress });
       onUploaded(result.data);
     } catch (err) {
-      if (err.status === 503 || err.code === "SCANNER_UNAVAILABLE") {
-        setError(`Security scanner unavailable (upload rejected safely): ${err.message}`);
-      } else if (err.status === 422 && /security scan/i.test(err.message)) {
-        setError(`File rejected by security scan: ${err.message}`);
-      } else {
-        setError(err.message);
-      }
+      setError(formatScannerUploadError(err));
     } finally {
       setUploading(false);
     }
@@ -650,6 +760,19 @@ function UploadDocumentPanel({ isStaff, token, orgs, selectedOrgId, folders, pro
             <select id="upload-project" className="organisation-control" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
               <option value="">None</option>
               {projects.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
+            </select>
+          </div>
+          <div className="organisation-form-field">
+            <label htmlFor="upload-deliverable">Deliverable (optional)</label>
+            <select
+              id="upload-deliverable"
+              className="organisation-control"
+              value={deliverableId}
+              disabled={!projectId}
+              onChange={(e) => setDeliverableId(e.target.value)}
+            >
+              <option value="">{projectId ? "None" : "Select a project first"}</option>
+              {projectDeliverables.map((d) => <option key={d.id} value={d.id}>{d.title}</option>)}
             </select>
           </div>
         </div>
