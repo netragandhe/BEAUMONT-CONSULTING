@@ -1,15 +1,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { createRequire } from "node:module";
 import { resolvePortalRoute } from "../src/routes.js";
 import {
+  MATERIAL_UPLOAD_TYPES,
+  buildLessonContentPayload,
   buildLessonCreatePayload,
   buildLessonReorderPayload,
   buildLessonUpdatePayload,
+  buildMaterialLinkPayload,
+  buildMaterialUpdatePayload,
+  buildMaterialUploadFields,
   buildModulePayload,
   buildModuleReorderPayload,
   canAccessCourseBuilder,
+  inferMaterialTypeFromFile,
+  isValidHttpUrl,
   swapArrayOrder,
+  validateLessonContent,
+  validateMaterialLink,
 } from "../src/components/course-builder/courseBuilderUtils.js";
 
 const require = createRequire(import.meta.url);
@@ -87,4 +98,116 @@ test("buildModulePayload and buildLessonCreatePayload/UpdatePayload send strict 
     buildLessonUpdatePayload({ title: "Updated", durationMinutes: "" }),
     { title: "Updated", durationMinutes: null },
   );
+});
+
+test("Stage 2 lesson content validation and payload builder enforce http/https URLs", () => {
+  assert.equal(isValidHttpUrl("https://example.com/video"), true);
+  assert.equal(isValidHttpUrl("http://example.com"), true);
+  assert.equal(isValidHttpUrl("javascript:alert(1)"), false);
+  assert.equal(isValidHttpUrl("ftp://example.com/file"), false);
+
+  assert.ok(validateLessonContent({ contentType: "external_link", externalUrl: "" }));
+  assert.ok(validateLessonContent({ contentType: "external_link", externalUrl: "javascript:alert(1)" }));
+  assert.equal(validateLessonContent({ contentType: "external_link", externalUrl: "https://example.com" }), null);
+  assert.ok(validateLessonContent({ contentType: "video", externalUrl: "not-a-url" }));
+  assert.equal(validateLessonContent({ contentType: "text", externalUrl: "" }), null);
+
+  assert.deepEqual(
+    buildLessonContentPayload({
+      contentType: "text",
+      textContent: "  Read this carefully. ",
+      externalUrl: "",
+      durationMinutes: "20",
+    }),
+    {
+      contentType: "text",
+      textContent: "Read this carefully.",
+      externalUrl: null,
+      durationMinutes: 20,
+    },
+  );
+});
+
+test("Stage 2 material link, update, and upload payload builders follow backend rules", () => {
+  assert.deepEqual(
+    buildMaterialLinkPayload({
+      materialType: "video",
+      title: "  Safety Briefing  ",
+      description: "",
+      externalUrl: "https://vimeo.com/12345",
+    }),
+    {
+      materialType: "video",
+      title: "Safety Briefing",
+      externalUrl: "https://vimeo.com/12345",
+    },
+  );
+
+  // Document-backed materials must never send externalUrl on PATCH
+  assert.deepEqual(
+    buildMaterialUpdatePayload(
+      {
+        title: "Updated PDF",
+        description: "",
+        materialType: "pdf",
+        externalUrl: "https://should-be-stripped.example",
+      },
+      { isDocumentBacked: true },
+    ),
+    {
+      title: "Updated PDF",
+      description: null,
+      materialType: "pdf",
+    },
+  );
+
+  // Video upload types are excluded from upload form (URL-only)
+  assert.deepEqual(MATERIAL_UPLOAD_TYPES, ["pdf", "document"]);
+  assert.deepEqual(
+    buildMaterialUploadFields({
+      organisationId: "org-1",
+      title: "  Handout  ",
+      description: "  Week 1  ",
+      materialType: "video", // falls back to document
+      visibility: "internal",
+    }),
+    {
+      organisationId: "org-1",
+      materialType: "document",
+      visibility: "internal",
+      title: "Handout",
+      description: "Week 1",
+    },
+  );
+
+  const panelSrc = fs.readFileSync(
+    path.resolve("frontend/src/components/course-builder/CourseBuilderLessonContentPanel.jsx"),
+    "utf8",
+  );
+  assert.ok(panelSrc.includes("canUploadMaterials"));
+  assert.ok(panelSrc.includes("validateUploadFile"));
+  assert.ok(panelSrc.includes("formatScannerUploadError"));
+  assert.ok(panelSrc.includes(".mp4") && panelSrc.includes(".webm"));
+});
+
+test("Stage 2 shared material link validation and file materialType inference", () => {
+  // Non-document-backed materials require valid http/https URL unless materialType is "text"
+  assert.ok(validateMaterialLink({ materialType: "external_link", externalUrl: "" }));
+  assert.ok(validateMaterialLink({ materialType: "video", externalUrl: "ftp://bad.example" }));
+  assert.ok(validateMaterialLink({ materialType: "pdf", externalUrl: "not-a-url" }));
+  assert.equal(validateMaterialLink({ materialType: "external_link", externalUrl: "https://example.com" }), null);
+  assert.equal(validateMaterialLink({ materialType: "text", externalUrl: "" }), null);
+  assert.ok(validateMaterialLink({ materialType: "text", externalUrl: "javascript:alert(1)" }));
+
+  // Document-backed materials do not require externalUrl on edit
+  assert.equal(
+    validateMaterialLink({ materialType: "pdf", externalUrl: "" }, { isDocumentBacked: true }),
+    null,
+  );
+
+  // inferMaterialTypeFromFile sets "pdf" for .pdf (case-insensitive), otherwise "document"
+  assert.equal(inferMaterialTypeFromFile({ name: "syllabus.pdf" }), "pdf");
+  assert.equal(inferMaterialTypeFromFile({ name: "HANDOUT.PDF" }), "pdf");
+  assert.equal(inferMaterialTypeFromFile({ name: "notes.docx" }), "document");
+  assert.equal(inferMaterialTypeFromFile({ name: "slides.pptx" }), "document");
 });

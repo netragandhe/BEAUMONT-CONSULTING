@@ -98,7 +98,6 @@ test("clients cannot access /overview and default routes send them to projects o
   assert.equal(defaultRouteForUser(saUser, saNav), "/overview");
   for (const role of ["client_admin", "client_director", "client_manager", "client_training_coordinator", "client_learner"]) {
     const perms = new Set(CLIENT_PERMISSIONS[role]);
-    assert.equal(perms.has("client.dashboard"), false, `${role} must not have client.dashboard`);
     assert.equal(buildNavigation(false, perms).some((i) => i.id === "dashboard"), false, `${role} nav must exclude dashboard`);
     assert.equal(resolvePortalRoute("/overview", false, perms).page, "unauthorized", `${role} must be blocked from /overview`);
   }

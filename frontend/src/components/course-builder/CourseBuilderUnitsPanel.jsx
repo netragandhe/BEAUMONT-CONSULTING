@@ -12,6 +12,7 @@ export default function CourseBuilderUnitsPanel({
   units = [],
   selectedUnitId,
   onSelectUnit,
+  disabled = false,
   token,
   onChanged,
   onNotice,
@@ -270,7 +271,8 @@ export default function CourseBuilderUnitsPanel({
                       <button
                         type="button"
                         className="table-link builder-select-btn"
-                        onClick={() => onSelectUnit(unit.id)}
+                        disabled={disabled}
+                        onClick={() => !disabled && onSelectUnit(unit.id)}
                       >
                         {idx + 1}. {unit.title}
                       </button>
