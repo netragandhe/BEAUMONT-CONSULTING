@@ -586,6 +586,10 @@ reminder: { id, recipient { id, fullName, role: learner|manager }, offsetDays, d
 
 ### Endpoints
 
+All endpoints below require `Authorization: Bearer <token>`.
+- **Scope & access restrictions:** Staff (`consultant`, `trainer`) are scoped to their assigned organisations (`404` outside scope). Client manager/compliance views (`/client/training/assignments*`, `/client/training/compliance/*`) are restricted to the caller's organisation and return `403 FORBIDDEN` for project-restricted `client_manager` users (`denyProjectScoped`). Client endpoints reject `organisationId` (`422`).
+- **Common errors:** `401` unauthenticated; `403` missing permission or `client_manager` on org-wide compliance; `404` unknown or out-of-scope `orgId`/`assignmentId`/`userId`/`courseId`/`lessonId`; `422` validation errors (invalid UUID, invalid date range `dueFrom > dueTo`, unknown query/body fields).
+
 | Who | Method & path | Permission | Request → response |
 |---|---|---|---|
 | Staff | `POST /admin/organisations/:orgId/training-assignments` | `training.assign` | See **Create** below. → `201`. |
@@ -801,3 +805,25 @@ Extends D1-MP6 and D1-MP10 additively. No permissions were added to `ROLE_PERMIS
 `certificate_expiry_reminders`, `certificate_renewal_reminders` (includes org-scoped manager compliance digest), `mandatory_training_reminders`, `overdue_training_notifications`, `certificate_pdf_retry`, `email_delivery_retry`. Invoked by in-process scheduler when `CRON_ENABLED=1` (graceful shutdown on SIGTERM/SIGINT) or via `node src/scripts/run-jobs.js [jobName|all]`.
 
 
+
+
+## Learning Outcomes (D1-MP13)
+
+Predefined learning outcomes per course (and optionally per course module/unit) plus tenant-isolated learner outcome progress (`not_started` | `in_progress` | `achieved`). Uses existing permissions (`training.course.read`, `training.course.manage`, `training.compliance.read`, `training.assign`, `client.training.read`, `client.training.self.read`, `client.training.self.complete`, `client.training.compliance.read`).
+
+**Outcome DTO:** `{ id, courseId, moduleId | null, moduleTitle | null, code | null, title, description | null, sortOrder, isActive, createdAt, updatedAt }`
+**LearnerOutcome DTO:** `OutcomeDTO + { progress: { status: "not_started"|"in_progress"|"achieved", assignmentId | null, notes | null, assessedBy | null, achievedAt | null, updatedAt | null } }`
+**Summary DTO:** `{ total, achieved, inProgress, notStarted, incomplete }`
+
+| Who | Method & path | Permission | Request → response |
+|---|---|---|---|
+| Staff | `GET /admin/courses/:courseId/outcomes?moduleId=&includeInactive=` | `training.course.read` | → `{ data: [OutcomeDTO] }` (`404` if course missing) |
+| Staff | `POST /admin/courses/:courseId/outcomes` | `training.course.manage` | `{ title, description?, code?, moduleId?, sortOrder?, isActive? }` → `201 { data: OutcomeDTO }` (`409` duplicate `code`, `404` invalid `moduleId`) |
+| Staff | `PATCH /admin/courses/:courseId/outcomes/:outcomeId` | `training.course.manage` | Partial update → `{ data: OutcomeDTO }` |
+| Staff | `DELETE /admin/courses/:courseId/outcomes/:outcomeId` | `training.course.manage` | → `{ data: { id, deleted: true } }` (`409` if learner progress exists) |
+| Staff | `GET /admin/organisations/:orgId/learners/:userId/outcomes?courseId=&assignmentId=` | `training.compliance.read` | Org-scoped (`404` outside scope) → `{ data: { items: [LearnerOutcomeDTO], summary } }` |
+| Staff | `PUT /admin/organisations/:orgId/learners/:userId/outcomes/:outcomeId` | `training.assign` | `{ status, assignmentId?, notes? }` → `{ data: LearnerOutcomeDTO }` (`404` outside scope) |
+| Client | `GET /client/training/courses/:courseId/outcomes?moduleId=` | `client.training.read` | Active outcomes on `active` courses only (`404` otherwise) → `{ data: [OutcomeDTO] }` |
+| Learner | `GET /client/training/my-outcomes?courseId=&assignmentId=` | `client.training.self.read` | Own outcomes in caller's org only → `{ data: { items: [LearnerOutcomeDTO], summary } }` |
+| Learner | `POST /client/training/courses/:courseId/outcomes/:outcomeId/progress` | `client.training.self.complete` | `{ status: "not_started"|"in_progress"|"achieved", assignmentId?, notes? }` → `{ data: LearnerOutcomeDTO }` (unique per org/user/outcome) |
+| Client Manager+ | `GET /client/training/compliance/learners/:userId/outcomes?courseId=` | `client.training.compliance.read` | Caller's org only (`403` for `client_manager` & `client_learner`, `404` cross-org user) → `{ data: { items, summary } }` |
