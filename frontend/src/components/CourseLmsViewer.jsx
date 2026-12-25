@@ -160,6 +160,8 @@ export function CourseDetailLmsView({
   const [courseState, setCourseState] = useState({ status: "loading", data: null, error: "" });
   const [expandedModules, setExpandedModules] = useState({});
   const [lessonDetail, setLessonDetail] = useState({ status: "idle", data: null, error: "" });
+  const [courseProgress, setCourseProgress] = useState(null);
+  const [markingComplete, setMarkingComplete] = useState(false);
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -239,6 +241,50 @@ export function CourseDetailLmsView({
       });
     return () => controller.abort();
   }, [activeLessonSummary, courseId, courseState.status, initialLessonId, isStaff, token]);
+
+  useEffect(() => {
+    if (isStaff || !courseId) return undefined;
+    const controller = new AbortController();
+    apiRequest(`/client/training/courses/${encodeURIComponent(courseId)}/progress`, { token, signal: controller.signal })
+      .then((res) => {
+        if (!controller.signal.aborted && res?.data) setCourseProgress(res.data);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [courseId, isStaff, reload, token]);
+
+  useEffect(() => {
+    if (isStaff || !courseId || !initialLessonId || lessonDetail.status !== "ready") return undefined;
+    const controller = new AbortController();
+    apiRequest(
+      `/client/training/courses/${encodeURIComponent(courseId)}/lessons/${encodeURIComponent(initialLessonId)}/progress`,
+      { token, method: "POST", body: { status: "in_progress" }, signal: controller.signal },
+    )
+      .then((res) => {
+        if (!controller.signal.aborted && res?.data) setCourseProgress(res.data);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [courseId, initialLessonId, isStaff, lessonDetail.status, token]);
+
+  async function markLessonComplete(lessonId) {
+    if (markingComplete || isStaff) return;
+    setMarkingComplete(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await apiRequest(
+        `/client/training/courses/${encodeURIComponent(courseId)}/lessons/${encodeURIComponent(lessonId)}/progress`,
+        { token, method: "POST", body: { status: "completed" } },
+      );
+      if (res?.data) setCourseProgress(res.data);
+      setNotice("Lesson marked as completed.");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setMarkingComplete(false);
+    }
+  }
 
   async function downloadMaterial(lessonId, material) {
     setError("");
@@ -419,9 +465,14 @@ export function CourseDetailLmsView({
             </div>
           )}
 
-          <p className="muted lms-note-small">
-            Note: Backend lesson progress APIs now exist (D1-MP10); frontend completion checkboxes and server-side video resume positions are not yet integrated.
-          </p>
+          {!isStaff && courseProgress && (
+            <div className="lms-progress-summary" style={{ marginTop: 14 }}>
+              <strong>Course progress: {courseProgress.progressPercent ?? 0}%</strong>
+              <span className="muted" style={{ display: "block", fontSize: 12 }}>
+                {courseProgress.completedItems ?? 0} of {courseProgress.requiredItems ?? 0} items completed
+              </span>
+            </div>
+          )}
         </aside>
 
         <section className="panel module-panel lms-main">
@@ -486,6 +537,20 @@ export function CourseDetailLmsView({
               <PanelHeading
                 title={activeLesson.title}
                 subtitle={`${label(activeLesson.contentType || "lesson")}${formatDuration(activeLesson.durationMinutes) ? ` · ${formatDuration(activeLesson.durationMinutes)}` : ""}`}
+                actions={!isStaff && (() => {
+                  const done = Boolean(courseProgress?.lessons?.items?.find((i) => i.lessonId === activeLesson.id)?.completed);
+                  return (
+                    <button
+                      type="button"
+                      className={`button ${done ? "button-secondary" : "button-primary"} button-small`}
+                      disabled={markingComplete}
+                      onClick={() => markLessonComplete(activeLesson.id)}
+                    >
+                      <CheckCircleIcon size={14} />
+                      {markingComplete ? "Saving…" : done ? "Completed" : "Mark lesson complete"}
+                    </button>
+                  );
+                })()}
               />
               {activeLesson.description && <p className="muted lms-lesson-desc">{activeLesson.description}</p>}
 
