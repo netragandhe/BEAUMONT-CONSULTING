@@ -253,6 +253,9 @@ async function upsertOutcomeProgress(req, { organisationId, userId, courseId, ou
       course_id: courseId,
     });
     if (!assignment) throw AppError.notFound('Training assignment not found for this learner and course');
+    if (assignment.status === 'cancelled') {
+      throw AppError.conflict('Cannot link outcome progress to a cancelled training assignment');
+    }
   }
 
   const now = nowSql();
@@ -268,7 +271,7 @@ async function upsertOutcomeProgress(req, { organisationId, userId, courseId, ou
     if (existing) {
       await db.update('ct_learner_outcome_progress', { id: existing.id }, {
         status: body.status,
-        assignment_id: resolvedAssignmentId !== null ? resolvedAssignmentId : existing.assignment_id,
+        assignment_id: body.assignmentId !== undefined ? resolvedAssignmentId : existing.assignment_id,
         notes: body.notes !== undefined ? body.notes : existing.notes,
         assessed_by: assessedBy ?? existing.assessed_by,
         achieved_at: body.status === 'achieved' ? (existing.achieved_at || achievedAt) : null,
