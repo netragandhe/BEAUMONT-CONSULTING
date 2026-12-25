@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest, formatDate, label } from "../api";
 import {
   AwardIcon,
@@ -39,13 +39,25 @@ import TrainingMatrix from "./TrainingMatrix";
 function LearnerRecordModal({ userId, initialRow = null, isStaff, token, onClose }) {
   const [state, setState] = useState({ status: "loading", data: initialRow, error: "" });
   const [reload, setReload] = useState(0);
+  const closeBtnRef = useRef(null);
 
   useEffect(() => {
+    const previousFocus = document.activeElement;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    closeBtnRef.current?.focus();
+
     function handleKey(event) {
       if (event.key === "Escape") onClose();
     }
     document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("keydown", handleKey);
+      document.body.style.overflow = prevOverflow;
+      if (previousFocus && typeof previousFocus.focus === "function") {
+        previousFocus.focus();
+      }
+    };
   }, [onClose]);
 
   useEffect(() => {
@@ -94,7 +106,13 @@ function LearnerRecordModal({ userId, initialRow = null, isStaff, token, onClose
               <p className="muted" style={{ margin: "4px 0 0" }}>{record.learner.email}</p>
             )}
           </div>
-          <button type="button" className="icon-button" aria-label="Close learner record" onClick={onClose}>
+          <button
+            ref={closeBtnRef}
+            type="button"
+            className="icon-button"
+            aria-label="Close learner record"
+            onClick={onClose}
+          >
             <CloseIcon size={18} />
           </button>
         </div>
@@ -378,6 +396,7 @@ export default function TrainingComplianceDashboard({
     <div className="stack-md" style={{ marginBottom: 18 }}>
       <section className="panel module-panel" aria-labelledby="mandatory-compliance-heading">
         <PanelHeading
+          headingId="mandatory-compliance-heading"
           title="Mandatory training compliance"
           subtitle="Tracks mandatory course assignments and certificate validity. Optional training is excluded from compliance percentages."
         />
@@ -470,6 +489,7 @@ export default function TrainingComplianceDashboard({
 
       <section className="panel table-panel" aria-labelledby="compliance-by-learner-heading">
         <PanelHeading
+          headingId="compliance-by-learner-heading"
           title="By learner (mandatory training)"
           subtitle="Click any learner to inspect their course assignments and certificates."
         />
@@ -526,7 +546,7 @@ export default function TrainingComplianceDashboard({
                         </td>
                         <td>
                           {row.nextDueDate ? (
-                            <span style={overdue > 0 ? { color: "var(--danger, #c62828)", fontWeight: 600 } : undefined}>
+                            <span style={overdue > 0 ? { color: "var(--status-error-fg)", fontWeight: 600 } : undefined}>
                               {formatDate(row.nextDueDate)}
                             </span>
                           ) : (
@@ -570,6 +590,7 @@ export default function TrainingComplianceDashboard({
 
       <section className="panel table-panel" aria-labelledby="compliance-by-course-heading">
         <PanelHeading
+          headingId="compliance-by-course-heading"
           title="By course (mandatory training)"
           subtitle="Mandatory assignment completion and overdue counts per course."
         />

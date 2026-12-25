@@ -33,11 +33,11 @@ export function StatGrid({ stats }) {
   );
 }
 
-export function PanelHeading({ title, subtitle, actions }) {
+export function PanelHeading({ title, subtitle, actions, headingId }) {
   return (
     <div className="panel-heading">
       <div>
-        <h2>{title}</h2>
+        <h2 id={headingId || undefined}>{title}</h2>
         {subtitle && <p>{subtitle}</p>}
       </div>
       {actions || null}

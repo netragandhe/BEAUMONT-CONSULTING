@@ -78,6 +78,7 @@ export default function TrainingMatrix({ token, isStaff, organisationId, courseI
   return (
     <section className="panel table-panel" aria-labelledby="training-matrix-heading">
       <PanelHeading
+        headingId="training-matrix-heading"
         title="Training matrix"
         subtitle="Every learner against every assigned course, mandatory and optional."
         actions={hasGrid ? (
