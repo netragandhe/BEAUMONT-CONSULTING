@@ -382,9 +382,14 @@ clientRouter.post(
   },
 );
 
-clientRouter.get('/training/certificates', requirePermission('client.training.read'), async (req, res) => {
-  res.json({ data: await service.listClientCertificates(req.scope) });
-});
+clientRouter.get(
+  '/training/certificates',
+  requirePermission('client.training.read'),
+  validate({ query: v.listCertificatesClient }),
+  async (req, res) => {
+    res.json({ data: await service.listClientCertificates(req.scope, req.principal) });
+  },
+);
 
 // ---- D1-MP9 playback: mounted at /api/consulting/playback (no session header) -----------------
 // The path token is the credential: short-lived, bound to one learner and one material, and

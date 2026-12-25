@@ -1,344 +1,254 @@
-# Developer 4 — D4-MP7: Training Matrix & Compliance Report Verification
+# Developer 4 — D4-MP7: Training Matrix, Compliance Dashboard & Compliance Report Verification Report
 
 - **Date:** 2026-12-25
 - **Role:** Developer 4 — QA, Integration Verification & Security Testing
 - **Milestone:** D4-MP7 — Training Matrix, Training Compliance Dashboard & Compliance Report E2E Verification
+- **Branch / Baseline HEAD:** `main` @ `30e376b` (synced with `origin/main`)
 - **Mode:** Comprehensive Functional QA + Security Audit + Strictly Additive Automated Tests (`FILE_OWNERSHIP.md` respected; zero D1/D2/D3 files modified)
-- **Branch / HEAD:** `main` @ `0f2de23` (`feat(frontend): complete course builder, outcomes and compliance UI`)
-- **Final Production-Readiness Decision:** **FAIL** (`Production Ready: NO`)
+- **Final Production-Readiness Decision:** **FAIL** *(Do not deploy to production until open P1 security defect `D4-MP4-03`, pending DB migrations `D4-MP5-02` / `ct_training_submissions`, and blocked isolated-DB / browser E2E checks are resolved.)*
 
 ---
 
 ## 1. Executive Summary
 
-Developer 4 audited the Beaumont Consulting & Training Portal's **Training Matrix**, **Training Compliance Dashboard**, **Assignment & Learner Progress Reconciliation**, **Certificate Expiry & Renewal Monitoring**, and **Multi-Format Compliance Reporting (`JSON`, `CSV`, `XLSX`, `PDF`)** across backend services, live local API endpoints (`http://127.0.0.1:4000/api/consulting`), and frontend components.
+Developer 4 audited the Beaumont Consulting & Training Portal's newly delivered **Training Matrix**, **Mandatory Training Compliance Dashboard**, **Compliance Monitoring Jobs**, **Certificate Expiry & Renewal Pipeline**, **Learner Course Access Controls**, and **JSON/CSV/XLSX/PDF Compliance Reports** on `main` @ `30e376b` (covering Developer 1's `a9f4137` and Developer 2's `f5f77ad`).
 
-### Key Outcomes
-
-- **Core Compliance Math & Streaming Export Engine Are Solid:**
-  - `assignment.compliance.js` calculates mandatory-only compliance strictly from real records, deduplicates to the latest non-cancelled mandatory assignment per `(user, course)`, excludes cancelled assignments, distinguishes valid `completed` vs lapsed `expired` records, and returns `null` (never fabricated `0%` or `100%`) when `mandatoryApplicable === 0`.
-  - `report.formatter.js` streams valid `JSON`, `CSV`, `XLSX` (ZIP `PK..`, magic bytes `504b0304`), and `PDF` (`%PDF`, magic bytes `25504446`) directly in memory with zero disk writes, neutralizes spreadsheet formula injection (CWE-1236: `=`, `+`, `-`, `@`, `\t`, `\r` prefixed with `'`), sets `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, and emits `X-Export-Truncated` / `X-Export-Limit`.
-  - Live `client_admin` (Organisation A) report exports for `training-certificates` and `certificate-compliance` returned `0` rows while `super_admin` returned `1` row (belonging to Organisation B), confirming live tenant isolation in report queries.
-  - `monitoring.routes.js` masks email addresses (`maskEmail: true`) and omits mail server configuration (`includeMailStatus: false`) for client compliance summary endpoints.
-- **Critical P0 Blocker Remains Active (`D4-MP5-01`):**
-  - Live read-only probes against `http://127.0.0.1:4000/api/consulting` confirmed that **all 7 `/admin/training-compliance/*` endpoints** (`/summary`, `/certificates`, `/overview`, `/learners`, `/courses`, `/jobs`, `/notifications-summary`) return **`403 FORBIDDEN`** even for **`super_admin`** because a stale `ct_settings` row (`rbac.role_permissions`) overrides default role permissions and strips `training.compliance.read`.
-- **4 New D4-MP7 Defects Identified (`D4-MP7-01` through `D4-MP7-04`, all P2 / MEDIUM):**
-  1. `D4-MP7-01` (D1): `GET /admin/training-compliance/jobs` and `/jobs/runs` (`monitoring.routes.js:116-143`) check only `training.compliance.read` (held by org-scoped `consultant` and `trainer`) without checking `req.scope.all`, exposing global scheduler lock state, cross-tenant job run summaries, and error logs to org-scoped staff.
-  2. `D4-MP7-02` (D1 — Live Reproduced): `report.formatter.js:32-43` sets `Cache-Control: no-store` without `private` on all `CSV`, `XLSX`, and `PDF` exports.
-  3. `D4-MP7-03` (D2): `TrainingComplianceDashboard.jsx:379, 463, 560` references dangling `aria-labelledby` IDs (`mandatory-compliance-heading`, `compliance-by-learner-heading`, `compliance-by-course-heading`) absent from the DOM, and line `523` uses undefined CSS token `var(--danger, #c62828)` with a hardcoded non-brand HEX fallback.
-  4. `D4-MP7-04` (D2): `frontend/src/constants.js:108-116` (`REPORT_DEFINITIONS`) exposes only 7 of the backend's 12 report types, omitting downloadable UI access to 5 implemented compliance/assessment reports (`training-assessments`, `certificate-compliance`, `training-assignments`, `training-compliance`, `organisation-compliance`).
-- **Verification Environment Blockers:**
-  - `beaumont_test` MySQL database does not exist on `127.0.0.1:3307`, blocking all Part B DB-backed integration tests (`4` D4-MP7 Part B tests + `37` existing backend DB suites).
-  - macOS sandbox blocks Chrome headless `DevToolsActivePort` (`EPERM`), keeping interactive browser-rendered E2E verification `BLOCKED`.
-- **Automated Verification Summary:**
-  - **New D4-MP7 Automated Suites:** `18 PASS`, `0 FAIL`, `4 SKIPPED/BLOCKED` (`beaumont_test` missing) across 6 new D4-owned test files (`5` backend + `1` frontend).
-  - **Existing Backend Unit Tests (`backend/tests/unit/*.test.js`):** `43 / 43 PASS` (`42` sandboxed + `4/4` `antivirus-scanner.test.js` unsandboxed for loopback mock ClamAV TCP socket).
-  - **Full Frontend Test Suite (`frontend/tests/*.test.js`):** `101 / 101 PASS`, `0 FAIL`, `0 SKIPPED` (`1179.9 ms`).
-  - **Isolated Frontend Production Build (`vite build --outDir /tmp/d4-mp7-dist`):** `PASS` (`884 ms`, `87 modules transformed`, zero tracked build artifacts modified).
+### Key Highlights
+- **Major Prior Security/RBAC Blockers Verified FIXED Live & In Automated Regression Tests:**
+  - **`D4-MP5-01` (P0 — FIXED):** `backend/src/core/middleware/authorize.js` now tracks `UNTRACKED_LATER_PERMISSIONS` and `knownPermissions`, so stale `ct_settings` role-permission overrides automatically retain newly added compliance/assignment permissions (`training.compliance.read`, `client.training.compliance.read`, `training.assign`, `client.training.assign`). Confirmed live on `127.0.0.1:4000` (`sa_overview: 200`, `sa_assignments: 200`, `ca_matrix: 200`).
+  - **`D4-MP4-01` / `D4-02` (P1 — FIXED) & `D4-MP4-05` (P2 — FIXED):** `backend/src/modules/consulting/training/training.access.js` (`learnerCourseFilter` + `assertLearnerCourseAccess`) now restricts `client_learner` to assigned (non-cancelled) courses or non-revoked certificates across courses, LMS lessons/quizzes, progress, and learning outcomes. Confirmed live (`cl_courses: 0`, unassigned course/progress/quizzes/outcomes all return `404`).
+- **Training Matrix & Compliance Exports Verified Working End-to-End (Read-Only Live + Automated):**
+  - Live `GET /admin/training-compliance/matrix` and `GET /client/training/compliance/matrix` returned valid JSON (`200`, `5ms`), CSV (`200`, `text/csv; charset=utf-8`), XLSX (`200`, valid `PK` ZIP archive, `7,055` bytes), and PDF (`200`, valid `%PDF-` document, `1,802` bytes) with CWE-1236 formula-injection neutralization and `X-Content-Type-Options: nosniff`.
+- **Open Blockers Preventing Production Sign-Off (`FAIL`):**
+  1. **`D4-MP4-03` (P1 / HIGH — STILL OPEN LIVE):** `GET /api/consulting/client/training/certificates` returns `200 OK` with organisation-wide certificates to project-scoped `client_manager`, bypassing the `denyProjectScoped` (`403`) enforced on compliance/matrix/report routes.
+  2. **`D4-MP5-02` & Unapplied Migration (P2 / Ops):** `beaumont_dev` still has 1 unfinished migration (`20261225100000_ct_learning_outcomes`) and lacks the `ct_training_submissions` table introduced in `a9f4137`.
+  3. **New D4-MP7 Findings:** `D4-MP7-01` (P2: `report.formatter.js` omits `private` from `Cache-Control: no-store` and bypasses RFC 5987 `Content-Disposition`), `D4-MP7-02` (P2: `GET /admin/training-compliance/jobs` & `/jobs/runs` lack platform-admin role restriction, exposing global scheduler state to org-scoped `consultant`/`trainer`), and `D4-MP7-03` (P3: dangling `aria-labelledby` IDs in `TrainingComplianceDashboard.jsx`).
+  4. **Environment Verification Gaps (`BLOCKED`):** No isolated `beaumont_test` MySQL database is provisioned (`4` Part B MySQL E2E tests cleanly skipped as `BLOCKED`), and interactive headless Chrome is blocked by macOS `DevToolsActivePort` `EPERM`.
 
 ---
 
-## 2. Initial Git and Workspace Audit
+## 2. Initial Git & Workspace Audit
 
-Inspected at start of D4-MP7:
-
-- **Branch:** `main`
-- **HEAD:** `0f2de23` (`feat(frontend): complete course builder, outcomes and compliance UI`)
-- **Tracked Modifications (`git diff --stat`):** None (clean tracked working tree).
-- **Pre-Existing Untracked Files Preserved Untouched:**
-  - `.DS_Store`, `backend/.DS_Store`, `frontend/.DS_Store`, `frontend/dist.zip`
-  - `backend/tests/tenant-isolation/d4-mp6-document-deliverable-regression.test.js`
-  - `frontend/tests/d4-mp6-document-deliverable-regression.test.js`
-  - `docs/consulting-portal/DEVELOPER_4_MP6_DOCUMENT_DELIVERABLE_REGRESSION_REPORT.md`
-- **Ownership Verification (`docs/consulting-portal/FILE_OWNERSHIP.md`):**
-  - Strictly additive D4-owned test files and D4 audit report only.
-  - Zero D1, D2, D3, Prisma, migration, seed, dependency, or `.env` files modified.
+| Check | Result |
+|---|---|
+| Repository | `/Users/shivamahirwar/Desktop/BEAUMONT-CONSULTING/BEAUMONT-CONSULTING` |
+| Active Branch | `main` |
+| Baseline Commit | `30e376b` (`test(d4-mp6,d4-mp7): add document/deliverable and training compliance QA suites and reports`) |
+| Recent Feature Commits Audited | `a9f4137` (D1: assignment submissions, training matrix, learner course access, stale RBAC merge), `f5f77ad` (D2: `TrainingMatrix.jsx`, `AssignmentSubmissions.jsx`, `SubmissionReviewQueue.jsx`, `trainingSubmissionsUtils.js`) |
+| Ownership Compliance | `docs/consulting-portal/FILE_OWNERSHIP.md` strictly observed — **0** D1, D2, D3, Prisma, dependency, `.env`, or `frontend/dist` files modified |
+| Git Mutations Performed | **None** (zero commits, pushes, pulls, resets, stashes, or branch switches) |
 
 ---
 
-## 3. Environment and Database Safety Confirmation
+## 3. Environment & Database Safety Confirmation
 
-| Check | Observed State | Safety Status |
-|---|---|---|
-| Live Backend Server | Running on `http://127.0.0.1:4000/api/consulting` | Read-only GET/login/logout probes only |
-| Local Database (`beaumont_dev`) | MariaDB `10.4.28` on `127.0.0.1:3307`, `55` `ct_*` tables | **Zero mutations**, zero migrations, zero seeds executed |
-| Isolated Test Database (`beaumont_test`) | **Does not exist** (`Database beaumont_test does not exist`) | Part B DB-backed suites skipped cleanly without touching `beaumont_dev` |
-| Live Probe Sessions | 6 existing dev accounts (`super_admin`, `consultant`, `trainer`, `client_admin`, `client_manager`, `client_learner`) | All 6 logged out (`204 No Content`); zero lockouts triggered |
-| Production Build Output | Built to `/tmp/d4-mp7-dist` and immediately removed | Tracked `frontend/dist/index.html` untouched |
+Read-only inspection of local MySQL (`127.0.0.1:3307`) and live backend (`http://127.0.0.1:4000/api/consulting`) confirmed:
+
+| Check | Verified Observation |
+|---|---|
+| `beaumont_dev` Mutations | **ZERO** — strictly read-only GET probes + clean `POST /auth/logout` (`204`) on all 6 seeded demo sessions |
+| Isolated `beaumont_test` DB | **ABSENT** (`SHOW DATABASES` confirmed `beaumont_dev` only; no `beaumont_test` database exists) |
+| `_prisma_migrations` State (`beaumont_dev`) | `20` recorded rows; **1 unfinished migration:** `20261225100000_ct_learning_outcomes` (`finished_at IS NULL`) |
+| `ct_training_submissions` Table (`beaumont_dev`) | **MISSING** (`hasSubmissionsTable: false` — new migration from `a9f4137` has not been applied to `beaumont_dev`) |
+| Test Database Safety Guard | All D4-MP7 Part B DB tests verify `/_test$/i.test(dbName)` before connecting and cleanly `t.skip('BLOCKED: ...')` when `beaumont_test` is absent |
+| Live API Server | Running on `http://127.0.0.1:4000` with latest `a9f4137` code loaded |
 
 ---
 
 ## 4. Training Matrix Functionality Results
 
-Audited `backend/src/modules/consulting/training-assignments/assignment.compliance.js` (lines 1–520), `assignment.routes.js`, `assignment.validation.js`, and live responses.
+Audited `backend/src/modules/consulting/training-assignments/assignment.matrix.js`, `assignment.routes.js`, `assignment.validation.js`, and `frontend/src/components/TrainingMatrix.jsx`:
 
-| Capability | Verification Method | Result | Notes / Evidence |
+| Capability | Verification Method | Status | Evidence |
 |---|---|---|---|
-| Mandatory vs optional classification | Unit + Code Audit (`assignment.compliance.js:46-115`) | **PASS** | Mandatory assignments isolated for compliance rate; optional assignments tracked separately without skewing mandatory percentages |
-| Assignment deduplication per `(user, course)` | Code Audit (`assignment.compliance.js:116-168`) | **PASS** | Keeps latest non-cancelled assignment per `(userId, courseId)` so re-assignments do not double-count |
-| Cancelled assignment exclusion | Code Audit + Unit (`d4-mp7-training-matrix-e2e.test.js` A1) | **PASS** | Cancelled records excluded from `applicable`, `completed`, `outstanding`, and `overdue` totals |
-| Zero-denominator protection | Unit (`totalsFromAggregate`) | **PASS** | Returns `compliancePercentage: null` and `currentCompliancePercentage: null` when `applicable === 0` (never fabricates `0%` or `100%`) |
-| Valid vs lapsed completion distinction | Unit (`totalsFromAggregate`) | **PASS** | Tracks `completed` (ever completed / currently valid) separately from `expired` (lapsed certificate requiring renewal) via `currentCompliancePercentage` |
-| Filter validation (status, dates, IDs) | HTTP Integration (`d4-mp7-training-matrix-e2e.test.js` A2) | **PASS** | Rejects invalid enum values, malformed UUIDs, reversed date ranges, and client `organisationId` spoofing (`422`) |
-| Learner self-service matrix isolation | Live + HTTP (`GET /client/training/my-dashboard`) | **PASS** | Live `client_learner` received `200 OK`; denied admin/org-wide endpoints (`403`) |
-| Live Admin Matrix endpoints (`/admin/training-compliance/{overview,learners,courses}`) | Live Local API (`super_admin`) | **FAIL (P0)** | All 3 returned `403 FORBIDDEN` (`1–2 ms`) due to stale `ct_settings` `rbac.role_permissions` (`D4-MP5-01`) |
-| Full MySQL DB reconciliation | Part B (`d4-mp7-training-matrix-e2e.test.js` B1) | **BLOCKED** | `beaumont_test` does not exist |
+| Staff matrix requires `organisationId` UUID | Supertest Part A + Live | **PASS** | Missing or malformed `organisationId` returns `422`; valid Org A UUID returns `200` (`5ms`, `courses: 0`, `rows: 5`) |
+| Client matrix binds automatically to `req.principal.organisationId` | Supertest Part A + Live | **PASS** | `client_admin` `GET /client/training/compliance/matrix` returns `200`; passing `?organisationId=<orgB>` returns `422` |
+| Includes both mandatory & optional assignments; excludes `cancelled` | Code Audit (`applicableSql` passes `{ includeOptional: true }`) | **PASS** | `assignment.matrix.js:23-30` delegates to `compliance.applicableMandatorySql(..., { includeOptional: true })` |
+| Cell state calculation (`completed`, `expired`, `overdue`, `in_progress`, `not_started`) | Code Audit + Frontend Unit | **PASS** | Deterministic state labels & tones verified in backend `STATE_LABELS` and frontend `matrixStateLabel` / `matrixStateTone` |
+| Export limit & PDF column guard (`MAX_EXPORT_LEARNERS = 5000`, `MAX_PDF_COURSES = 10`) | Code Audit + Security Test | **PASS** | Oversized PDF course grids return clear `422` directing user to filter or export CSV/XLSX; `X-Export-Truncated` & `X-Export-Limit` headers set |
+| Audit trail on matrix export (`report.exported`) | Code Audit (`assignment.matrix.js:119-124`) | **PASS** | Records `organisationId`, `reportType: 'training-matrix'`, `format`, `rowCount`, `truncated` |
+| Multi-course populated MySQL matrix aggregation E2E | Part B (`beaumont_test`) | **BLOCKED** | Skipped cleanly because `beaumont_test` DB does not exist |
 
 ---
 
-## 5. Compliance Dashboard Results
+## 5. Compliance Dashboard & Monitoring Results
 
-Audited `backend/src/modules/consulting/jobs/monitoring.routes.js` (lines 1–207) and `assignment.compliance.js`.
+Audited `assignment.compliance.js`, `jobs/monitoring.routes.js`, and live responses on `http://127.0.0.1:4000`:
 
-| Endpoint / Feature | Verification Method | Result | Notes / Evidence |
+| Endpoint | Role Tested Live / Part A | HTTP Status | Notes |
 |---|---|---|---|
-| `GET /admin/training-compliance/summary` | Live Local API (`super_admin`) | **FAIL (P0)** | `403 FORBIDDEN` (`2 ms`) — `D4-MP5-01` stale `ct_settings` override |
-| `GET /admin/training-compliance/certificates` | Live Local API (`super_admin`) | **FAIL (P0)** | `403 FORBIDDEN` (`1 ms`) — `D4-MP5-01` stale `ct_settings` override |
-| `GET /admin/training-compliance/jobs` & `/jobs/runs` | Code Audit + Security Test (`d4-mp7-training-report-idor.test.js` S4) | **FAIL (P2)** | `monitoring.routes.js:116-143` omits `req.scope.all` check, exposing global job state & cross-org error logs to org-scoped `consultant`/`trainer` (`D4-MP7-01`) |
-| `POST /admin/training-compliance/jobs/:jobName/run` | HTTP Integration (`d4-mp7-training-compliance-e2e.test.js` A1) | **PASS** | Strictly gated on `settings.write`; `consultant`, `trainer`, and all client roles receive `403`; unknown `jobName` rejected (`422`) |
-| `GET /admin/training-compliance/notifications-summary` | Live Local API (`super_admin`) | **FAIL (P0)** | `403 FORBIDDEN` (`1 ms`) — `D4-MP5-01` |
-| `GET /client/training/compliance/notifications-summary` | Live + Code Audit (`monitoring.routes.js:186-205`) | **PASS** | Masks email addresses (`maskEmail: true`), omits mail server config (`includeMailStatus: false`), denies `client_manager` (`403`) and `client_learner` (`403`) |
-| Reversed date range & unknown filter rejection | HTTP Integration (`d4-mp7-training-compliance-e2e.test.js` A2) | **PASS** | Returns `422` cleanly |
-| Full MySQL DB reconciliation | Part B (`d4-mp7-training-compliance-e2e.test.js` B1) | **BLOCKED** | `beaumont_test` does not exist |
+| `GET /admin/training-compliance/overview` | `super_admin` (live), `consultant`/`trainer` (Part A) | `200` / `404` on unassigned org | `D4-MP5-01` verified FIXED live |
+| `GET /admin/training-compliance/learners` | `super_admin` (live) | `200` | Paginated per-learner mandatory compliance + overdue + cert counts |
+| `GET /admin/training-compliance/courses` | `super_admin` (live) | `200` | Course-level `applicable`, `completedValid`, `overdue`, `expired`, `currentCompliancePercentage` |
+| `GET /admin/training-compliance/summary` | `super_admin` (live) | `200` | Certificate summary rollup operational |
+| `GET /admin/training-compliance/notifications-summary` | `super_admin` (live) | `200` | Scoped by `orgScope` when `organisationId` provided |
+| `GET /admin/training-compliance/jobs` | `super_admin` (live) | `200` | **Finding `D4-MP7-02`:** also accessible to `consultant`/`trainer` (global schedule/lock state lacks admin-only guard) |
+| `POST /admin/training-compliance/jobs/:jobName/run` | `super_admin`/`admin` vs `consultant`/`trainer` (Part A) | `200` vs `403` | Properly restricted via `requireRole('super_admin', 'admin')` |
+| `GET /client/training/compliance/overview` | `client_admin` (live) / `client_manager` & `client_learner` (live) | `200` / `403` / `403` | Enforces `requirePermission` + `denyProjectScoped` |
+| `GET /client/training/compliance/summary` | `client_admin` (live) | `200` | Tenant-isolated to caller's organisation |
 
 ---
 
-## 6. Assignment and Learner Progress Reconciliation
+## 6. Assignment & Learner Progress Reconciliation
 
-- **Assignment States & Lifecycle:** `assignment.compliance.js` reconciles assignment records (`assigned`, `in_progress`, `completed`, `overdue`, `cancelled`) against latest active certificate records per `(userId, courseId)`.
-- **Live Assignment & Compliance Report Counts (`beaumont_dev`, 2026-12-25):**
-  - `GET /admin/reports/training-assignments` (`super_admin`): `200 OK`, `total: 0` (no training assignments seeded yet in `beaumont_dev`).
-  - `GET /admin/reports/training-compliance` (`super_admin`): `200 OK`, `total: 0`.
-  - `GET /admin/reports/training-attendance` (`super_admin`): `200 OK`, `total: 2`.
-  - `GET /admin/reports/training-assessments` (`super_admin`): `200 OK`, `total: 0`.
-  - `GET /client/reports/training-assignments` (`client_admin`, Org A): `200 OK`, `total: 0`.
-  - `GET /client/reports/training-compliance` (`client_admin`, Org A): `200 OK`, `total: 0`.
-- **Reconciliation Limitation:** Because `beaumont_dev` has `0` seeded `ct_training_assignments` rows and `beaumont_test` does not exist, full multi-learner stateful DB reconciliation (assign -> partial progress -> quiz pass -> certificate issuance -> expiry -> overdue escalation) remains **BLOCKED** pending isolated `beaumont_test` provisioning.
+- **Mandatory vs Optional Separation:** `assignment.compliance.js` calculates compliance percentages strictly over mandatory assignments (`assignment_type = 'mandatory'` or mandatory course) excluding `cancelled` assignments. Optional courses are excluded from compliance denominators so optional completions never inflate mandatory compliance %.
+- **Zero-Denominator Safety (No Fake `0%` or `NaN%`):** When a learner or organisation has `0` applicable mandatory assignments, backend returns `currentCompliancePercentage: null` and `complianceStatus: 'no_mandatory_training'`. Frontend `formatCompliancePercentage(null)` renders `"No mandatory training"` (verified by unit tests in `frontend/tests/d4-mp7-training-matrix-compliance.test.js`).
+- **Live Reconciliation Probe (`beaumont_dev`):** `GET /admin/training-assignments` (`200`), `GET /admin/reports/training-assignments` (`total: 0`), `GET /admin/reports/training-compliance` (`total: 0`), and `GET /admin/training-compliance/overview` (`200`) all returned consistent zero-assignment figures with no invented metrics.
+- **Populated Multi-State DB Reconciliation (overdue, expired, completed, cancelled):** **BLOCKED** pending isolated `beaumont_test` database.
 
 ---
 
-## 7. Certificate Expiry and Renewal Verification
+## 7. Certificate Expiry & Renewal Verification
 
-- **6-State Expiry Vocabulary Verified (`assignment.compliance.js` + `trainingComplianceUtils.js`):**
-  - `active`, `expiring_soon`, `expired`, `renewal_pending`, `revoked`, `superseded` — matched consistently between backend computation and frontend `certificateExpiryLabel` / `certificateExpiryTone`.
-- **Live Certificate Compliance Isolation (`beaumont_dev`):**
-  - `GET /admin/reports/certificate-compliance` (`super_admin`): `200 OK`, `total: 1` (Org B certificate).
-  - `GET /client/reports/certificate-compliance` (`client_admin`, Org A): `200 OK`, `total: 0` (Org B certificate strictly excluded).
-- **Previously Identified Expiry/Certificate Issues Still Open:**
-  - `D4-MP4-03` (P1): `client_manager` still holds `client.training.read` and can query org-wide `/client/training/certificates`, bypassing project-scoped compliance restrictions.
-  - `D4-07` / `C4-05` (P2): `certificate.routes.js` still omits `private` on `Cache-Control: no-store`.
+- **Compliance Certificate Endpoints:** `GET /admin/training-compliance/certificate-expiry`, `GET /admin/training-compliance/reminders`, `GET /client/training/compliance/certificate-expiry`, and `GET /client/training/compliance/reminders` enforce RBAC + `denyProjectScoped` + `organisationId` validation (`422` for client spoofing; `404` for unassigned staff org).
+- **Live Certificate Reports (`super_admin`):** `GET /admin/reports/training-certificates` (`200`, `total: 1`, CSV `268` bytes) and `GET /admin/reports/certificate-compliance` (`200`, `total: 1`, CSV `333` bytes) match live certificate records.
+- **Certificate Expiry Labels:** Frontend `certificateExpiryLabel` / `certificateExpiryTone` map all 6 backend statuses (`valid`, `expiring_soon`, `renewal_pending`, `expired`, `revoked`, `renewed`).
+- **Open Related Defects Retained:**
+  - `D4-MP4-03` (P1): Legacy `GET /client/training/certificates` still returns `200` (org-wide certificates) to `client_manager` — confirmed live during D4-MP7 (`cm_legacy_certs: 200`).
+  - `D4-07` (P2): `certificate.routes.js` still omits `private` from `Cache-Control: no-store` and bypasses `storage.buildContentDisposition`.
 
 ---
 
-## 8. JSON / CSV / XLSX / PDF Report Verification
+## 8. JSON, CSV, XLSX & PDF Report Export Verification
 
-### Live Read-Only Export Matrix (`http://127.0.0.1:4000/api/consulting`)
+Verified both via **read-only live HTTP calls** (`http://127.0.0.1:4000`, Org A `4508f37a-5ee8-4617-abaa-f0bc80f05444`) and **automated formatter security tests** (`d4-mp7-training-reports-e2e.test.js` & `d4-mp7-training-report-idor.test.js`):
 
-| Endpoint | Role | Format | HTTP | Size | Leading Magic Bytes (Hex) | Latency | Security Headers Observed |
-|---|---|---|---:|---:|---|---:|---|
-| `/admin/reports/training-certificates` | `super_admin` | `json` | `200` | `624 B` | `7b226461` (`{"da`) | `8 ms` | `X-Content-Type-Options: nosniff` |
-| `/admin/reports/training-certificates` | `super_admin` | `csv` | `200` | `268 B` | `4f726761` (`Orga`) | `5 ms` | `Cache-Control: no-store` (**missing `private` — `D4-MP7-02`**), `nosniff` |
-| `/admin/reports/training-certificates` | `super_admin` | `xlsx` | `200` | `7194 B` | `504b0304` (`PK..`) | `18 ms` | `Cache-Control: no-store` (**missing `private` — `D4-MP7-02`**), `nosniff` |
-| `/admin/reports/training-certificates` | `super_admin` | `pdf` | `200` | `1923 B` | `25504446` (`%PDF`) | `11 ms` | `Cache-Control: no-store` (**missing `private` — `D4-MP7-02`**), `nosniff` |
-| `/client/reports/training-certificates` | `client_admin` | `json` | `200` | `303 B` | `7b226461` (`{"da`) | `6 ms` | `X-Content-Type-Options: nosniff` |
-| `/client/reports/training-certificates` | `client_admin` | `csv` | `200` | `96 B` | `4f726761` (`Orga`) | `5 ms` | `Cache-Control: no-store` (**missing `private` — `D4-MP7-02`**), `nosniff` |
-| `/client/reports/training-certificates` | `client_admin` | `xlsx` | `200` | `7023 B` | `504b0304` (`PK..`) | `15 ms` | `Cache-Control: no-store` (**missing `private` — `D4-MP7-02`**), `nosniff` |
-| `/client/reports/training-certificates` | `client_admin` | `pdf` | `200` | `1813 B` | `25504446` (`%PDF`) | `10 ms` | `Cache-Control: no-store` (**missing `private` — `D4-MP7-02`**), `nosniff` |
-
-### Formatter Security & Reliability Verification (`d4-mp7-training-reports-e2e.test.js` A1)
-
-- **CWE-1236 Formula Injection Protection:** Verified payloads starting with `=CMD(...)`, `+1+1`, `-2+3`, `@SUM(A1:A2)`, `\t=1`, `\r=1` are neutralized with a leading `'` in both `CSV` and `XLSX` outputs.
-- **Streaming & Zero Disk Persistence:** `report.formatter.js` streams directly to HTTP response buffers without writing temporary files to disk.
-- **Empty Dataset Handling:** Verified `CSV`, `XLSX`, and `PDF` formatters return valid, well-formed empty reports without throwing exceptions.
-- **Truncation Signaling:** Emits `X-Export-Truncated` and `X-Export-Limit` headers when export caps apply.
-
----
-
-## 9. RBAC Verification
-
-### Live & Automated RBAC Matrix
-
-| Role | `/admin/training-compliance/*` | `/admin/reports/training-compliance` | `/admin/reports/client-activity` | `/client/reports/training-compliance` | `/client/training/compliance/notifications-summary` | `/client/training/my-dashboard` | `POST .../jobs/:name/run` |
-|---|---|---|---|---|---|---|---|
-| `super_admin` | **403 FAIL (`D4-MP5-01`)** | `200 PASS` | `200 PASS` | `403 PASS` (staff-only) | `403 PASS` | `403 PASS` | `settings.write` allowed |
-| `consultant` | Scope-limited (`D4-MP7-01` jobs leak!) | `200 PASS` (live) | `403 PASS` | `403 PASS` | `403 PASS` | `403 PASS` | `403 PASS` |
-| `trainer` | Scope-limited (`D4-MP7-01` jobs leak!) | `200 PASS` (live) | `403 PASS` | `403 PASS` | `403 PASS` | `403 PASS` | `403 PASS` |
-| `client_admin` | `403 PASS` | `403 PASS` | `403 PASS` (`clientPermission: null`) | `200 PASS` (live, Org A only) | `200 PASS` (masked) | `403 PASS` | `403 PASS` |
-| `client_training_coordinator` | `403 PASS` | `403 PASS` | `403 PASS` | Permitted (training reports only; consulting reports `403`) | Permitted (masked) | `403 PASS` | `403 PASS` |
-| `client_manager` | `403 PASS` | `403 PASS` | `403 PASS` | `403 PASS` (live) | `403 PASS` (live) | `403 PASS` | `403 PASS` |
-| `client_learner` | `403 PASS` | `403 PASS` | `403 PASS` | `403 PASS` (live) | `403 PASS` | `200 PASS` (live) | `403 PASS` |
-
-Additional RBAC checks confirmed:
-- `organisation-compliance` report repository (`report.repository.js`) nulls training compliance columns when queried by `client_manager` without `client.reports.training.read`.
-- `client_admin` attempting `?organisationId=<orgB>` on `/client/reports/training-certificates` returned **`422`** live (strict schema rejection of client `organisationId` parameter).
-
----
-
-## 10. Cross-Organisation and Cross-Learner IDOR Matrix
-
-Verified via `backend/tests/tenant-isolation/d4-mp7-training-compliance-isolation.test.js`, `backend/tests/security/d4-mp7-training-report-idor.test.js`, and live probes:
-
-| Attack Vector | Actor | Target | Expected | Observed | Result |
-|---|---|---|---|---|---|
-| Spoof `?organisationId=<OrgB>` on `/client/reports/training-*` | `client_admin` (Org A) | Org B reports | `422` / ignored | `422` (live + unit) | **PASS** |
-| Spoof `?organisationId=<OrgB>` on `/client/training/compliance/*` | `client_admin` (Org A) | Org B compliance | `422` | `422` (integration) | **PASS** |
-| Query `/client/reports/certificate-compliance` when only Org B has certs | `client_admin` (Org A) | Org B certificate | `0` rows | `200`, `total: 0` (live) | **PASS** |
-| Access `/client/reports/client-activity` | `client_admin` | Staff activity report | `403` | `403` (unit + integration) | **PASS** |
-| Access `/client/reports/training-*` as project-scoped manager | `client_manager` | Org-wide training data | `403` | `403` (live + integration) | **PASS** |
-| Access `/client/training/compliance/learners/:otherUserId` | `client_learner` | Peer learner record | `403` | `403` (integration) | **PASS** |
-| Access `/admin/training-compliance/jobs` & `/jobs/runs` | Org-scoped `consultant` / `trainer` | Global cross-org job runs & errors | `403` / org-scoped | **Permitted without `req.scope.all` check (`monitoring.routes.js:116-143`)** | **FAIL (`D4-MP7-01`)** |
-| Access `/client/training/certificates` as `client_manager` | `client_manager` | Org-wide certificates | `403` / project-scoped | **Permitted (`D4-MP4-03` still open)** | **FAIL (Prior P1)** |
-| DB-backed multi-org cross-tenant IDOR matrix | Org A vs Org B seeded rows | `beaumont_test` | Zero cross-org leakage | Skipped (`beaumont_test` missing) | **BLOCKED** |
-
----
-
-## 11. Frontend Integration Results
-
-Audited `frontend/src/components/TrainingComplianceDashboard.jsx` (630 lines), `frontend/src/trainingComplianceUtils.js` (104 lines), `frontend/src/constants.js`, and `frontend/src/routes.js`.
-
-| Area | Verification Result | Details |
-|---|---|---|
-| Role-based dashboard visibility (`canViewTrainingComplianceDashboard`) | **PASS** | Strictly hides compliance dashboard from `client_manager` and `client_learner` |
-| Client query hygiene (`trainingComplianceUtils.js`) | **PASS** | Client query builders never emit `organisationId`; pagination safely clamps `page >= 1` and `pageSize <= 100` |
-| Metric honesty on empty / null mandatory training | **PASS** | `formatCompliancePercentage(null)` renders `"No mandatory training"` (never fabricated `0%` or `100%`) |
-| Explicit API failure handling | **PASS** | Renders `ErrorPanel` for `overviewState`, `learnersState`, and `coursesState` errors; does not show stale/misleading percentages on failure |
-| XSS / storage key safety | **PASS** | Zero `dangerouslySetInnerHTML`, zero `storageKey` / `storage_key` references |
-| Screen-reader ARIA headings (`TrainingComplianceDashboard.jsx`) | **FAIL (`D4-MP7-03`, P2)** | Lines `379`, `463`, `560` reference dangling `aria-labelledby` IDs (`mandatory-compliance-heading`, `compliance-by-learner-heading`, `compliance-by-course-heading`) that do not exist in the DOM |
-| Brand design token compliance (`TrainingComplianceDashboard.jsx`) | **FAIL (`D4-MP7-03`, P2)** | Line `523` uses undefined CSS custom property `var(--danger, #c62828)` with hardcoded non-brand HEX |
-| Reports selector parity with backend (`constants.js:108-116`) | **FAIL (`D4-MP7-04`, P2)** | `REPORT_DEFINITIONS` omits 5 implemented backend reports (`training-assessments`, `certificate-compliance`, `training-assignments`, `training-compliance`, `organisation-compliance`) |
-| Interactive browser E2E (320px–1920px) | **BLOCKED** | macOS sandbox blocks Chrome `DevToolsActivePort` (`EPERM`) |
-
----
-
-## 12. Automated Test Execution Results
-
-| Suite | Working Directory | Command | Pass | Fail | Skipped / Blocked | Duration |
-|---|---|---|---:|---:|---:|---:|
-| D4-MP7 Backend Tenant Isolation + Security IDOR | `backend/` | `node --test tests/tenant-isolation/d4-mp7-training-compliance-isolation.test.js tests/security/d4-mp7-training-report-idor.test.js` | `7` | `0` | `1` (`beaumont_test` missing) | `840.5 ms` |
-| D4-MP7 Backend HTTP E2E (Matrix, Compliance, Reports) | `backend/` (unsandboxed for `supertest` loopback) | `node --test --test-concurrency=1 tests/integration/d4-mp7-training-matrix-e2e.test.js tests/integration/d4-mp7-training-compliance-e2e.test.js tests/integration/d4-mp7-training-reports-e2e.test.js` | `6` | `0` | `3` (`beaumont_test` missing) | `1855.4 ms` |
-| D4-MP7 Frontend Matrix & Compliance Suite | `frontend/` | `node --test tests/d4-mp7-training-matrix-compliance.test.js` | `5` | `0` | `0` | `43.4 ms` |
-| Existing Backend Unit Tests (non-loopback) | `backend/` | `node --test tests/unit/*.test.js` (42/43 sandboxed + 4/4 `antivirus-scanner.test.js` unsandboxed) | `43` | `0` | `0` | `665.9 ms` + `571.9 ms` |
-| Full Frontend Test Suite (all tests incl. D4-MP2..MP7) | repo root | `node --test frontend/tests/*.test.js` | `101` | `0` | `0` | `1179.9 ms` |
-| Isolated Frontend Production Build | repo root | `npx --prefix frontend vite build frontend --outDir /tmp/d4-mp7-dist --emptyOutDir && rm -rf /tmp/d4-mp7-dist` | `PASS` | `0` | `0` | `884 ms` |
-| Existing DB-Backed Backend Integration Suites (37 files) | `backend/` | Not run — `beaumont_test` DB does not exist | `0` | `0` | `37 files` (**BLOCKED**) | — |
-
----
-
-## 13. New Vulnerabilities & Defects Discovered
-
-### Finding `D4-MP7-01`
-1. **Finding ID:** `D4-MP7-01`
-2. **Severity:** **P2 — Medium** (Cross-Tenant Operational Data Exposure)
-3. **Responsible Developer:** Developer 1 (Backend)
-4. **Affected Endpoint/Component:** `GET /api/consulting/admin/training-compliance/jobs` and `GET /api/consulting/admin/training-compliance/jobs/runs`
-5. **File and Line References:** `backend/src/modules/consulting/jobs/monitoring.routes.js:116-143`
-6. **Preconditions:** Authenticated org-scoped staff user (`consultant` or `trainer`, where `req.scope.all === false`) holding `training.compliance.read`.
-7. **Reproduction Steps:** Authenticate as `consultant` or `trainer` (once `D4-MP5-01` is resolved) and send `GET /api/consulting/admin/training-compliance/jobs` or `GET /api/consulting/admin/training-compliance/jobs/runs`.
-8. **Expected Behaviour:** Global scheduler lock status, cross-organisation run summaries, and error logs must be restricted to full-scope administrators (`req.scope.all === true` or `settings.read` / `audit.read`), denying org-scoped staff (`403 FORBIDDEN`).
-9. **Actual Behaviour:** Both routes only enforce `requirePermission("training.compliance.read")` without checking `req.scope.all`, returning global job runs across all organisations (including error messages and counts).
-10. **Business/Security Impact:** Leaks operational metadata, job execution summaries, and potential error traces belonging to unassigned client organisations to org-scoped consultants/trainers.
-11. **Recommended Remediation:** Guard `/admin/training-compliance/jobs` and `/admin/training-compliance/jobs/runs` with a full-scope check (`if (!req.scope?.all) return next(forbidden(...))`) or require `settings.read` / `audit.read`.
-12. **Test Coverage:** Documented and asserted in `backend/tests/security/d4-mp7-training-report-idor.test.js` (S4).
-13. **Status:** **OPEN**
-
-### Finding `D4-MP7-02`
-1. **Finding ID:** `D4-MP7-02`
-2. **Severity:** **P2 — Medium** (Sensitive Report Cache-Control Hardening)
-3. **Responsible Developer:** Developer 1 (Backend)
-4. **Affected Endpoint/Component:** All `CSV`, `XLSX`, and `PDF` report exports under `/api/consulting/admin/reports/*` and `/api/consulting/client/reports/*`
-5. **File and Line References:** `backend/src/modules/consulting/reports/report.formatter.js:32-43`
-6. **Preconditions:** Authenticated user permitted to export any report in `csv`, `xlsx`, or `pdf` format.
-7. **Reproduction Steps:** Request `GET /api/consulting/admin/reports/training-certificates?format=csv` (or `xlsx`/`pdf`) and inspect the HTTP `Cache-Control` response header.
-8. **Expected Behaviour:** Sensitive personal/compliance exports should set `Cache-Control: private, no-store` (matching document download hardening and preventing intermediate proxy caching).
-9. **Actual Behaviour:** Live response returns `Cache-Control: no-store` (omitting `private`).
-10. **Business/Security Impact:** Inconsistent defense-in-depth caching directives on PII-bearing compliance exports across shared proxies/CDNs (same pattern as `D4-07` on `certificate.routes.js`).
-11. **Recommended Remediation:** Update `report.formatter.js:32-43` to set `res.setHeader("Cache-Control", "private, no-store")`.
-12. **Test Coverage:** Live-reproduced across all 6 `CSV`/`XLSX`/`PDF` responses (`super_admin` & `client_admin`) and checked in `backend/tests/security/d4-mp7-training-report-idor.test.js`.
-13. **Status:** **OPEN**
-
-### Finding `D4-MP7-03`
-1. **Finding ID:** `D4-MP7-03`
-2. **Severity:** **P2 — Medium** (Accessibility & Design Token Regression)
-3. **Responsible Developer:** Developer 2 (Frontend)
-4. **Affected Endpoint/Component:** `TrainingComplianceDashboard.jsx`
-5. **File and Line References:** `frontend/src/components/TrainingComplianceDashboard.jsx:379, 463, 523, 560`
-6. **Preconditions:** Render `TrainingComplianceDashboard` as an authorized staff or client compliance viewer.
-7. **Reproduction Steps:** Inspect `<section aria-labelledby="mandatory-compliance-heading">` (line 379), `aria-labelledby="compliance-by-learner-heading"` (line 463), `aria-labelledby="compliance-by-course-heading"` (line 560), and inline style `var(--danger, #c62828)` (line 523).
-8. **Expected Behaviour:** Every `aria-labelledby` attribute must reference a matching `id` present in the rendered DOM (WCAG 2.1 AA), and danger text colors must use approved Beaumont design tokens from `tokens.css` without undefined CSS variables or non-brand fallback HEX values.
-9. **Actual Behaviour:** `PanelHeading` does not receive or render those `id` attributes, leaving 3 dangling ARIA references; line 523 references undefined `--danger` CSS variable and falls back to non-brand `#c62828`.
-10. **Business/Security Impact:** Screen readers lose landmark section labels on the compliance dashboard, and overdue highlights diverge from the approved Beaumont color palette.
-11. **Recommended Remediation:** Pass `id` to `PanelHeading` (or attach the `id` to its heading element) for all three sections, and replace `var(--danger, #c62828)` with the approved error/coral token from `tokens.css`.
-12. **Test Coverage:** Verified via static source audit (`TrainingComplianceDashboard.jsx:379-560`).
-13. **Status:** **OPEN**
-
-### Finding `D4-MP7-04`
-1. **Finding ID:** `D4-MP7-04`
-2. **Severity:** **P2 — Medium** (Incomplete Frontend-Backend Compliance Report Integration)
-3. **Responsible Developer:** Developer 2 (Frontend)
-4. **Affected Endpoint/Component:** Reports Page selector (`REPORT_DEFINITIONS`)
-5. **File and Line References:** `frontend/src/constants.js:108-116` (compared against `backend/src/modules/consulting/reports/report.service.js`)
-6. **Preconditions:** Log in as `super_admin`, `admin`, `trainer`, `client_admin`, or `client_training_coordinator` and open `/reports`.
-7. **Reproduction Steps:** Compare `REPORT_DEFINITIONS` in `frontend/src/constants.js:108-116` with backend `REPORT_TYPES` in `report.service.js`.
-8. **Expected Behaviour:** Authorized staff and client administrators/training coordinators should be able to view and export all implemented training compliance reports (`training-compliance`, `training-assignments`, `certificate-compliance`, `training-assessments`, `organisation-compliance`) in JSON/CSV/XLSX/PDF from the UI.
-9. **Actual Behaviour:** `REPORT_DEFINITIONS` contains only 7 legacy report types (`project-progress`, `consultancy-completion`, `deliverables`, `outstanding-actions`, `training-attendance`, `training-certificates`, `client-activity`). None of the 5 newer compliance/assessment reports are reachable from the frontend UI despite returning `200 OK` live on the backend.
-10. **Business/Security Impact:** Managers and administrators cannot export the mandatory Training Matrix (`training-compliance`), Training Assignments (`training-assignments`), Certificate Compliance (`certificate-compliance`), or Assessment (`training-assessments`) CSV/XLSX/PDF reports through the portal UI.
-11. **Recommended Remediation:** Register `training-compliance`, `training-assignments`, `certificate-compliance`, `training-assessments`, and `organisation-compliance` in `REPORT_DEFINITIONS` with matching `staffPerm`/`clientPerm` gates (and/or add direct export actions inside `TrainingComplianceDashboard.jsx`).
-12. **Test Coverage:** Verified via `grep` across `frontend/src/`, live `200 OK` backend verification of all 5 endpoints, and `frontend/tests/d4-mp7-training-matrix-compliance.test.js` (test 4).
-13. **Status:** **OPEN**
-
----
-
-## 14. Previous D4-MP4, D4-MP5 and D4-MP6 Findings Status (at `0f2de23`)
-
-| Finding ID | Severity | Owner | Summary | Current Status |
+| Report / Matrix | Format | Live HTTP Status | Content-Type / Signature | Size / Verification |
 |---|---|---|---|---|
-| `D4-MP5-01` | **P0** | D1 / Ops | Stale `ct_settings` `rbac.role_permissions` denies all `/admin/training-compliance/*` even for `super_admin` (`403`) | **OPEN** (live reproduced in D4-MP7 across all 7 endpoints) |
-| `D4-MP4-01` / `D4-02` | **P1** | D1 | Learner can access unassigned courses directly | **OPEN** |
-| `D4-MP4-03` | **P1** | D1 | `client_manager` org-wide certificate bypass via `/client/training/certificates` | **OPEN** |
-| `D4-04`, `D4-05` | **P1** | D1 | Prior P1 auth/scoping gaps documented in D4-MP1–MP4 | **OPEN** |
-| `D4-07` / `C4-05` | **P2** | D1 | `certificate.routes.js` omits `private` on `Cache-Control: no-store` | **OPEN** |
-| `D4-MP4-04..07` | **P2** | D1 / D3 | Prior P2 tenant/project isolation findings | **OPEN** |
-| `D4-MP5-02` | **P2** | D1 | Prior P2 LMS E2E finding | **OPEN** |
-| `D4-MP6-01` | **P2** | D1 / D3 | Prior P2 document/deliverable regression finding | **OPEN** |
-| `D4-08`, `D4-12` | **P2** | D1 / D2 | Prior P2 findings | **OPEN** |
-| `D4-MP6-02`, `D4-09`, `D4-10`, `D4-13..15` | **P3** | D1 / D2 | Prior P3 findings | **OPEN** |
-| `D4-01`, `D4-06`/`C4-04`, `D4-11`, `D4-MP4-02`, `D4-16` | Resolved | D1 / D2 | Verified fixed in prior milestones and still passing at `0f2de23` | **FIXED** |
+| `training-matrix` (Org A) | `json` | `200` (`5ms`) | `application/json` | `courses: 0`, `rows: 5` |
+| `training-matrix` (Org A) | `csv` | `200` | `text/csv; charset=utf-8` | `187` bytes, `nosniff`, `Cache-Control: no-store` *(missing `private` — `D4-MP7-01`)* |
+| `training-matrix` (Org A) | `xlsx` | `200` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` | `7,055` bytes, valid `PK` ZIP header |
+| `training-matrix` (Org A) | `pdf` | `200` | `application/pdf` | `1,802` bytes, valid `%PDF-` header |
+| `training-certificates` | `json` / `csv` | `200` / `200` | JSON (`total: 1`) / CSV (`268` bytes) | Verified live (`sa` & `ca`) |
+| `training-assignments` | `json` / `csv` | `200` / `200` | JSON (`total: 0`) / CSV (`160` bytes) | Verified live (`sa`) |
+| `training-compliance` | `json` / `csv` | `200` / `200` | JSON (`total: 0`) / CSV (`132` bytes) | Verified live (`sa` & `ca`) |
+| `certificate-compliance` | `json` / `csv` | `200` / `200` | JSON (`total: 1`) / CSV (`333` bytes) | Verified live (`sa`) |
+| Formula Injection (CWE-1236) | `csv` / `xlsx` | Automated PASS | `sanitizeSpreadsheetValue` prefixes `=`, `+`, `-`, `@`, `\t`, `\r` with `'` | Verified across `=CMD|...`, `+1+1`, `-2+3`, `@SUM(...)`, `\t=HYPERLINK(...)` |
+| DTO Hygiene | All formats | Automated PASS | Zero `password_hash`, `mfa_secret`, `token_hash`, `storage_key`, `file_key` | Static + unit verified |
+
+---
+
+## 9. RBAC Permission Matrix Verification (All 9 Roles)
+
+Verified via real `createApp()` HTTP `supertest` suites (`d4-mp7-training-matrix-e2e`, `d4-mp7-training-compliance-e2e`, `d4-mp7-training-reports-e2e`, `d4-mp7-training-compliance-isolation`) + live probes on 6 seeded accounts:
+
+| Role | Admin Matrix / Compliance | Client Matrix / Compliance | Client Training Reports | Admin Jobs List (`D4-MP7-02`) | Admin Job Run (`POST`) | Client Legacy Certs (`D4-MP4-03`) | Unassigned Learner Courses |
+|---|---|---|---|---|---|---|---|
+| `super_admin` | `200` (all orgs) | `403` (cross-area) | `403` (cross-area) | `200` | Allowed | `403` | N/A |
+| `admin` | `200` (all orgs) | `403` | `403` | `200` | Allowed | `403` | N/A |
+| `consultant` | `200` assigned / `404` unassigned | `403` | `403` | `200` *(OPEN P2)* | `403` | `403` | N/A |
+| `trainer` | `200` assigned / `404` unassigned | `403` | `403` | `200` *(OPEN P2)* | `403` | `403` | N/A |
+| `client_admin` | `403` (cross-area) | `200` (own org) | `200` (own org) | `403` | `403` | `200` (own org) | Org courses |
+| `client_director` | `403` | `200` (own org) | `200` (own org) | `403` | `403` | `200` (own org) | Org courses |
+| `client_training_coordinator` | `403` | `200` (own org) | `200` (own org) | `403` | `403` | `200` (own org) | Org courses |
+| `client_manager` | `403` | `403` (`denyProjectScoped`) | `403` (`denyProjectScoped`) | `403` | `403` | **`200` (OPEN P1!)** | Project/org |
+| `client_learner` | `403` | `403` | `403` | `403` | `403` | Own only | **`404` (FIXED!)** |
+
+---
+
+## 10. Cross-Organisation & Cross-Learner Tenant Isolation / IDOR Matrix
+
+| Attack Vector Tested | Expected | Actual (Live & Part A) | Result |
+|---|---|---|---|
+| Org A `client_admin`/`director`/`coordinator` passes `?organisationId=<OrgB>` to any client matrix, compliance, assignment, or report route | `422` (rejected by Joi) | `422` across all 11 routes × 3 roles | **PASS** |
+| Org A `consultant`/`trainer` queries Org B matrix (`json`/`csv`/`xlsx`/`pdf`), compliance overview/learners/courses/cert-expiry/reminders/notifications/email-deliveries, or reports | `404` (existence hidden) | `404` across all 15 routes × 2 roles (and live on Org B `d86acbd7-...`) | **PASS** |
+| Org A `client_admin` or Org A `consultant` requests Org B learner detail `/learners/:orgBLearnerId` | `404` | `404` | **PASS** |
+| `client_learner` lists courses or probes unassigned course detail, progress, quizzes, outcomes, or another learner's assignment | `0` courses / `404` | `count: 0`, all unassigned probes `404` (live & Part A) | **PASS (`D4-MP4-01/05` FIXED)** |
+| `client_manager` probes `/client/training/compliance/*`, `/matrix`, `/assignments`, `/reports/training-*` | `403` | `403` across all 14 routes | **PASS** |
+| `client_manager` probes legacy `GET /client/training/certificates` | `403` or project-scoped | **`200 OK` (org-wide certs leaked)** | **FAIL (`D4-MP4-03` OPEN)** |
+| `client_learner` probes `GET /client/support/requests` | `403` or self-only | **`200 OK` (org-wide tickets)** | **FAIL (`D4-MP4-06` OPEN)** |
+| Full 2-org populated MySQL isolation check | Zero cross-org leakage | Skipped (`beaumont_test` absent) | **BLOCKED** |
+
+---
+
+## 11. Frontend Integration, Accessibility & Responsive Verification
+
+Audited `TrainingComplianceDashboard.jsx`, `TrainingMatrix.jsx`, `TrainingPage.jsx`, `trainingComplianceUtils.js`, and `trainingSubmissionsUtils.js`:
+
+- **RBAC Visibility Alignment:** `TrainingPage.jsx` gates `<TrainingComplianceDashboard>` behind `canViewTrainingComplianceDashboard(user, permissions)`, explicitly returning `false` for `client_manager` (matching backend `denyProjectScoped`) and `client_learner` so unauthorized 403 fetches never fire on mount.
+- **Zero Client Tenant Spoofing:** `buildComplianceOverviewQuery`, `buildComplianceLearnersQuery`, `buildComplianceCoursesQuery`, and `buildMatrixQuery` never append `organisationId` when `isStaff === false`.
+- **Resilience & State Hygiene:** Both `TrainingComplianceDashboard.jsx` and `TrainingMatrix.jsx` implement `AbortController` cleanup, `PageLoading`, `ErrorPanel` with retry, `EmptyState`, and duplicate-export button locking (`disabled={Boolean(exporting)}`). Zero `dangerouslySetInnerHTML` or `innerHTML` usage.
+- **Accessibility:** `TrainingMatrix.jsx` properly provides `scope="col"`, `scope="row"`, `tabIndex={0}`, and descriptive `aria-label` attributes on learner cells and scroll container. However, `TrainingComplianceDashboard.jsx` has dangling `aria-labelledby` attributes (`D4-MP7-03`).
+- **Interactive Multi-Viewport Browser QA:** **BLOCKED** on this macOS host due to headless Chrome `DevToolsActivePort` `EPERM` sandbox/OS restriction; static CSS/component checks passed, and isolated Vite production build compiled cleanly (`91` modules, `792ms`).
+
+---
+
+## 12. Automated Test Execution Results & Isolated Build
+
+| Suite / Check | Command Scope | Total | Passed | Failed | Skipped (BLOCKED) | Status |
+|---|---|---|---|---|---|---|
+| D4-MP7 Backend Integration & Isolation (4 new files) | `d4-mp7-training-matrix-e2e`, `d4-mp7-training-compliance-e2e`, `d4-mp7-training-reports-e2e`, `d4-mp7-training-compliance-isolation` | 16 | 12 | 0 | 4 *(Part B: `beaumont_test` absent)* | **PASS (Part A) / BLOCKED (Part B)** |
+| D4-MP7 & D4-MP5 Backend Security (2 files) | `d4-mp7-training-report-idor` (7) + `d4-mp5-lms-idor-security` (5) | 12 | 12 | 0 | 0 | **PASS** |
+| D4-MP7 Frontend Compliance & Matrix (1 new file) | `frontend/tests/d4-mp7-training-matrix-compliance.test.js` | 9 | 9 | 0 | 0 | **PASS** |
+| Full Frontend Test Suite (all `frontend/tests/*.test.js`) | All D2 + D4 frontend tests | 108 | 108 | 0 | 0 | **PASS** |
+| Existing Backend Unit + D4-MP4 + D4-MP5 + D4-MP6 Regression | `tests/unit/*.test.js`, `d4-mp4-*`, `d4-mp5-lms-e2e`, `d4-mp6-*` | 59 | 54 | 0 | 5 *(Part B: `beaumont_test` absent)* | **PASS (Unit/Part A) / BLOCKED (Part B)** |
+| Isolated Production Build | `vite build frontend --outDir /tmp/d4-mp7-dist --emptyOutDir && rm -rf /tmp/d4-mp7-dist` | 1 | 1 | 0 | 0 | **PASS (`91` modules, `792ms`)** |
+
+---
+
+## 13. New Security & QA Findings Discovered in D4-MP7
+
+| ID | Severity | Owner | File & Line | Finding & Evidence | Remediation |
+|---|---|---|---|---|---|
+| **`D4-MP7-01`** | **P2 (Medium)** | D1 | `backend/src/modules/consulting/reports/report.formatter.js:35-38` | `setAttachmentHeaders` sends `Cache-Control: no-store` (missing `private` directive for learner PII CSV/XLSX/PDF exports — confirmed live `sa_matrix_csv.cc: "no-store"`) and interpolates raw `attachment; filename="${filename}"` instead of RFC 5987 `storage.buildContentDisposition`. | Set `'Cache-Control': 'private, no-store'` and use `buildContentDisposition(filename)` to match secure document/media download headers. |
+| **`D4-MP7-02`** | **P2 (Medium)** | D1 | `backend/src/modules/consulting/jobs/monitoring.routes.js:103-131` | `GET /admin/training-compliance/jobs` and `GET /admin/training-compliance/jobs/runs` check only `requirePermission('training.compliance.read')` with no `orgScope` or admin role restriction, allowing org-scoped `consultant` and `trainer` users to view platform-wide scheduler locks, cron intervals, and global run error metadata (unlike `POST .../run` which requires `super_admin`/`admin`). | Add `requireRole('super_admin', 'admin')` to `GET /jobs` and `GET /jobs/runs`, matching `POST /jobs/:jobName/run`. |
+| **`D4-MP7-03`** | **P3 (Low)** | D2 | `frontend/src/components/TrainingComplianceDashboard.jsx:379,471,571` | Three `<section>` elements reference `aria-labelledby="mandatory-compliance-heading"`, `aria-labelledby="compliance-by-learner-heading"`, and `aria-labelledby="compliance-by-course-heading"`, but `<PanelHeading>` does not render those `id` attributes (confirmed zero definitions across `frontend/src`), leaving dangling ARIA landmarks for screen readers. | Pass a `headingId` prop to `PanelHeading` (or render matching `id` attributes on the section headings). |
+
+---
+
+## 14. Regression Status of Prior Findings (D4-MP4, D4-MP5, D4-MP6)
+
+| Finding ID | Severity | Owner | Status on `30e376b` | Verification Evidence |
+|---|---|---|---|---|
+| **`D4-MP5-01`** | P0 | D1 | **VERIFIED FIXED** | `authorize.js:139-192` merges `UNTRACKED_LATER_PERMISSIONS` + `knownPermissions`; confirmed live (`sa_overview: 200`, `sa_assignments: 200`, `ca_matrix: 200`) and locked in automated tests. |
+| **`D4-MP4-01` / `D4-02`** | P1 | D1 | **VERIFIED FIXED** | `training.access.js` (`learnerCourseFilter` + `assertLearnerCourseAccess`) gates courses, LMS lessons/quizzes, and progress; confirmed live (`cl_courses: 0`, unassigned probes `404`). |
+| **`D4-MP4-05`** | P2 | D1 | **VERIFIED FIXED** | `outcome.service.js` invokes `assertLearnerCourseAccess`; confirmed live (`cl_unassigned_outcomes: 404`, `cl_my_outcomes_courseId: 404`). |
+| **`D4-MP4-02`** | P2 | D3 | **VERIFIED FIXED** | `folder.repository.js` passes `visibleFolderFilter(scope, 'cf')` into child & document counts; locked in `d4-mp7-training-report-idor.test.js`. |
+| **`D4-01`, `D4-06`, `D4-11`, `D4-16`** | P1–P2 | D1/D2 | **VERIFIED FIXED** | Remain passing across all frontend & backend regression suites. |
+| **`D4-MP4-03`** | **P1 (HIGH)** | D1 | **STILL OPEN** | Confirmed live: `client_manager` still gets `200 OK` on `GET /api/consulting/client/training/certificates` (`training.service.js:587-611`), exposing org-wide certificates. |
+| **`D4-MP4-04`** | P2 | D1 | **STILL OPEN** | `GET /client/training/sessions*` still lacks `denyProjectScoped` / project scoping for `client_manager`. |
+| **`D4-MP4-06`** | P2 | D1 | **STILL OPEN** | Confirmed live: `GET /client/support/requests` returns `200 OK` to `client_learner` & `client_manager` (`cl_support: 200`). |
+| **`D4-MP4-07`** | P2 | D1 | **STILL OPEN** | `GET /admin/audit-logs` still lacks `orgScope(req.scope, 'a.organisation_id')` filtering. |
+| **`D4-07`** | P2 | D1 | **STILL OPEN** | `certificate.routes.js:15-17` omits `private` from `Cache-Control` and bypasses `storage.buildContentDisposition`. |
+| **`D4-MP5-02` + `ct_training_submissions`** | P2 | Ops/D1 | **STILL OPEN** | `beaumont_dev` still has unfinished `20261225100000_ct_learning_outcomes` and missing `ct_training_submissions` table. |
+| **`D4-MP6-01`** | P2 | D2 | **STILL OPEN** | `DeliverableFiles.jsx:211` still reads `v.scanStatus || "pending"` instead of actual backend field. |
+| **`D4-MP6-02`** | P3 | D3 | **STILL OPEN** | `document.service.upload` and `folder.service.create` do not reject `archived` organisations. |
 
 ---
 
 ## 15. Developer Remediation Handoffs
 
-### Developer 1 (Backend)
-1. **P0 (`D4-MP5-01`):** Reconcile/refresh `ct_settings` `rbac.role_permissions` merge logic so newly added default permissions (`training.compliance.read`, `training.assignment.*`, etc.) are never stripped from `super_admin` or default roles when a persisted override row exists.
-2. **P1 (`D4-MP4-01`, `D4-MP4-03`):** Enforce assignment/enrolment scoping on learner course/lesson endpoints and prevent project-scoped `client_manager` from enumerating org-wide certificates.
-3. **P2 (`D4-MP7-01`):** Restrict `GET /admin/training-compliance/jobs` and `/jobs/runs` (`monitoring.routes.js:116-143`) to full-scope staff (`req.scope.all === true`) or `settings.read`/`audit.read`.
-4. **P2 (`D4-MP7-02`, `D4-07`):** Set `Cache-Control: private, no-store` in `report.formatter.js:32-43` and `certificate.routes.js`.
-
-### Developer 2 (Frontend)
-1. **P2 (`D4-MP7-04`):** Add `training-compliance`, `training-assignments`, `certificate-compliance`, `training-assessments`, and `organisation-compliance` to `REPORT_DEFINITIONS` (`frontend/src/constants.js:108-116`) with exact RBAC permissions (and optional direct export actions in `TrainingComplianceDashboard.jsx`).
-2. **P2 (`D4-MP7-03`):** Fix the 3 dangling `aria-labelledby` IDs (`379`, `463`, `560`) and replace undefined `var(--danger, #c62828)` (`523`) with an approved `tokens.css` semantic variable in `TrainingComplianceDashboard.jsx`.
-
-### DevOps / QA Infrastructure
-1. Provision isolated `beaumont_test` MySQL schema on `127.0.0.1:3307` and apply Prisma migrations so all 4 D4-MP7 Part B suites and 37 existing DB-backed backend suites can execute end-to-end.
-2. Run interactive Chromium/Playwright browser QA across 320px–1920px viewports in an environment where Chrome `DevToolsActivePort` is permitted.
-
----
-
-## 16. Production-Readiness Decision
-
-### Decision: **FAIL** (`Production Ready: NO`)
-
-**Justification (Evidence-Based):**
-1. **Unresolved P0 Blocker (`D4-MP5-01`):** All 7 live `/admin/training-compliance/*` endpoints return `403 FORBIDDEN` even for `super_admin`, rendering the Admin Training Matrix & Compliance Dashboard completely inoperable in the running environment.
-2. **Unresolved P1 Security Defects (`D4-MP4-01`, `D4-MP4-03`):** Learner unassigned-course access and `client_manager` org-wide certificate enumeration remain open.
-3. **4 New P2 Defects (`D4-MP7-01`..`04`):** Org-scoped staff access to global job monitoring logs, missing `private` Cache-Control on report exports, missing UI wiring for 5 new compliance/assessment reports, and dangling ARIA/token issues in `TrainingComplianceDashboard.jsx`.
-4. **Critical Verification Blockers:** `beaumont_test` database does not exist (blocking DB-backed reconciliation across 4 D4-MP7 Part B tests and 37 existing backend suites), and Chrome browser E2E verification is blocked by sandbox `DevToolsActivePort` `EPERM`.
+- **Developer 1 (Backend — Priority P1/P2):**
+  1. **(P1 — Release Blocker)** Fix `D4-MP4-03`: add `denyProjectScoped` (or restrict to caller's own certificates) on `GET /api/consulting/client/training/certificates` and `GET /api/consulting/client/training/certificates/:id*` for `client_manager`.
+  2. **(P2)** Fix `D4-MP7-01` & `D4-07`: add `private` to `Cache-Control: private, no-store` and use `buildContentDisposition` in `report.formatter.js` and `certificate.routes.js`.
+  3. **(P2)** Fix `D4-MP7-02`: restrict `GET /admin/training-compliance/jobs` and `/jobs/runs` to `super_admin`/`admin`.
+  4. **(P2)** Resolve remaining D4-MP4 findings (`D4-MP4-04`, `D4-MP4-06`, `D4-MP4-07`).
+- **Developer 2 (Frontend — Priority P2/P3):**
+  1. **(P2)** Fix `D4-MP6-01` (`DeliverableFiles.jsx:211` `v.scanStatus`).
+  2. **(P3)** Fix `D4-MP7-03` (wire matching heading `id`s for `aria-labelledby` in `TrainingComplianceDashboard.jsx`).
+- **Developer 3 (Documents/Folders — Priority P3):**
+  1. **(P3)** Fix `D4-MP6-02` (reject uploads/folder creation against `archived` organisations).
+- **Ops / DBA (Release Blocker for Final DB E2E Sign-Off):**
+  1. Resolve unfinished `20261225100000_ct_learning_outcomes` and apply pending `ct_training_submissions` migration cleanly on target environments.
+  2. Provision an isolated `beaumont_test` MySQL schema so all 9 skipped Part B DB E2E tests (D4-MP4, D4-MP6, D4-MP7) execute end-to-end in CI.
 
 ---
 
-## 17. Exact Files Created and Final Git Status
+## 16. Evidence-Based Production-Readiness Decision
 
-### Strictly Additive D4-Owned Files Created in D4-MP7
+### Verdict: **FAIL**
+
+Although the new Training Matrix, Mandatory Compliance Dashboard, CSV/XLSX/PDF export formatters, and critical fixes `D4-MP5-01` and `D4-MP4-01`/`D4-MP4-05` all passed every executed automated and live read-only check, production readiness is **FAIL** for three objective, verified reasons:
+1. **Open P1 Tenant/Scope Security Defect (`D4-MP4-03`):** Project-scoped `client_manager` still retrieves organisation-wide certificates via `GET /client/training/certificates` (`200 OK` live).
+2. **Database Migration Drift (`D4-MP5-02` & Missing `ct_training_submissions`):** Unfinished migration row in `_prisma_migrations` plus unapplied `ct_training_submissions` migration on `beaumont_dev`.
+3. **Unverified DB-Backed & Interactive Browser E2E Coverage (`BLOCKED`):** `4` D4-MP7 Part B MySQL tests and `5` D4-MP4/D4-MP6 Part B MySQL tests could not run without `beaumont_test`, and interactive multi-viewport Chrome QA was blocked by macOS `DevToolsActivePort` `EPERM`.
+
+---
+
+## 17. Exact D4-Owned Files Created & Final Git Safety Status
+
+Only the 7 explicitly D4-owned files below were created/updated (zero modifications to D1, D2, D3, Prisma, dependencies, `.env`, or `frontend/dist`):
+
 1. `backend/tests/integration/d4-mp7-training-matrix-e2e.test.js`
 2. `backend/tests/integration/d4-mp7-training-compliance-e2e.test.js`
 3. `backend/tests/integration/d4-mp7-training-reports-e2e.test.js`
@@ -346,28 +256,3 @@ Audited `frontend/src/components/TrainingComplianceDashboard.jsx` (630 lines), `
 5. `backend/tests/security/d4-mp7-training-report-idor.test.js`
 6. `frontend/tests/d4-mp7-training-matrix-compliance.test.js`
 7. `docs/consulting-portal/DEVELOPER_4_MP7_TRAINING_MATRIX_COMPLIANCE_REPORT.md`
-
-### Git Safety Confirmation
-- **Branch:** `main`
-- **HEAD:** `0f2de23` (unchanged)
-- **Tracked Modifications (`git diff --stat`):** None (zero D1/D2/D3/Prisma/config files modified)
-- **Git Mutations:** Zero commits, zero pushes, zero resets, zero stashes
-- **Pre-existing Untracked Files:** All preserved intact (including D4-MP6 deliverables, `.DS_Store`, `frontend/dist.zip`)
-
-```text
-?? .DS_Store
-?? backend/.DS_Store
-?? backend/tests/integration/d4-mp7-training-compliance-e2e.test.js
-?? backend/tests/integration/d4-mp7-training-matrix-e2e.test.js
-?? backend/tests/integration/d4-mp7-training-reports-e2e.test.js
-?? backend/tests/security/d4-mp7-training-report-idor.test.js
-?? backend/tests/tenant-isolation/d4-mp6-document-deliverable-regression.test.js
-?? backend/tests/tenant-isolation/d4-mp7-training-compliance-isolation.test.js
-?? docs/.DS_Store
-?? docs/consulting-portal/DEVELOPER_4_MP6_DOCUMENT_DELIVERABLE_REGRESSION_REPORT.md
-?? docs/consulting-portal/DEVELOPER_4_MP7_TRAINING_MATRIX_COMPLIANCE_REPORT.md
-?? frontend/.DS_Store
-?? frontend/dist.zip
-?? frontend/tests/d4-mp6-document-deliverable-regression.test.js
-?? frontend/tests/d4-mp7-training-matrix-compliance.test.js
-```

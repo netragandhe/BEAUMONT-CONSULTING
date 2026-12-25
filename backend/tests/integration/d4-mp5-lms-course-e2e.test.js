@@ -173,7 +173,7 @@ describe('D4-MP5 Course Management Part B: Full MySQL (beaumont_test) E2E Lifecy
 
     // Lesson + outcome
     const lesson = await admin.post(`/admin/courses/${courseId}/modules/${m1.body.data.id}/lessons`, {
-      title: 'Core Principles', lessonType: 'text', textContent: 'Lesson body', isPublished: true,
+      title: 'Core Principles', contentType: 'text', textContent: 'Lesson body', isPublished: true,
     });
     assert.equal(lesson.status, 201);
     const outcome = await admin.post(`/admin/courses/${courseId}/outcomes`, {

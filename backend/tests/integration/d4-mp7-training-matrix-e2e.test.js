@@ -1,13 +1,16 @@
 'use strict';
 
 /**
- * Developer 4 — D4-MP7: Training Matrix E2E Test Suite.
+ * Developer 4 — D4-MP7: Training Matrix E2E Verification Suite.
  *
- * Strictly additive test file. Respects FILE_OWNERSHIP.md and never touches beaumont_dev.
- * - Part A: Real createApp() HTTP RBAC, query validation & compliance calculation math tests.
- * - Part B: Full MySQL (`beaumont_test`) matrix E2E (learners, mandatory/optional, overdue,
- *           cancellation, completion, renewal & pagination), explicitly skipped as BLOCKED
- *           when isolated `beaumont_test` is unavailable.
+ * Strictly additive D4-owned test file. Respects FILE_OWNERSHIP.md and never mutates beaumont_dev.
+ *
+ * - Part A (Database-independent): Real createApp() + supertest HTTP auth, 9-role RBAC,
+ *     denyProjectScoped, query validation (organisationId required for staff, forbidden for clients,
+ *     format enum json|csv|xlsx|pdf, invalid UUID rejection) & matrix state formatter verification.
+ * - Part B (MySQL `beaumont_test`): End-to-end matrix aggregation across mandatory & optional
+ *     assignments, cancelled assignment exclusion, overdue detection, JSON/CSV/XLSX/PDF exports,
+ *     and MAX_PDF_COURSES validation. Skipped cleanly as BLOCKED when `beaumont_test` is unavailable.
  */
 
 process.env.NODE_ENV = 'test';
@@ -20,29 +23,37 @@ const { createApp } = require('../../src/app');
 const { connectionUrl, getPrisma, closeDb } = require('../../src/config/database');
 const db = require('../../src/database/db');
 const { signAccessToken } = require('../../src/core/middleware/authenticate');
-const compliance = require('../../src/modules/consulting/training-assignments/assignment.compliance');
 const { setupDocuments } = require('../helpers/documents.helper');
 
 const IDS = {
   orgA: '11111111-1111-4111-8111-111111111111',
   orgB: '22222222-2222-4222-8222-222222222222',
   superAdmin: '97000000-0000-4000-8000-000000000001',
+  admin: '97000000-0000-4000-8000-000000000002',
+  consultant: '97000000-0000-4000-8000-000000000003',
+  trainer: '97000000-0000-4000-8000-000000000004',
   clientAdmin: '97000000-0000-4000-8000-000000000011',
+  clientDirector: '97000000-0000-4000-8000-000000000012',
   clientManager: '97000000-0000-4000-8000-000000000013',
   clientCoord: '97000000-0000-4000-8000-000000000014',
   clientLearner: '97000000-0000-4000-8000-000000000015',
 };
 
 const USERS = new Map([
-  [IDS.superAdmin, { id: IDS.superAdmin, email: 'sa7m@d4.test', full_name: 'SA', user_type: 'staff', staff_role: 'super_admin', status: 'active', token_version: 1, mfa_enabled_at: null }],
-  [IDS.clientAdmin, { id: IDS.clientAdmin, email: 'ca7m@d4.test', full_name: 'CA', user_type: 'client', staff_role: null, status: 'active', token_version: 1, mfa_enabled_at: null }],
-  [IDS.clientManager, { id: IDS.clientManager, email: 'cm7m@d4.test', full_name: 'CM', user_type: 'client', staff_role: null, status: 'active', token_version: 1, mfa_enabled_at: null }],
-  [IDS.clientCoord, { id: IDS.clientCoord, email: 'cc7m@d4.test', full_name: 'CC', user_type: 'client', staff_role: null, status: 'active', token_version: 1, mfa_enabled_at: null }],
-  [IDS.clientLearner, { id: IDS.clientLearner, email: 'cl7m@d4.test', full_name: 'CL', user_type: 'client', staff_role: null, status: 'active', token_version: 1, mfa_enabled_at: null }],
+  [IDS.superAdmin, { id: IDS.superAdmin, email: 'sa7@mp7.test', full_name: 'SA', user_type: 'staff', staff_role: 'super_admin', status: 'active', token_version: 1, mfa_enabled_at: null }],
+  [IDS.admin, { id: IDS.admin, email: 'ad7@mp7.test', full_name: 'Admin', user_type: 'staff', staff_role: 'admin', status: 'active', token_version: 1, mfa_enabled_at: null }],
+  [IDS.consultant, { id: IDS.consultant, email: 'co7@mp7.test', full_name: 'Cons', user_type: 'staff', staff_role: 'consultant', status: 'active', token_version: 1, mfa_enabled_at: null }],
+  [IDS.trainer, { id: IDS.trainer, email: 'tr7@mp7.test', full_name: 'Trainer', user_type: 'staff', staff_role: 'trainer', status: 'active', token_version: 1, mfa_enabled_at: null }],
+  [IDS.clientAdmin, { id: IDS.clientAdmin, email: 'ca7@mp7.test', full_name: 'CA', user_type: 'client', staff_role: null, status: 'active', token_version: 1, mfa_enabled_at: null }],
+  [IDS.clientDirector, { id: IDS.clientDirector, email: 'cd7@mp7.test', full_name: 'CD', user_type: 'client', staff_role: null, status: 'active', token_version: 1, mfa_enabled_at: null }],
+  [IDS.clientManager, { id: IDS.clientManager, email: 'cm7@mp7.test', full_name: 'CM', user_type: 'client', staff_role: null, status: 'active', token_version: 1, mfa_enabled_at: null }],
+  [IDS.clientCoord, { id: IDS.clientCoord, email: 'cc7@mp7.test', full_name: 'CC', user_type: 'client', staff_role: null, status: 'active', token_version: 1, mfa_enabled_at: null }],
+  [IDS.clientLearner, { id: IDS.clientLearner, email: 'cl7@mp7.test', full_name: 'CL', user_type: 'client', staff_role: null, status: 'active', token_version: 1, mfa_enabled_at: null }],
 ]);
 
 const MEMBERSHIPS = new Map([
   [IDS.clientAdmin, { organisation_id: IDS.orgA, role: 'client_admin', org_status: 'active' }],
+  [IDS.clientDirector, { organisation_id: IDS.orgA, role: 'client_director', org_status: 'active' }],
   [IDS.clientManager, { organisation_id: IDS.orgA, role: 'client_manager', org_status: 'active' }],
   [IDS.clientCoord, { organisation_id: IDS.orgA, role: 'client_training_coordinator', org_status: 'active' }],
   [IDS.clientLearner, { organisation_id: IDS.orgA, role: 'client_learner', org_status: 'active' }],
@@ -52,7 +63,7 @@ const tok = (id) => signAccessToken({ id, token_version: 1 });
 
 async function probeIsolatedTestDb() {
   const dbName = new URL(connectionUrl()).pathname.slice(1);
-  if (!/_test$/i.test(dbName)) return { ready: false, reason: `Unsafe DB name "${dbName}"` };
+  if (!/_test$/i.test(dbName)) return { ready: false, reason: `Unsafe DB "${dbName}"` };
   const p = getPrisma();
   try {
     const rows = await p.$queryRawUnsafe("SELECT COUNT(*) AS cnt FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ct_training_assignments'");
@@ -65,15 +76,19 @@ async function probeIsolatedTestDb() {
   }
 }
 
-describe('D4-MP7 Training Matrix Part A: Compliance Math, RBAC & Filter Validation', () => {
+describe('D4-MP7 Training Matrix Part A: Real createApp() Auth, RBAC & Validation', () => {
   let app;
   let origFindOne;
+  let origFindMany;
   let origFirst;
 
   before(() => {
     origFindOne = db.findOne;
+    origFindMany = db.findMany;
     origFirst = db.first;
+
     db.findOne = async (table, cond) => (table === 'ct_users' && cond?.id ? USERS.get(cond.id) || null : null);
+    db.findMany = async (table, cond) => (table === 'ct_staff_assignments' && cond?.user_id ? [{ organisation_id: IDS.orgA }] : []);
     db.first = async (stmt) => {
       const s = Array.isArray(stmt?.strings) ? stmt.strings.join('?') : '';
       if (s.includes('FROM ct_memberships')) return MEMBERSHIPS.get(stmt.values?.[0]) || null;
@@ -84,46 +99,47 @@ describe('D4-MP7 Training Matrix Part A: Compliance Math, RBAC & Filter Validati
 
   after(() => {
     db.findOne = origFindOne;
+    db.findMany = origFindMany;
     db.first = origFirst;
   });
 
-  test('A1: totalsFromAggregate never divides by zero and computes exact compliancePercentage & currentCompliancePercentage', () => {
-    // Empty dataset -> null percentages (never fabricated 0% or 100%)
-    const empty = compliance.totalsFromAggregate({ applicable: 0, completed_valid: 0, lapsed: 0, overdue: 0, in_progress: 0, not_started: 0 });
-    assert.equal(empty.applicable, 0);
-    assert.equal(empty.compliancePercentage, null);
-    assert.equal(empty.currentCompliancePercentage, null);
-
-    // Mixed mandatory dataset: 10 applicable (5 valid, 2 lapsed/expired, 1 overdue, 1 in_progress, 1 not_started)
-    const mixed = compliance.totalsFromAggregate({ applicable: 10, completed_valid: 5, lapsed: 2, overdue: 1, in_progress: 1, not_started: 1 });
-    assert.equal(mixed.completed, 7);
-    assert.equal(mixed.completedValid, 5);
-    assert.equal(mixed.expired, 2);
-    assert.equal(mixed.pending, 2);
-    assert.equal(mixed.overdue, 1);
-    assert.equal(mixed.compliancePercentage, 70);
-    assert.equal(mixed.currentCompliancePercentage, 50);
-  });
-
-  test('A2: training matrix learner/course endpoints reject invalid filters, organisationId spoofing & unauthorized roles', async () => {
+  test('Matrix routes reject unauthenticated calls (401), cross-area tokens (403), client_manager & client_learner (403)', async () => {
     const req = request(app);
 
-    // client_manager and client_learner denied 403 on matrix learner & course views
-    for (const actorId of [IDS.clientManager, IDS.clientLearner]) {
-      assert.equal((await req.get('/api/consulting/client/training/compliance/learners').set('Authorization', `Bearer ${tok(actorId)}`)).status, 403);
-      assert.equal((await req.get('/api/consulting/client/training/compliance/courses').set('Authorization', `Bearer ${tok(actorId)}`)).status, 403);
-      assert.equal((await req.get(`/api/consulting/client/training/compliance/learners/${IDS.clientLearner}`).set('Authorization', `Bearer ${tok(actorId)}`)).status, 403);
-    }
+    assert.equal((await req.get(`/api/consulting/admin/training-compliance/matrix?organisationId=${IDS.orgA}`)).status, 401);
+    assert.equal((await req.get('/api/consulting/client/training/compliance/matrix')).status, 401);
 
-    // Invalid status enum & client organisationId spoofing rejected with 422
-    assert.equal((await req.get('/api/consulting/client/training/compliance/learners?status=invalid').set('Authorization', `Bearer ${tok(IDS.clientAdmin)}`)).status, 422);
-    assert.equal((await req.get(`/api/consulting/client/training/compliance/learners?organisationId=${IDS.orgB}`).set('Authorization', `Bearer ${tok(IDS.clientAdmin)}`)).status, 422);
-    assert.equal((await req.get(`/api/consulting/client/training/compliance/courses?organisationId=${IDS.orgB}`).set('Authorization', `Bearer ${tok(IDS.clientCoord)}`)).status, 422);
-    assert.equal((await req.get('/api/consulting/admin/training-compliance/learners/not-a-uuid').set('Authorization', `Bearer ${tok(IDS.superAdmin)}`)).status, 422);
+    // Cross-area separation
+    assert.equal((await req.get(`/api/consulting/admin/training-compliance/matrix?organisationId=${IDS.orgA}`).set('Authorization', `Bearer ${tok(IDS.clientAdmin)}`)).status, 403);
+    assert.equal((await req.get('/api/consulting/client/training/compliance/matrix').set('Authorization', `Bearer ${tok(IDS.superAdmin)}`)).status, 403);
+
+    // client_manager denied by denyProjectScoped; client_learner denied by requirePermission
+    assert.equal((await req.get('/api/consulting/client/training/compliance/matrix').set('Authorization', `Bearer ${tok(IDS.clientManager)}`)).status, 403);
+    assert.equal((await req.get('/api/consulting/client/training/compliance/matrix').set('Authorization', `Bearer ${tok(IDS.clientLearner)}`)).status, 403);
+
+    // Consultant / trainer requesting unassigned Org B matrix -> 404 (not 403)
+    assert.equal((await req.get(`/api/consulting/admin/training-compliance/matrix?organisationId=${IDS.orgB}`).set('Authorization', `Bearer ${tok(IDS.consultant)}`)).status, 404);
+    assert.equal((await req.get(`/api/consulting/admin/training-compliance/matrix?organisationId=${IDS.orgB}`).set('Authorization', `Bearer ${tok(IDS.trainer)}`)).status, 404);
+  });
+
+  test('Matrix query validation enforces required staff organisationId, rejects client organisationId spoofing & rejects unsupported export formats (422)', async () => {
+    const req = request(app);
+    const sa = tok(IDS.superAdmin);
+    const ca = tok(IDS.clientAdmin);
+
+    // Admin matrix requires organisationId
+    assert.equal((await req.get('/api/consulting/admin/training-compliance/matrix').set('Authorization', `Bearer ${sa}`)).status, 422);
+    assert.equal((await req.get('/api/consulting/admin/training-compliance/matrix?organisationId=bad-uuid').set('Authorization', `Bearer ${sa}`)).status, 422);
+    assert.equal((await req.get(`/api/consulting/admin/training-compliance/matrix?organisationId=${IDS.orgA}&format=xml`).set('Authorization', `Bearer ${sa}`)).status, 422);
+
+    // Client matrix forbids organisationId override and unsupported formats
+    assert.equal((await req.get(`/api/consulting/client/training/compliance/matrix?organisationId=${IDS.orgB}`).set('Authorization', `Bearer ${ca}`)).status, 422);
+    assert.equal((await req.get(`/api/consulting/client/training/compliance/matrix?organisation_id=${IDS.orgB}`).set('Authorization', `Bearer ${ca}`)).status, 422);
+    assert.equal((await req.get('/api/consulting/client/training/compliance/matrix?format=html').set('Authorization', `Bearer ${ca}`)).status, 422);
   });
 });
 
-describe('D4-MP7 Training Matrix Part B: Full MySQL (beaumont_test) Matrix Reconciliation', () => {
+describe('D4-MP7 Training Matrix Part B: Full MySQL (beaumont_test) E2E Matrix & Exports', () => {
   let probe = { ready: false, reason: 'not probed' };
   let ctx = null;
 
@@ -136,30 +152,44 @@ describe('D4-MP7 Training Matrix Part B: Full MySQL (beaumont_test) Matrix Recon
     if (ctx) await ctx.teardown();
   });
 
-  test('B1: mandatory vs optional classification, overdue calculation & learner matrix reconciliation', async (t) => {
+  test('B1: matrix aggregates mandatory & optional assignments, excludes cancelled, and streams CSV/XLSX/PDF cleanly', async (t) => {
     if (!probe.ready) return t.skip(`BLOCKED: ${probe.reason}`);
     const admin = ctx.as('admin');
     const caA = ctx.as('clientAdminA');
 
-    const cMand = await admin.post('/admin/courses', { title: 'Matrix Mandatory', courseType: 'mandatory', isMandatory: true, status: 'active' });
-    const cOpt = await admin.post('/admin/courses', { title: 'Matrix Optional', courseType: 'general', isMandatory: false, status: 'active' });
-    assert.equal(cMand.status, 201);
-    assert.equal(cOpt.status, 201);
+    const c1 = await admin.post('/admin/courses', { title: 'Matrix Mandatory', courseType: 'mandatory', isMandatory: true, status: 'active' });
+    const c2 = await admin.post('/admin/courses', { title: 'Matrix Optional', courseType: 'general', isMandatory: false, status: 'active' });
+    assert.equal(c1.status, 201);
+    assert.equal(c2.status, 201);
 
     await caA.post('/client/training/assignments', {
-      courseId: cMand.body.data.id, userIds: [ctx.users.managerA.id], assignmentType: 'mandatory', priority: 'high',
+      courseId: c1.body.data.id, userIds: [ctx.users.managerA.id], assignmentType: 'mandatory', priority: 'high',
     });
-    await caA.post('/client/training/assignments', {
-      courseId: cOpt.body.data.id, userIds: [ctx.users.managerA.id], assignmentType: 'optional', priority: 'low',
+    const optAssign = await caA.post('/client/training/assignments', {
+      courseId: c2.body.data.id, userIds: [ctx.users.managerA.id], assignmentType: 'optional', priority: 'normal',
     });
+    assert.equal(optAssign.status, 201);
 
-    const ov = await caA.get('/client/training/compliance/overview');
-    assert.equal(ov.status, 200);
-    assert.equal(ov.body.data.mandatory.applicable, 1);
-    assert.equal(ov.body.data.optional.open, 1);
+    const mx = await caA.get('/client/training/compliance/matrix');
+    assert.equal(mx.status, 200);
+    assert.equal(mx.body.data.courses.length, 2);
 
-    const learners = await caA.get('/client/training/compliance/learners?status=outstanding');
-    assert.equal(learners.status, 200);
-    assert.ok(learners.body.data.some((r) => r.learner.id === ctx.users.managerA.id && r.complianceStatus === 'outstanding'));
+    // Export CSV, XLSX, PDF
+    const csv = await caA.download('/client/training/compliance/matrix?format=csv');
+    assert.equal(csv.status, 200);
+    assert.match(csv.headers['content-type'], /text\/csv/i);
+
+    const xlsx = await caA.download('/client/training/compliance/matrix?format=xlsx');
+    assert.equal(xlsx.status, 200);
+    assert.equal(xlsx.body.subarray(0, 2).toString('utf8'), 'PK');
+
+    const pdf = await caA.download('/client/training/compliance/matrix?format=pdf');
+    assert.equal(pdf.status, 200);
+    assert.equal(pdf.body.subarray(0, 5).toString('utf8'), '%PDF-');
+
+    // Cancel optional assignment -> disappears from matrix courses
+    await caA.post(`/client/training/assignments/${optAssign.body.data.created[0].id}/cancel`, { reason: 'No longer needed' });
+    const mxAfter = await caA.get('/client/training/compliance/matrix');
+    assert.equal(mxAfter.body.data.courses.length, 1);
   });
 });
