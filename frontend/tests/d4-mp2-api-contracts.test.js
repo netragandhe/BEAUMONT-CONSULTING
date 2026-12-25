@@ -46,6 +46,8 @@ const MOUNT_MAP = [
   ["training-assignments/assignment.routes.js", "clientRouter", "/client"],
   ["training-outcomes/outcome.routes.js", "adminRouter", "/admin"],
   ["training-outcomes/outcome.routes.js", "clientRouter", "/client"],
+  ["training-submissions/submission.routes.js", "adminRouter", "/admin"],
+  ["training-submissions/submission.routes.js", "clientRouter", "/client"],
   ["jobs/monitoring.routes.js", "adminRouter", "/admin"],
   ["jobs/monitoring.routes.js", "clientRouter", "/client"],
   ["messages/message.routes.js", "adminRouter", "/admin"],
@@ -259,5 +261,5 @@ test("D4-MP2 contract: LMS quiz payload, assignment creation, upload validation,
   assert.notEqual(validateUploadFile({ name: "vector.svg", size: 512 }), "");
   assert.equal(extractPublicVerifyCode("/verify-certificate/CERT_2026-abc12345"), "CERT_2026-abc12345");
   assert.equal(parseContentDispositionFilename("attachment; filename*=UTF-8''..%2F..%2Fsecret.pdf"), "secret.pdf");
-  assert.equal(NOTIFICATION_TYPES.length, 25);
+  assert.equal(NOTIFICATION_TYPES.length, 27);
 });

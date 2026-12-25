@@ -4906,3 +4906,22 @@ td code {
     padding: var(--space-4);
   }
 }
+
+/* Training matrix: learner column stays visible while courses scroll sideways */
+.training-matrix th[scope="row"],
+.training-matrix th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: var(--z-base);
+  min-width: 130px;
+  text-align: left;
+}
+
+.training-matrix th[scope="row"] {
+  background: var(--bg-card);
+}
+
+.training-matrix thead th:not(:first-child),
+.training-matrix td {
+  min-width: 140px;
+}

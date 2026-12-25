@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { apiRequest, formatDate, label } from "../api";
 import { formatDateTime } from "../constants";
 import { CloseIcon, SearchIcon } from "./Icons";
+import AssignmentSubmissions from "./AssignmentSubmissions";
+import SubmissionReviewQueue from "./SubmissionReviewQueue";
 import {
   EmptyState,
   ErrorPanel,
@@ -51,6 +53,7 @@ function AssignmentDetailModal({
   token,
   onClose,
   onUpdated,
+  onSubmissionReviewed,
 }) {
   const basePath = isStaff ? "/admin/training-assignments" : "/client/training/assignments";
 
@@ -635,6 +638,14 @@ function AssignmentDetailModal({
               </section>
             )}
 
+            <AssignmentSubmissions
+              assignmentId={assignmentId}
+              mode={isStaff ? "staff" : "manager"}
+              canReview={canManage}
+              token={token}
+              onChanged={onSubmissionReviewed}
+            />
+
             <section style={{ marginTop: 18 }} aria-labelledby="assignment-history-heading">
               <h3 id="assignment-history-heading" style={{ marginBottom: 8 }}>Assignment history</h3>
               {historyState.status === "loading" && <PageLoading compact message="Loading history…" />}
@@ -738,6 +749,7 @@ export default function TrainingAssignments({
   const [listState, setListState] = useState({ status: canRead ? "loading" : "idle", rows: [], meta: null, error: "" });
   const [listReload, setListReload] = useState(0);
   const [selectedAssignment, setSelectedAssignment] = useState(null);
+  const [queueReload, setQueueReload] = useState(0);
   const [localNotice, setLocalNotice] = useState("");
 
   useEffect(() => {
@@ -1359,6 +1371,15 @@ export default function TrainingAssignments({
         </section>
       )}
 
+      {isStaff && canRead && (
+        <SubmissionReviewQueue
+          token={token}
+          reloadKey={queueReload}
+          canReview={canManage}
+          onOpen={(id) => setSelectedAssignment({ id })}
+        />
+      )}
+
       {selectedAssignment && (
         <AssignmentDetailModal
           assignmentId={selectedAssignment.id}
@@ -1368,6 +1389,7 @@ export default function TrainingAssignments({
           canManage={canManage}
           token={token}
           onClose={() => setSelectedAssignment(null)}
+          onSubmissionReviewed={() => setQueueReload((r) => r + 1)}
           onUpdated={(msg) => {
             if (onNotice) onNotice(msg);
             else setLocalNotice(msg);

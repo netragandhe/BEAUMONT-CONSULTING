@@ -34,6 +34,7 @@ import {
   assignmentStatusTone,
   formatAssignmentProgress,
 } from "../learnerDashboardUtils";
+import TrainingMatrix from "./TrainingMatrix";
 
 function LearnerRecordModal({ userId, initialRow = null, isStaff, token, onClose }) {
   const [state, setState] = useState({ status: "loading", data: initialRow, error: "" });
@@ -457,6 +458,15 @@ export default function TrainingComplianceDashboard({
         )}
         {overviewState.status === "ready" && <StatGrid stats={stats} />}
       </section>
+
+      <TrainingMatrix
+        token={token}
+        isStaff={isStaff}
+        organisationId={orgId}
+        courseId={courseId}
+        search={search}
+        onSelectLearner={(learner) => setSelectedLearner({ learner })}
+      />
 
       <section className="panel table-panel" aria-labelledby="compliance-by-learner-heading">
         <PanelHeading

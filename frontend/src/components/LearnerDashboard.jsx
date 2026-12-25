@@ -34,8 +34,9 @@ import {
   priorityTone,
 } from "../learnerDashboardUtils";
 import { certStatusLabel, certStatusTone } from "../trainingRecordsUtils";
+import AssignmentSubmissions from "./AssignmentSubmissions";
 
-function AssignmentDetailModal({ assignmentId, initialAssignment = null, token, onClose, onOpenCourse }) {
+function AssignmentDetailModal({ assignmentId, initialAssignment = null, canSubmitWork = false, token, onClose, onOpenCourse }) {
   const [state, setState] = useState({ status: "loading", data: initialAssignment, error: "" });
   const [reload, setReload] = useState(0);
 
@@ -155,6 +156,8 @@ function AssignmentDetailModal({ assignmentId, initialAssignment = null, token, 
                 <p style={{ marginTop: 6, marginBottom: 0, whiteSpace: "pre-wrap" }}>{item.instructions}</p>
               </div>
             )}
+
+            <AssignmentSubmissions assignmentId={assignmentId} mode="learner" canSubmit={canSubmitWork} token={token} />
 
             <div className="button-row" style={{ marginTop: 18, justifyContent: "flex-end" }}>
               <button type="button" className="button button-secondary" onClick={onClose}>
@@ -669,6 +672,7 @@ export default function LearnerDashboard({
         <AssignmentDetailModal
           assignmentId={selectedAssignment.id}
           initialAssignment={selectedAssignment}
+          canSubmitWork={permissions.has("client.training.self.complete")}
           token={token}
           onClose={() => setSelectedAssignment(null)}
           onOpenCourse={openCourse}

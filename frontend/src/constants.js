@@ -100,6 +100,8 @@ export const NOTIFICATION_TYPES = [
   "training.assignment_due",
   "training.assignment_overdue",
   "training.assignment_overdue_escalation",
+  "training.submission_received",
+  "training.submission_reviewed",
 ];
 
 export const SUPPORT_STATUSES = ["open", "in_progress", "resolved", "closed"];

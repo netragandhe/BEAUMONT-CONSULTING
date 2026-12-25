@@ -652,7 +652,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
       ]
     : [
         { id: "overview", label: showLearnerDashboard ? "My dashboard" : "Overview" },
-        { id: "courses", label: showLearnerDashboard ? "Course catalogue" : "My courses" },
+        { id: "courses", label: "My courses" },
         { id: "sessions", label: "Sessions" },
         { id: "records", label: "Training records" },
         ...(hasTrainingReport ? [{ id: "progress", label: "Team progress" }] : []),
@@ -1422,7 +1422,13 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
             <section className="panel table-panel">
               <EmptyState
                 title="No matching courses"
-                detail={courses.length ? "Try clearing your search or category filter." : "Training courses will appear here."}
+                detail={
+                  courses.length
+                    ? "Try clearing your search or category filter."
+                    : showLearnerDashboard
+                      ? "Courses appear here once they are assigned to you."
+                      : "Training courses will appear here."
+                }
               />
             </section>
           )}
