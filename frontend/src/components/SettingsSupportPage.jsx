@@ -95,7 +95,7 @@ export function SettingsPage({ user, token, permissions }) {
 
       {canReadSettings && settings && (
         <section className="panel module-panel" style={{ marginTop: 18 }}>
-          <PanelHeading title="Portal settings" subtitle="Global Beaumont Consulting Portal configuration." />
+          <PanelHeading title="Portal settings" subtitle="Global Beaumont Consulting & Training configuration." />
           <form className="stack-sm" onSubmit={saveSettings}>
             <div className="form-grid-2">
               <div className="organisation-form-field">

@@ -49,7 +49,7 @@ export default function MfaSecurityPage({
   function downloadRecoveryCodes() {
     if (!recoveryCodes.length) return;
     const content = [
-      "Beaumont Consulting Portal - MFA Recovery Codes",
+      "Beaumont Consulting & Training - MFA Recovery Codes",
       `Account: ${user.email}`,
       `Generated: ${new Date().toISOString()}`,
       "",
