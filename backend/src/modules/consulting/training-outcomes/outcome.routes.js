@@ -99,7 +99,7 @@ clientRouter.get(
     const items = await service.listCourseOutcomes(
       req.valid.params.courseId,
       { moduleId: req.valid.query.moduleId, includeInactive: false },
-      { activeCourseOnly: true },
+      { activeCourseOnly: true, scope: req.scope },
     );
     res.json({ data: items });
   },
@@ -111,7 +111,7 @@ clientRouter.get(
   validate({ query: v.learnerOutcomesQuery }),
   async (req, res) => {
     res.json({
-      data: await service.getLearnerOutcomes(req.principal.organisationId, req.principal.id, req.valid.query),
+      data: await service.getLearnerOutcomes(req.principal.organisationId, req.principal.id, req.valid.query, { scope: req.scope }),
     });
   },
 );

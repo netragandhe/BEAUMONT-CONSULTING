@@ -17,7 +17,7 @@ The frontend hides controls by `permissions` from `/auth/me`. That's only for us
 | consultant, trainer | Only those in `ct_staff_assignments` (the lead consultant is added automatically) |
 | Any client user | Only their own organisation, taken from `ct_memberships` (one organisation per client user) |
 | client_manager | Own organisation **and** only projects where they're in `ct_project_members`. Deliverables follow their project. |
-| client_learner | Own organisation **and** only their own training bookings, attendance, certificates, and dashboard training counts. No consulting projects, deliverables, documents, actions, meetings, messages, or org-wide training reports. |
+| client_learner | Own organisation **and** only their own training bookings, attendance, certificates, and dashboard training counts. Opens only courses assigned to them or already completed. No consulting projects, deliverables, documents, actions, meetings, messages, or org-wide training reports. |
 
 A client account stops working immediately if the user is deactivated, if their organisation is archived, or if their session is revoked (logout, role or status change).
 
@@ -42,7 +42,7 @@ The table lists the core permissions. Training, messages, notifications, reports
 
 **Dashboard sections follow permissions.** On `/admin/dashboard`, `/admin/organisations/:orgId/workspace-summary` and `/client/dashboard`, a section whose read permission the role lacks (for example projects, deliverables, actions and meetings for a trainer or client training coordinator) is returned as `null` and is never queried.
 
-**Roles & permissions screen.** `GET/PUT /admin/roles-permissions` and `POST /admin/roles-permissions/reset` need `staff.manage` (super_admin only). Edits are saved in `ct_settings` (`rbac.role_permissions`) and override the defaults in this file for that database; super_admin's core permissions cannot be removed. Overrides are loaded at server start and held in memory, so with more than one server instance the others pick up an edit only after a restart.
+**Roles & permissions screen.** `GET/PUT /admin/roles-permissions` and `POST /admin/roles-permissions/reset` need `staff.manage` (super_admin only). Edits are saved in `ct_settings` (`rbac.role_permissions`) and override the defaults in this file for that database; super_admin's core permissions cannot be removed. Overrides are loaded at server start and held in memory, so with more than one server instance the others pick up an edit only after a restart. Each save also records which permissions existed at the time, so a permission added in a later release reaches the roles that hold it by default, while anything an administrator removed stays removed. Overrides saved before this was recorded are repaired the same way at server start.
 
 ## Client permissions (`/api/consulting/client`)
 

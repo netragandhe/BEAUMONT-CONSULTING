@@ -52,8 +52,8 @@ describe('D4-MP5 Security Regression & Invariant Verification', () => {
     assert.doesNotMatch(certSvcSrc, /SELECT[^;]*storage_key/);
   });
 
-  test('S4: D4-MP5-01 reproduction — stale ct_settings override strips newly added permissions even from super_admin', () => {
-    // Reproduces why stale pre-D1-MP10 ct_settings row breaks /admin/training-assignments & compliance live.
+  test('S4: D4-MP5-01 verified fixed — a stale ct_settings override no longer strips newly added permissions', () => {
+    // A pre-D1-MP10 ct_settings row used to break /admin/training-assignments & compliance live.
     // Restores defaults cleanly in finally so no global state leaks.
     try {
       const legacySnapshot = {
@@ -65,10 +65,9 @@ describe('D4-MP5 Security Regression & Invariant Verification', () => {
         },
       };
       applyRolePermissionsOverride(legacySnapshot);
-      // Proves current vulnerability: LOCKED_SUPER_ADMIN_PERMISSIONS does not protect training.assign/training.compliance.read
       assert.equal(LOCKED_SUPER_ADMIN_PERMISSIONS.includes('training.assign'), false);
-      assert.equal(STAFF_PERMISSIONS.super_admin.includes('training.assign'), false);
-      assert.equal(CLIENT_PERMISSIONS.client_admin.includes('client.training.assign'), false);
+      assert.equal(STAFF_PERMISSIONS.super_admin.includes('training.assign'), true);
+      assert.equal(CLIENT_PERMISSIONS.client_admin.includes('client.training.assign'), true);
     } finally {
       applyRolePermissionsOverride(null);
     }

@@ -176,10 +176,11 @@ test('learner retrieves course outcomes, records progress/completion, and handle
 });
 
 test('cancelled assignment cannot be linked to learner outcome progress', async () => {
-  const res = await ctx.as('learnerB').post(`/client/training/courses/${courseId}/outcomes/${outcome1Id}/progress`, {
-    status: 'in_progress',
-    assignmentId: cancelledAssignmentId,
-  });
+  const body = { status: 'in_progress', assignmentId: cancelledAssignmentId };
+  // The learner no longer has access to the course at all; staff are told why the link is refused.
+  const own = await ctx.as('learnerB').post(`/client/training/courses/${courseId}/outcomes/${outcome1Id}/progress`, body);
+  assert.equal(own.status, 404);
+  const res = await ctx.as('admin').put(`/admin/organisations/${ctx.orgs.B.id}/learners/${learnerB.id}/outcomes/${outcome1Id}`, body);
   assert.equal(res.status, 409);
 });
 

@@ -247,7 +247,7 @@ Trainers see and manage **only** sessions assigned to them (`trainer_id = req.pr
 | Staff | `POST /admin/training-sessions/:sessionId/bookings` | `training.session.manage` |
 | Staff | `PUT /admin/training-bookings/:bookingId/attendance` | `training.attendance.manage` |
 | Staff | `POST /admin/training-bookings/:bookingId/certificate` | `training.certificate.issue` |
-| Client | `GET /client/training/courses` (active only) | `client.training.read` |
+| Client | `GET /client/training/courses` (active only; `client_learner` sees only [their own courses](#learner-course-access-d1-mp15)) | `client.training.read` |
 | Client | `GET /client/training/sessions`, `GET /client/training/sessions/:sessionId` | `client.training.read` |
 | Client | `POST /client/training/sessions/:sessionId/bookings` | `client.training.book` |
 | Client | `GET /client/training/certificates` | `client.training.read` |
@@ -827,3 +827,50 @@ Predefined learning outcomes per course (and optionally per course module/unit) 
 | Learner | `GET /client/training/my-outcomes?courseId=&assignmentId=` | `client.training.self.read` | Own outcomes in caller's org only → `{ data: { items: [LearnerOutcomeDTO], summary } }` |
 | Learner | `POST /client/training/courses/:courseId/outcomes/:outcomeId/progress` | `client.training.self.complete` | `{ status: "not_started"|"in_progress"|"achieved", assignmentId?, notes? }` → `{ data: LearnerOutcomeDTO }` (unique per org/user/outcome) |
 | Client Manager+ | `GET /client/training/compliance/learners/:userId/outcomes?courseId=` | `client.training.compliance.read` | Caller's org only (`403` for `client_manager` & `client_learner`, `404` cross-org user) → `{ data: { items, summary } }` |
+
+## Assignment Submissions & Training Matrix (D1-MP14)
+
+Existing permissions only; `ROLE_PERMISSIONS.md` is unchanged. Migration: `20261225160000_ct_assignment_submissions`. Anything outside the caller's scope is `404`.
+
+### Assignment submissions
+
+A learner uploads one file (and an optional note) for their own assignment. A trainer approves it or requests changes; after changes are requested the learner submits again as the next numbered submission. Files use the secure upload and malware-scan pipeline, are never listed in the shared document library, and follow `REQUIRE_CLEAN_SCAN` on download. **A review does not change course completion or compliance**, which stay based on lessons, quizzes and sessions.
+
+**Submission DTO:** `{ id, organisationId, organisationName, assignmentId, course { id, title }, learner { id, fullName }, submissionNumber, status: "submitted"|"approved"|"changes_requested", note | null, file { name, mimeType, sizeBytes }, submittedAt, isLate, reviewedBy { id, fullName } | null, reviewedAt | null, feedback | null }`
+
+| Who | Method & path | Permission | Request → response |
+|---|---|---|---|
+| Learner | `GET /client/training/my-assignments/:assignmentId/submissions` | `client.training.self.read` | → `{ data: { items: [Submission], canSubmit, submitBlockedReason \| null } }` |
+| Learner | `POST /client/training/my-assignments/:assignmentId/submissions` | `client.training.self.complete` | multipart `file`, `note?` → `201`, same body as the list (`409` when cancelled, awaiting review or already approved) |
+| Learner | `GET /client/training/my-submissions/:submissionId/download` | `client.training.self.read` | Own file |
+| Client manager | `GET /client/training/assignments/:assignmentId/submissions` | `client.training.compliance.read` | → `{ data: { items } }`; status and feedback only, no download (`403` for `client_manager`) |
+| Staff | `GET /admin/training-submissions?organisationId=&courseId=&status=&page=&pageSize=` | `training.compliance.read` | Review queue → `{ data: [Submission], meta }` (`status=submitted` is oldest first) |
+| Staff | `GET /admin/training-assignments/:assignmentId/submissions` | `training.compliance.read` | → `{ data: { items } }` |
+| Staff | `GET /admin/training-submissions/:submissionId/download` | `training.compliance.read` | File |
+| Staff | `POST /admin/training-submissions/:submissionId/review` | `training.assign` | `{ decision: "approved"\|"changes_requested", feedback? }` → `{ data: Submission }` (feedback required for `changes_requested`; `409` if already reviewed) |
+
+Notifications: `training.submission_received` (trainers assigned to the organisation and the staff member who assigned the course, otherwise admins) and `training.submission_reviewed` (learner).
+
+### Training matrix
+
+- Staff: `GET /admin/training-compliance/matrix?organisationId=` (required), permission `training.compliance.read`
+- Client: `GET /client/training/compliance/matrix`, permission `client.training.compliance.read` (`403` for `client_manager`)
+- Query: `courseId?`, `search?`, `page`, `pageSize`, `format=json|csv|xlsx|pdf` (default `json`)
+
+```
+{ data: { courses: [{ id, title }],
+          rows: [{ learner { id, fullName, email, role },
+                   cells: [{ courseId, assignmentId, assignmentType, state, progressPercent | null, dueDate | null,
+                             completedAt | null, validUntil | null }] }] },
+  meta: { page, pageSize, total, asOf } }
+```
+
+`state` is `completed | expired | overdue | in_progress | not_started`, the same as the compliance dashboards. Each cell is the learner's latest non-cancelled assignment for the course, mandatory or optional; a missing cell means not assigned. Exports include all matching learners (up to 5,000, see `X-Export-Truncated`). A PDF fits up to 10 courses; wider matrices return `422`.
+
+## Learner Course Access (D1-MP15)
+
+A `client_learner` can open an active course only when, in their own organisation, they have a non-cancelled assignment for it (open or completed) or hold a certificate for it that has not been revoked. Being booked on a session does not open the course itself. All other client roles still see every active course. No permission or migration changes.
+
+- `GET /client/training/courses` lists only those courses (`meta.total` matches).
+- Any other course is `404`, the same as a course that does not exist, on: course detail, lesson, material download, playback token and playback link, course quizzes, quiz detail, starting an attempt, course progress, lesson progress, course outcomes, `my-outcomes?courseId=`, and recording outcome progress.
+- After an assignment is cancelled, an attempt already started can still be submitted, and the learner's past attempts, certificates and recorded outcomes stay readable.

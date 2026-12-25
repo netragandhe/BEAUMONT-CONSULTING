@@ -8,6 +8,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { setup, closeDb } = require('../helpers/setup');
+const { startQuiz } = require('../helpers/learnerAccess');
 const { newId, nowSql, todaySql } = require('../../src/core/utils');
 const lifecycle = require('../../src/modules/consulting/certificates/certificate.lifecycle');
 const certReminders = require('../../src/modules/consulting/certificates/certificate.reminders');
@@ -100,7 +101,7 @@ async function createAssessment(courseId) {
 }
 
 async function takeAssessment(learnerKey, { quizId, question }, { pass = true } = {}) {
-  const start = await ctx.as(learnerKey).post(`/client/training/quizzes/${quizId}/attempts`, {});
+  const start = await startQuiz(ctx, learnerKey, quizId);
   assert.equal(start.status, 201, JSON.stringify(start.body));
   const correct = question.options.find((o) => o.isCorrect).id;
   const wrong = question.options.find((o) => !o.isCorrect).id;

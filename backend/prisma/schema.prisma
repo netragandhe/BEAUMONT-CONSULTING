@@ -255,6 +255,13 @@ enum TrainingAssignmentEventType {
   cancelled
 }
 
+/// D1-MP14: review state of one learner work submission.
+enum AssignmentSubmissionStatus {
+  submitted
+  approved
+  changes_requested
+}
+
 enum LessonProgressStatus {
   in_progress
   completed
@@ -336,6 +343,8 @@ model User {
   createdLearningOutcomes      LearningOutcome[]            @relation("LearningOutcomeCreator")
   updatedLearningOutcomes      LearningOutcome[]            @relation("LearningOutcomeUpdater")
   outcomeProgress              LearnerOutcomeProgress[]     @relation("OutcomeProgressLearner")
+  assignmentSubmissions        AssignmentSubmission[]       @relation("AssignmentSubmissionLearner")
+  reviewedSubmissions          AssignmentSubmission[]       @relation("AssignmentSubmissionReviewer")
   assessedOutcomeProgress      LearnerOutcomeProgress[]     @relation("OutcomeProgressAssessor")
   trainedSessions         TrainingSession[]     @relation("SessionTrainer")
   createdTrainingSessions TrainingSession[]     @relation("SessionCreator")
@@ -415,6 +424,7 @@ model Organisation {
   emailDeliveries             EmailDelivery[]
   lessonProgress              LessonProgress[]
   outcomeProgress             LearnerOutcomeProgress[]
+  assignmentSubmissions       AssignmentSubmission[]
 
   @@index([status])
   @@map("ct_organisations")
@@ -1330,6 +1340,7 @@ model TrainingAssignment {
   reminders             TrainingAssignmentReminder[]
   emailDeliveries       EmailDelivery[]
   outcomeProgress       LearnerOutcomeProgress[]
+  submissions           AssignmentSubmission[]
 
   @@unique([userId, courseId, activeKey])
   @@index([organisationId, status, dueDate])
@@ -1339,6 +1350,43 @@ model TrainingAssignment {
   @@index([cancelledBy])
   @@index([completionCertificateId])
   @@map("ct_training_assignments")
+}
+
+/// D1-MP14: work a learner hands in for a training assignment, with the trainer's review.
+/// Files stay in private storage and are deliberately not part of the shared document library.
+model AssignmentSubmission {
+  id               String                     @id @db.VarChar(36)
+  organisationId   String                     @map("organisation_id") @db.VarChar(36)
+  assignmentId     String                     @map("assignment_id") @db.VarChar(36)
+  userId           String                     @map("user_id") @db.VarChar(36)
+  submissionNumber Int                        @map("submission_number")
+  status           AssignmentSubmissionStatus @default(submitted)
+  note             String?                    @db.Text
+  originalFilename String                     @map("original_filename") @db.VarChar(255)
+  extension        String                     @db.VarChar(20)
+  mimeType         String                     @map("mime_type") @db.VarChar(150)
+  sizeBytes        BigInt                     @map("size_bytes")
+  sha256Checksum   String                     @map("sha256_checksum") @db.VarChar(64)
+  storageDriver    String                     @map("storage_driver") @db.VarChar(20)
+  storageKey       String                     @unique @map("storage_key") @db.VarChar(255)
+  avScanStatus     String                     @map("av_scan_status") @db.VarChar(20)
+  submittedAt      DateTime                   @map("submitted_at") @db.DateTime(3)
+  reviewedBy       String?                    @map("reviewed_by") @db.VarChar(36)
+  reviewedAt       DateTime?                  @map("reviewed_at") @db.DateTime(3)
+  feedback         String?                    @db.Text
+  createdAt        DateTime                   @map("created_at") @db.DateTime(3)
+  updatedAt        DateTime                   @map("updated_at") @db.DateTime(3)
+
+  organisation Organisation       @relation(fields: [organisationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignment   TrainingAssignment @relation(fields: [assignmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  learner      User               @relation("AssignmentSubmissionLearner", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reviewer     User?              @relation("AssignmentSubmissionReviewer", fields: [reviewedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([assignmentId, submissionNumber], map: "ct_assign_subs_assignment_number_uq")
+  @@index([organisationId, status, submittedAt], map: "ct_assign_subs_org_status_idx")
+  @@index([userId])
+  @@index([reviewedBy])
+  @@map("ct_assignment_submissions")
 }
 
 /// D1-MP10: append-only assignment history (created, updated, started, completed, cancelled).

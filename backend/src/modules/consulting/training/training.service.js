@@ -13,6 +13,7 @@ const lmsService = require('./training.lms.service');
 const certificateService = require('../certificates/certificate.service');
 const certificateLifecycle = require('../certificates/certificate.lifecycle');
 const assignmentProgress = require('../training-assignments/assignment.progress');
+const { assertLearnerCourseAccess } = require('./training.access');
 
 const COURSE_COLS = [
   'id', 'code', 'title', 'description', 'learning_objectives', 'category', 'category_id', 'category_name',
@@ -97,6 +98,7 @@ async function getCourse(courseId, { activeOnly = false } = {}) {
 
 async function getCourseDetail(scope, courseId, { isClient = false } = {}) {
   const course = await getCourse(courseId, { activeOnly: isClient });
+  if (isClient) await assertLearnerCourseAccess(scope, courseId);
   const curriculum = await lmsService.buildCourseCurriculum(scope, courseId, {
     publishedOnly: isClient,
     isClient,

@@ -5,6 +5,7 @@ const AppError = require('../../../core/errors/AppError');
 const { audit } = require('../../../core/middleware/auditLogger');
 const { assertOrgInScope } = require('../../../core/middleware/authorize');
 const { newId, nowSql, toIso } = require('../../../core/utils');
+const { assertLearnerCourseAccess } = require('../training/training.access');
 
 const { sql } = db;
 const isTrue = (v) => v === true || v === 1 || v === '1';
@@ -65,8 +66,9 @@ async function assertModuleInCourse(courseId, moduleId) {
   return mod;
 }
 
-async function listCourseOutcomes(courseId, { moduleId, includeInactive = false } = {}, { activeCourseOnly = false } = {}) {
+async function listCourseOutcomes(courseId, { moduleId, includeInactive = false } = {}, { activeCourseOnly = false, scope = null } = {}) {
   await assertCourseExists(courseId, { activeOnly: activeCourseOnly });
+  if (scope) await assertLearnerCourseAccess(scope, courseId);
   const filter = db.and(
     sql`o.course_id = ${courseId}`,
     moduleId ? sql`o.module_id = ${moduleId}` : db.empty,
@@ -181,7 +183,7 @@ async function assertLearnerInOrg(organisationId, userId) {
   return membership;
 }
 
-async function getLearnerOutcomes(organisationId, userId, { courseId, assignmentId } = {}) {
+async function getLearnerOutcomes(organisationId, userId, { courseId, assignmentId } = {}, { scope = null } = {}) {
   await assertLearnerInOrg(organisationId, userId);
 
   let targetCourseId = courseId || null;
@@ -201,6 +203,7 @@ async function getLearnerOutcomes(organisationId, userId, { courseId, assignment
   let rows;
   if (targetCourseId) {
     await assertCourseExists(targetCourseId, { activeOnly: true });
+    if (scope) await assertLearnerCourseAccess(scope, targetCourseId);
     rows = await db.query(sql`
       SELECT o.*, m.title AS module_title,
              p.status AS progress_status, p.assignment_id, p.notes AS progress_notes,
@@ -240,6 +243,7 @@ async function getLearnerOutcomes(organisationId, userId, { courseId, assignment
 async function upsertOutcomeProgress(req, { organisationId, userId, courseId, outcomeId, body, assessedBy = null }) {
   await assertLearnerInOrg(organisationId, userId);
   await assertCourseExists(courseId, { activeOnly: true });
+  await assertLearnerCourseAccess(req.scope, courseId);
 
   const outcome = await db.findOne('ct_learning_outcomes', { id: outcomeId, course_id: courseId, is_active: true });
   if (!outcome) throw AppError.notFound('Learning outcome not found');
