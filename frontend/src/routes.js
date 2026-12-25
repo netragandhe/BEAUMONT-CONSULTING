@@ -5,6 +5,18 @@ export function normalizePath(pathname = "/") {
   return pathname.replace(/\/+$/, "") || "/";
 }
 
+export function isLearnerUser(user) {
+  return Boolean(user && user.userType === "client" && user.clientRole === "client_learner");
+}
+
+export function defaultRouteForUser(user, navigation = []) {
+  if (isLearnerUser(user)) {
+    const trainingItem = navigation.find((item) => item.id === "training");
+    if (trainingItem?.path) return trainingItem.path;
+  }
+  return navigation[0]?.path || "/overview";
+}
+
 export function availableReports(isStaff, permissions) {
   return REPORT_DEFINITIONS.filter((report) => {
     const needed = isStaff ? report.staffPerm : report.clientPerm;

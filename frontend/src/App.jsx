@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiRequest, formatDate, initials, label, setUnauthorizedHandler, TOKEN_KEY } from "./api";
-import { buildNavigation, normalizePath, resolvePortalRoute } from "./routes";
+import { buildNavigation, defaultRouteForUser, normalizePath, resolvePortalRoute } from "./routes";
 import AcceptInvitePage from "./components/AcceptInvitePage";
 import ForgotPasswordPage from "./components/ForgotPasswordPage";
 import VerifyCertificatePage from "./components/VerifyCertificatePage";
@@ -265,8 +265,26 @@ function App() {
     setLoginNotice("");
     setAuthAttempt(0);
     setAuthStatus("signed-in");
-    if (pathname === "/" || pathname === "/accept-invite" || pathname === "/forgot-password" || pathname === "/reset-password") {
-      navigateTo("/overview", { replace: true });
+
+    const userIsStaff = result.user?.userType === "staff";
+    const userPerms = new Set(result.user?.permissions || []);
+    const nav = buildNavigation(userIsStaff, userPerms);
+    const landingPath = defaultRouteForUser(result.user, nav);
+    const isAuthEntryPath =
+      pathname === "/" ||
+      pathname === "/learner/login" ||
+      pathname === "/accept-invite" ||
+      pathname === "/forgot-password" ||
+      pathname === "/reset-password";
+
+    if (isAuthEntryPath) {
+      navigateTo(landingPath, { replace: true });
+      return;
+    }
+
+    const deepLink = resolvePortalRoute(pathname, userIsStaff, userPerms);
+    if (!deepLink || deepLink.page === "unauthorized") {
+      navigateTo(landingPath, { replace: true });
     }
   }
 
@@ -358,8 +376,14 @@ function App() {
   }
 
   if (authStatus === "signed-out" || !user) {
+    const hashPath = (window.location.hash || "").startsWith("#/")
+      ? normalizePath(window.location.hash.slice(1).split("?")[0])
+      : "";
+    const isLearnerEntry = pathname === "/learner/login" || hashPath === "/learner/login";
     return (
       <LoginPage
+        isLearnerEntry={isLearnerEntry}
+        onSwitchLoginEntry={() => navigateTo(isLearnerEntry ? "/" : "/learner/login")}
         onLogin={handleLogin}
         onVerifyMfa={handleVerifyMfa}
         onForgotPassword={() => navigateTo("/forgot-password")}
@@ -400,7 +424,7 @@ function LoadingScreen({ message, action }) {
   );
 }
 
-function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNotice }) {
+function LoginPage({ isLearnerEntry = false, onSwitchLoginEntry, onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNotice }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -497,12 +521,14 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
       <section className="login-panel">
         <div className="login-form-wrap">
           <BrandLogo tone="dark" className="mobile-brand" />
-          <span className="eyebrow">{mfaChallenge ? "TWO-FACTOR AUTHENTICATION" : "WELCOME BACK"}</span>
-          <h2>{mfaChallenge ? "Verify your identity" : "Sign in to your portal"}</h2>
+          <span className="eyebrow">{mfaChallenge ? "TWO-FACTOR AUTHENTICATION" : (isLearnerEntry ? "LEARNER TRAINING PORTAL" : "WELCOME BACK")}</span>
+          <h2>{mfaChallenge ? "Verify your identity" : (isLearnerEntry ? "Learner sign in" : "Sign in to your portal")}</h2>
           <p className="muted">
             {mfaChallenge
               ? "Enter the 6-digit code from your authenticator app or a recovery code."
-              : "Use your Beaumont account to continue."}
+              : (isLearnerEntry
+                ? "Sign in with your learner account to access assigned courses and certificates."
+                : "Use your Beaumont account to continue.")}
           </p>
 
           {notice && (
@@ -595,6 +621,13 @@ function LoginPage({ onLogin, onVerifyMfa, onForgotPassword, notice, onDismissNo
             <span className="help-dot" />
             <span>Need access? Contact your Beaumont account administrator.</span>
           </div>
+          {!mfaChallenge && onSwitchLoginEntry && (
+            <div style={{ marginTop: 10, textAlign: "center" }}>
+              <button type="button" className="text-link-button" onClick={onSwitchLoginEntry}>
+                {isLearnerEntry ? "Standard staff & client sign in" : "Learner portal sign in"}
+              </button>
+            </div>
+          )}
 
           {!mfaChallenge && (import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === "true") && (
             <div className="demo-access">
@@ -641,7 +674,7 @@ function Portal({ user, token, pathname, onNavigate, onRefreshSession, onMfaDisa
     : fullNavigation;
   const navGroups = useMemo(() => groupNavigationItems(navigation), [navigation]);
 
-  const fallbackPath = mfaLocked ? "/security" : (navigation[0]?.path || "/overview");
+  const fallbackPath = mfaLocked ? "/security" : defaultRouteForUser(user, navigation);
   const rawResolved = resolvePortalRoute(pathname, isStaff, permissions);
   const resolvedRoute = mfaLocked
     ? (rawResolved?.page === "security" ? rawResolved : null)

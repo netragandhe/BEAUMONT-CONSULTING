@@ -91,6 +91,15 @@ export const PORTAL_METADATA = Object.freeze({
 export function resolvePortalExperience(user) {
   if (!user) return null;
   if (user.userType === "staff") return PORTAL_EXPERIENCES.MANAGER;
-  if (user.userType === "client") return PORTAL_EXPERIENCES.CONSULTING;
+  if (user.userType === "client") {
+    return user.clientRole === "client_learner"
+      ? PORTAL_EXPERIENCES.LEARNER
+      : PORTAL_EXPERIENCES.CONSULTING;
+  }
   return null;
+}
+
+export function defaultPortalBaseRoute(user) {
+  const experience = resolvePortalExperience(user);
+  return (experience && PORTAL_METADATA[experience]?.baseRoute) || "/overview";
 }

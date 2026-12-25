@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { apiRequest, formatDate, label } from "../api";
-import { PROJECT_STATUSES, formatDateTime } from "../constants";
+import { apiDownload, apiRequest, apiUpload, formatDate, label } from "../api";
+import { DOCUMENT_CATEGORIES, DOCUMENT_VISIBILITIES, PROJECT_STATUSES, formatBytes, formatDateTime, validateUploadFile } from "../constants";
 import {
   EmptyState,
   ErrorPanel,
@@ -78,7 +78,17 @@ export default function ProjectsPage({ user, token, permissions, projectId, onNa
   }
 
   if (projectId) {
-    return <ProjectDetail projectId={projectId} isStaff={isStaff} canWrite={canWrite} token={token} onBack={() => onNavigate("/projects")} />;
+    return (
+      <ProjectDetail
+        projectId={projectId}
+        isStaff={isStaff}
+        canWrite={canWrite}
+        permissions={permissions}
+        token={token}
+        onBack={() => onNavigate("/projects")}
+        onNavigate={onNavigate}
+      />
+    );
   }
 
   return (
@@ -138,7 +148,89 @@ export default function ProjectsPage({ user, token, permissions, projectId, onNa
       <section className="panel table-panel">
         <div className="organisation-toolbar module-toolbar">
           <div className="organisation-toolbar-actions">
-            {isStaff && (
+            {canReadDocs && (
+        <section className="panel module-panel" style={{ marginTop: 18 }}>
+          <PanelHeading
+            title="Project documents"
+            subtitle="Documents linked to this project."
+            actions={canUploadDocs && (
+              <button type="button" className="button button-primary button-small" onClick={() => setShowDocUpload((v) => !v)}>
+                {showDocUpload ? "Cancel" : "Upload document"}
+              </button>
+            )}
+          />
+          {showDocUpload && canUploadDocs && (
+            <form className="stack-sm inset-panel" style={{ marginBottom: 14 }} onSubmit={uploadProjectDoc}>
+              <div className="form-grid-3">
+                <div className="organisation-form-field">
+                  <label htmlFor="proj-doc-title">Title (optional)</label>
+                  <input id="proj-doc-title" className="organisation-control" maxLength={200} value={docForm.title} onChange={(e) => setDocForm((f) => ({ ...f, title: e.target.value }))} />
+                </div>
+                <div className="organisation-form-field">
+                  <label htmlFor="proj-doc-cat">Category</label>
+                  <select id="proj-doc-cat" className="organisation-control" value={docForm.category} onChange={(e) => setDocForm((f) => ({ ...f, category: e.target.value }))}>
+                    {DOCUMENT_CATEGORIES.map((c) => <option key={c} value={c}>{label(c)}</option>)}
+                  </select>
+                </div>
+                {isStaff && (
+                  <div className="organisation-form-field">
+                    <label htmlFor="proj-doc-vis">Visibility</label>
+                    <select id="proj-doc-vis" className="organisation-control" value={docForm.visibility} onChange={(e) => setDocForm((f) => ({ ...f, visibility: e.target.value }))}>
+                      {DOCUMENT_VISIBILITIES.map((v) => <option key={v} value={v}>{label(v)}</option>)}
+                    </select>
+                  </div>
+                )}
+              </div>
+              <div className="inline-form wrap-form">
+                <input type="file" onChange={(e) => setDocForm((f) => ({ ...f, file: e.target.files?.[0] || null }))} required />
+                <button type="submit" className="button button-primary button-small" disabled={docUploading}>
+                  {docUploading ? "Uploading…" : "Upload"}
+                </button>
+              </div>
+            </form>
+          )}
+          {docsState.status === "loading" && <PageLoading compact />}
+          {docsState.status === "error" && <ErrorPanel message={docsState.error} onRetry={() => setDocsReload((r) => r + 1)} />}
+          {docsState.status === "ready" && (docsState.rows.length ? (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Document</th>
+                    <th>Category</th>
+                    {isStaff && <th>Visibility</th>}
+                    <th>Size</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {docsState.rows.map((doc) => (
+                    <tr key={doc.id}>
+                      <td className="cell-strong">
+                        <button type="button" className="table-link" onClick={() => onNavigate(`/documents/${encodeURIComponent(doc.id)}`)}>
+                          {doc.title}
+                        </button>
+                        <div className="cell-sub">{doc.originalFilename}</div>
+                      </td>
+                      <td>{label(doc.category)}</td>
+                      {isStaff && <td><StatusPill status={doc.visibility} /></td>}
+                      <td>{formatBytes(doc.sizeBytes)}</td>
+                      <td>
+                        <div className="button-row">
+                          <button type="button" className="button button-secondary button-small" onClick={() => onNavigate(`/documents/${encodeURIComponent(doc.id)}`)}>Open</button>
+                          <button type="button" className="button button-secondary button-small" onClick={() => downloadProjectDoc(doc)}>Download</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <EmptyState title="No project documents" detail="Upload a document above to link it to this project." />)}
+        </section>
+      )}
+
+      {isStaff && (
               <select className="organisation-control" aria-label="Filter by organisation" value={orgFilter} onChange={(e) => { setOrgFilter(e.target.value); setPage(1); }}>
                 <option value="">All organisations</option>
                 {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -196,9 +288,16 @@ export default function ProjectsPage({ user, token, permissions, projectId, onNa
   );
 }
 
-function ProjectDetail({ projectId, isStaff, canWrite, token, onBack }) {
+function ProjectDetail({ projectId, isStaff, canWrite, permissions, token, onBack, onNavigate }) {
+  const canReadDocs = Boolean(permissions?.has(isStaff ? "document.read" : "client.documents.read"));
+  const canUploadDocs = Boolean(isStaff ? permissions?.has("document.write") : permissions?.has("client.documents.upload"));
   const [state, setState] = useState({ status: "loading", project: null, updates: [], tasks: [], error: "" });
   const [reload, setReload] = useState(0);
+  const [docsState, setDocsState] = useState({ status: "idle", rows: [], error: "" });
+  const [docsReload, setDocsReload] = useState(0);
+  const [showDocUpload, setShowDocUpload] = useState(false);
+  const [docForm, setDocForm] = useState({ title: "", category: "general", visibility: "shared", file: null });
+  const [docUploading, setDocUploading] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
@@ -227,6 +326,66 @@ function ProjectDetail({ projectId, isStaff, canWrite, token, onBack }) {
       .catch((err) => { if (!c.signal.aborted) setState({ status: "error", project: null, updates: [], tasks: [], error: err.message }); });
     return () => c.abort();
   }, [isStaff, projectId, reload, token]);
+
+  useEffect(() => {
+    if (!canReadDocs) return undefined;
+    const c = new AbortController();
+    const prefix = isStaff ? "/admin" : "/client";
+    setDocsState((s) => ({ ...s, status: "loading", error: "" }));
+    apiRequest(`${prefix}/documents?projectId=${encodeURIComponent(projectId)}&page=1&pageSize=20`, { token, signal: c.signal })
+      .then((res) => setDocsState({ status: "ready", rows: res?.data || [], error: "" }))
+      .catch((err) => {
+        if (!c.signal.aborted) setDocsState({ status: "error", rows: [], error: err.message });
+      });
+    return () => c.abort();
+  }, [canReadDocs, docsReload, isStaff, projectId, token]);
+
+  async function uploadProjectDoc(event) {
+    event.preventDefault();
+    if (docUploading || !state.project) return;
+    const fileErr = validateUploadFile(docForm.file);
+    if (fileErr) {
+      setError(fileErr);
+      return;
+    }
+    setError("");
+    setNotice("");
+    setDocUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", docForm.file);
+      if (docForm.title.trim()) formData.append("title", docForm.title.trim());
+      formData.append("category", docForm.category);
+      formData.append("projectId", projectId);
+      if (isStaff) formData.append("visibility", docForm.visibility);
+      const endpoint = isStaff
+        ? `/admin/organisations/${encodeURIComponent(state.project.organisationId)}/documents`
+        : "/client/documents";
+      await apiUpload(endpoint, { token, formData });
+      setDocForm({ title: "", category: "general", visibility: "shared", file: null });
+      setShowDocUpload(false);
+      setNotice("Project document uploaded.");
+      setDocsReload((r) => r + 1);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDocUploading(false);
+    }
+  }
+
+  async function downloadProjectDoc(doc) {
+    setError("");
+    try {
+      const prefix = isStaff ? "/admin" : "/client";
+      const info = await apiDownload(`${prefix}/documents/${encodeURIComponent(doc.id)}/download`, {
+        token,
+        fallbackFilename: doc.originalFilename || `${doc.title || "document"}.${doc.extension || "bin"}`,
+      });
+      setNotice(`Downloaded "${info.filename}".`);
+    } catch (err) {
+      setError(err.code === "SCAN_REQUIRED" ? "Security scan required before downloading this file." : err.message);
+    }
+  }
 
   async function postUpdate(event) {
     event.preventDefault();
@@ -388,6 +547,88 @@ function ProjectDetail({ projectId, isStaff, canWrite, token, onBack }) {
           ) : <EmptyState title="No updates yet" detail="Progress updates will appear here." />}
         </section>
       </div>
+
+      {canReadDocs && (
+        <section className="panel module-panel" style={{ marginTop: 18 }}>
+          <PanelHeading
+            title="Project documents"
+            subtitle="Documents linked to this project."
+            actions={canUploadDocs && (
+              <button type="button" className="button button-primary button-small" onClick={() => setShowDocUpload((v) => !v)}>
+                {showDocUpload ? "Cancel" : "Upload document"}
+              </button>
+            )}
+          />
+          {showDocUpload && canUploadDocs && (
+            <form className="stack-sm inset-panel" style={{ marginBottom: 14 }} onSubmit={uploadProjectDoc}>
+              <div className="form-grid-3">
+                <div className="organisation-form-field">
+                  <label htmlFor="proj-doc-title">Title (optional)</label>
+                  <input id="proj-doc-title" className="organisation-control" maxLength={200} value={docForm.title} onChange={(e) => setDocForm((f) => ({ ...f, title: e.target.value }))} />
+                </div>
+                <div className="organisation-form-field">
+                  <label htmlFor="proj-doc-cat">Category</label>
+                  <select id="proj-doc-cat" className="organisation-control" value={docForm.category} onChange={(e) => setDocForm((f) => ({ ...f, category: e.target.value }))}>
+                    {DOCUMENT_CATEGORIES.map((c) => <option key={c} value={c}>{label(c)}</option>)}
+                  </select>
+                </div>
+                {isStaff && (
+                  <div className="organisation-form-field">
+                    <label htmlFor="proj-doc-vis">Visibility</label>
+                    <select id="proj-doc-vis" className="organisation-control" value={docForm.visibility} onChange={(e) => setDocForm((f) => ({ ...f, visibility: e.target.value }))}>
+                      {DOCUMENT_VISIBILITIES.map((v) => <option key={v} value={v}>{label(v)}</option>)}
+                    </select>
+                  </div>
+                )}
+              </div>
+              <div className="inline-form wrap-form">
+                <input type="file" onChange={(e) => setDocForm((f) => ({ ...f, file: e.target.files?.[0] || null }))} required />
+                <button type="submit" className="button button-primary button-small" disabled={docUploading}>
+                  {docUploading ? "Uploading…" : "Upload"}
+                </button>
+              </div>
+            </form>
+          )}
+          {docsState.status === "loading" && <PageLoading compact />}
+          {docsState.status === "error" && <ErrorPanel message={docsState.error} onRetry={() => setDocsReload((r) => r + 1)} />}
+          {docsState.status === "ready" && (docsState.rows.length ? (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Document</th>
+                    <th>Category</th>
+                    {isStaff && <th>Visibility</th>}
+                    <th>Size</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {docsState.rows.map((doc) => (
+                    <tr key={doc.id}>
+                      <td className="cell-strong">
+                        <button type="button" className="table-link" onClick={() => onNavigate(`/documents/${encodeURIComponent(doc.id)}`)}>
+                          {doc.title}
+                        </button>
+                        <div className="cell-sub">{doc.originalFilename}</div>
+                      </td>
+                      <td>{label(doc.category)}</td>
+                      {isStaff && <td><StatusPill status={doc.visibility} /></td>}
+                      <td>{formatBytes(doc.sizeBytes)}</td>
+                      <td>
+                        <div className="button-row">
+                          <button type="button" className="button button-secondary button-small" onClick={() => onNavigate(`/documents/${encodeURIComponent(doc.id)}`)}>Open</button>
+                          <button type="button" className="button button-secondary button-small" onClick={() => downloadProjectDoc(doc)}>Download</button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : <EmptyState title="No project documents" detail="Upload a document above to link it to this project." />)}
+        </section>
+      )}
 
       {isStaff && (
         <section className="panel module-panel" style={{ marginTop: 18 }}>
