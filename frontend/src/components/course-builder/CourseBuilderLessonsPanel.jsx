@@ -12,6 +12,9 @@ import {
 export default function CourseBuilderLessonsPanel({
   courseId,
   unit,
+  selectedLessonId = null,
+  onSelectLesson = null,
+  disabled = false,
   token,
   onChanged,
   onNotice,
@@ -297,8 +300,12 @@ export default function CourseBuilderLessonsPanel({
         <div className="compact-list">
           {lessons.map((lesson, idx) => {
             const isEditing = lesson.id === editingLessonId;
+            const isSelected = lesson.id === selectedLessonId;
             return (
-              <div key={lesson.id} className="builder-unit-card">
+              <div
+                key={lesson.id}
+                className={`builder-unit-card ${isSelected ? "builder-unit-card-active" : ""}`}
+              >
                 {isEditing ? (
                   <form className="stack-sm" onSubmit={handleUpdate}>
                     <div className="form-grid">
@@ -388,7 +395,18 @@ export default function CourseBuilderLessonsPanel({
                 ) : (
                   <>
                     <div className="builder-item-header">
-                      <strong>{idx + 1}. {lesson.title}</strong>
+                      {onSelectLesson ? (
+                        <button
+                          type="button"
+                          className="table-link builder-select-btn"
+                          disabled={disabled}
+                          onClick={() => !disabled && onSelectLesson(lesson.id)}
+                        >
+                          {idx + 1}. {lesson.title}
+                        </button>
+                      ) : (
+                        <strong>{idx + 1}. {lesson.title}</strong>
+                      )}
                       <div className="button-row">
                         <StatusPill status="info">{label(lesson.contentType || "text")}</StatusPill>
                         <StatusPill status={lesson.isPublished ? "active" : "draft"}>
@@ -403,6 +421,16 @@ export default function CourseBuilderLessonsPanel({
                       </div>
                     ) : null}
                     <div className="button-row" style={{ marginTop: 8 }}>
+                      {onSelectLesson && (
+                        <button
+                          type="button"
+                          className={`button button-small ${isSelected ? "button-primary" : "button-secondary"}`}
+                          disabled={busy || disabled}
+                          onClick={() => !disabled && onSelectLesson(lesson.id)}
+                        >
+                          Content &amp; materials
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="button button-secondary button-small"
