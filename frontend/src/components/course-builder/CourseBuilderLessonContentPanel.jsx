@@ -53,6 +53,8 @@ export default function CourseBuilderLessonContentPanel({
     durationMinutes: "",
   });
   const [savingContent, setSavingContent] = useState(false);
+  const [contentSavedMsg, setContentSavedMsg] = useState("");
+  const savedTimerRef = useRef(null);
 
   // Add material link state
   const [showLinkForm, setShowLinkForm] = useState(false);
@@ -118,6 +120,8 @@ export default function CourseBuilderLessonContentPanel({
     setEditingMaterialId(null);
     setLinkQuizId("");
     setNewLessonQuizTitle("");
+    setContentSavedMsg("");
+    if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lesson?.id]);
 
@@ -147,8 +151,13 @@ export default function CourseBuilderLessonContentPanel({
 
   function updateContentField(field, value) {
     dirtyFieldsRef.current.add(field);
+    if (contentSavedMsg) setContentSavedMsg("");
     setContentForm((f) => ({ ...f, [field]: value }));
   }
+
+  useEffect(() => () => {
+    if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (onUploadingChange) onUploadingChange(uploading);
@@ -267,8 +276,9 @@ export default function CourseBuilderLessonContentPanel({
       dirtyFieldsRef.current.clear();
       lastSavedRef.current = { lessonId: lesson.id, ...nextSaved };
       setContentForm(nextSaved);
-      onNotice(`Saved content for "${lesson.title}".`);
-      onChanged();
+      setContentSavedMsg("Saved");
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(() => setContentSavedMsg(""), 2500);
     } catch (err) {
       onError(err.message);
     } finally {
@@ -602,10 +612,15 @@ export default function CourseBuilderLessonContentPanel({
           )}
         </div>
 
-        <div className="button-row">
-          <button type="submit" className="button button-primary button-small" disabled={savingContent}>
-            {savingContent ? "Saving…" : "Save lesson content"}
+        <div className="button-row" style={{ alignItems: "center" }}>
+          <button type="submit" className="button button-primary button-small" style={{ minWidth: 158 }} disabled={savingContent}>
+            Save lesson content
           </button>
+          {contentSavedMsg && (
+            <span role="status" aria-live="polite" style={{ fontSize: 13, fontWeight: 600, color: "#1F7A4D" }}>
+              {contentSavedMsg}
+            </span>
+          )}
         </div>
       </form>
 

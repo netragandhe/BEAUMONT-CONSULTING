@@ -78,6 +78,7 @@ const DEMO_ACCOUNTS = [
   { label: "Trainer", role: "Staff", badge: "staff", email: "trainer@demo.beaumont.test", password: "DemoPassword123" },
   { label: "Client Admin", role: "Client", badge: "client", email: "admin@abc-care.demo.test", password: "DemoPassword123" },
   { label: "Client Manager", role: "Client", badge: "client", email: "manager@abc-care.demo.test", password: "DemoPassword123" },
+  { label: "Learner", role: "Learner", badge: "client", email: "learner@abc-care.demo.test", password: "DemoPassword123" },
 ];
 
 function readPublicAuthRoute() {
