@@ -18,6 +18,243 @@ export const MATERIAL_LINK_TYPES = [
 // mp4 and webm uploads are not supported; video is URL-only.
 export const MATERIAL_UPLOAD_TYPES = ["pdf", "document"];
 
+export const QUIZ_STATUSES = ["draft", "active", "archived"];
+export const CREATABLE_QUESTION_TYPES = ["single_choice", "multiple_choice", "true_false"];
+
+export function validateQuizForm({
+  title = "",
+  passingPercentage = 80,
+  maxAttempts = "",
+  timeLimitMinutes = "",
+} = {}) {
+  if (!String(title || "").trim()) return "Quiz title is required.";
+  const pass = Number(passingPercentage);
+  if (!Number.isInteger(pass) || pass < 0 || pass > 100) {
+    return "Passing percentage must be a whole number between 0 and 100.";
+  }
+  if (maxAttempts !== "" && maxAttempts !== null && maxAttempts !== undefined) {
+    const attempts = Number(maxAttempts);
+    if (!Number.isInteger(attempts) || attempts < 1 || attempts > 100) {
+      return "Max attempts must be between 1 and 100 (or blank for unlimited).";
+    }
+  }
+  if (timeLimitMinutes !== "" && timeLimitMinutes !== null && timeLimitMinutes !== undefined) {
+    const mins = Number(timeLimitMinutes);
+    if (!Number.isInteger(mins) || mins < 1 || mins > 600) {
+      return "Time limit must be between 1 and 600 minutes (or blank for no limit).";
+    }
+  }
+  return null;
+}
+
+export function canActivateQuiz(quiz) {
+  if (!quiz) return false;
+  if (Array.isArray(quiz.questions)) {
+    return quiz.questions.some((q) => q.isActive !== false);
+  }
+  const activeCount = quiz.activeQuestionCount ?? quiz.questionCount ?? 0;
+  return Number(activeCount) > 0;
+}
+
+export function buildQuizCreatePayload({
+  title = "",
+  description = "",
+  lessonId = "",
+  passingPercentage = 80,
+  maxAttempts = "",
+  timeLimitMinutes = "",
+  shuffleQuestions = false,
+  showResultsImmediately = true,
+  showCorrectAnswersAfterSubmit = false,
+  status = "draft",
+} = {}) {
+  const payload = {
+    title: String(title || "").trim(),
+    lessonId: lessonId ? String(lessonId).trim() : null,
+    passingPercentage: Number(passingPercentage),
+    maxAttempts: maxAttempts === "" || maxAttempts === null ? null : Number(maxAttempts),
+    timeLimitMinutes: timeLimitMinutes === "" || timeLimitMinutes === null ? null : Number(timeLimitMinutes),
+    shuffleQuestions: Boolean(shuffleQuestions),
+    showResultsImmediately: Boolean(showResultsImmediately),
+    showCorrectAnswersAfterSubmit: Boolean(showCorrectAnswersAfterSubmit),
+    status: QUIZ_STATUSES.includes(status) ? status : "draft",
+  };
+  const desc = String(description || "").trim();
+  if (desc) payload.description = desc;
+  return payload;
+}
+
+export function buildQuizUpdatePayload(form = {}) {
+  const payload = {
+    title: String(form.title || "").trim(),
+    description: String(form.description || "").trim() || null,
+    lessonId: form.lessonId ? String(form.lessonId).trim() : null,
+    passingPercentage: Number(form.passingPercentage),
+    maxAttempts: form.maxAttempts === "" || form.maxAttempts === null ? null : Number(form.maxAttempts),
+    timeLimitMinutes: form.timeLimitMinutes === "" || form.timeLimitMinutes === null ? null : Number(form.timeLimitMinutes),
+    shuffleQuestions: Boolean(form.shuffleQuestions),
+    showResultsImmediately: Boolean(form.showResultsImmediately),
+    showCorrectAnswersAfterSubmit: Boolean(form.showCorrectAnswersAfterSubmit),
+  };
+  if (form.status !== undefined) payload.status = form.status;
+  return payload;
+}
+
+export function validateQuestionForm({
+  questionText = "",
+  questionType = "single_choice",
+  marks = 1,
+  options = [],
+} = {}) {
+  if (!String(questionText || "").trim()) return "Question text is required.";
+  const m = Number(marks);
+  if (!Number.isInteger(m) || m < 1 || m > 1000) {
+    return "Marks must be a whole number between 1 and 1000.";
+  }
+  const list = Array.isArray(options) ? options : [];
+  if (list.length > 20) return "A question can have at most 20 options.";
+  if (list.some((o) => !String(o?.optionText || "").trim())) {
+    return "Every option must have non-empty text.";
+  }
+  const correctCount = list.filter((o) => Boolean(o?.isCorrect)).length;
+
+  if (questionType === "single_choice") {
+    if (list.length < 2) return "Single-choice questions require at least 2 options.";
+    if (correctCount !== 1) return "Single-choice questions must have exactly 1 correct option.";
+  } else if (questionType === "multiple_choice") {
+    if (list.length < 2) return "Multiple-choice questions require at least 2 options.";
+    if (correctCount < 1) return "Multiple-choice questions must have at least 1 correct option.";
+  } else if (questionType === "true_false") {
+    if (list.length !== 2) return "True/False questions must have exactly 2 options.";
+    if (correctCount !== 1) return "True/False questions must have exactly 1 correct option.";
+  }
+  return null;
+}
+
+export function normalizeQuestionOptions(options = []) {
+  return (Array.isArray(options) ? options : []).map((o) => ({
+    optionText: String(o?.optionText || "").trim(),
+    isCorrect: Boolean(o?.isCorrect),
+  }));
+}
+
+export function areQuestionOptionsEqual(a = [], b = []) {
+  const normA = normalizeQuestionOptions(a);
+  const normB = normalizeQuestionOptions(b);
+  if (normA.length !== normB.length) return false;
+  return normA.every((item, idx) => item.optionText === normB[idx].optionText && item.isCorrect === normB[idx].isCorrect);
+}
+
+export function buildQuestionCreatePayload({
+  questionText = "",
+  questionType = "single_choice",
+  marks = 1,
+  explanation = "",
+  isActive = true,
+  sortOrder = 0,
+  options = [],
+} = {}) {
+  const payload = {
+    questionText: String(questionText || "").trim(),
+    questionType,
+    marks: Number(marks) || 1,
+    sortOrder: Number.isFinite(Number(sortOrder)) ? Math.max(0, Math.round(Number(sortOrder))) : 0,
+    isActive: Boolean(isActive),
+    options: normalizeQuestionOptions(options),
+  };
+  const exp = String(explanation || "").trim();
+  if (exp) payload.explanation = exp;
+  return payload;
+}
+
+/**
+ * Build PATCH payload for updating an existing question.
+ * When editing only text, marks, explanation, or isActive, does NOT send `options` or `questionType`.
+ */
+export function buildQuestionUpdatePayload(original, form) {
+  const payload = {};
+  const nextText = String(form.questionText || "").trim();
+  if (nextText !== (original.questionText || "")) {
+    payload.questionText = nextText;
+  }
+  const nextMarks = Number(form.marks);
+  if (Number.isFinite(nextMarks) && nextMarks !== Number(original.marks)) {
+    payload.marks = nextMarks;
+  }
+  const nextExp = String(form.explanation || "").trim() || null;
+  if (nextExp !== (original.explanation || null)) {
+    payload.explanation = nextExp;
+  }
+  if (form.isActive !== undefined && Boolean(form.isActive) !== Boolean(original.isActive)) {
+    payload.isActive = Boolean(form.isActive);
+  }
+  const typeChanged = form.questionType && form.questionType !== original.questionType;
+  if (typeChanged) {
+    payload.questionType = form.questionType;
+  }
+  if (typeChanged || !areQuestionOptionsEqual(original.options || [], form.options || [])) {
+    payload.options = normalizeQuestionOptions(form.options || []);
+  }
+  return payload;
+}
+
+/** Sort order that places a new question last, even when earlier deletions left gaps. */
+export function nextQuestionSortOrder(questions = []) {
+  const orders = (Array.isArray(questions) ? questions : []).map((q) => Number(q?.sortOrder) || 0);
+  return orders.length ? Math.max(...orders) + 1 : 0;
+}
+
+export function buildQuestionReorderPayload(questions = []) {
+  return {
+    questionIds: (Array.isArray(questions) ? questions : []).map((q) => q.id).filter(Boolean),
+  };
+}
+
+export function availableCourseStatusActions(status = "draft") {
+  if (status === "active") return ["unpublish", "archive"];
+  if (status === "archived") return ["unpublish", "publish"];
+  return ["publish", "archive"];
+}
+
+export function evaluateCoursePublishReadiness({ units = [], quizzes = [], outcomes = [] } = {}) {
+  const unitList = Array.isArray(units) ? units : [];
+  const quizList = Array.isArray(quizzes) ? quizzes : [];
+  const outcomeList = Array.isArray(outcomes) ? outcomes : [];
+
+  const hasPublishedLesson = unitList.some(
+    (u) => Boolean(u?.isPublished) && Array.isArray(u.lessons) && u.lessons.some((l) => Boolean(l?.isPublished)),
+  );
+  const emptyActiveQuizzes = quizList.filter((q) => q?.status === "active" && !canActivateQuiz(q));
+  const noEmptyActiveQuizzes = emptyActiveQuizzes.length === 0;
+  const hasOutcomes = outcomeList.some((o) => o?.isActive !== false);
+
+  const checks = [
+    {
+      id: "published_lesson",
+      label: "At least one published unit containing a published lesson",
+      passed: hasPublishedLesson,
+      warning: "No published unit contains a published lesson yet. Learners will not see any lessons until at least one unit and lesson are published.",
+    },
+    {
+      id: "active_quizzes",
+      label: "No active quiz without active questions",
+      passed: noEmptyActiveQuizzes,
+      warning: `${emptyActiveQuizzes.length} active ${emptyActiveQuizzes.length === 1 ? "quiz has" : "quizzes have"} no active questions.`,
+    },
+    {
+      id: "learning_outcomes",
+      label: "Learning outcomes added",
+      passed: hasOutcomes,
+      warning: "No active learning outcomes have been added to this course.",
+    },
+  ];
+
+  return {
+    ready: checks.every((c) => c.passed),
+    checks,
+  };
+}
+
 export function isValidHttpUrl(value) {
   const raw = String(value || "").trim();
   if (!raw) return false;

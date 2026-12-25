@@ -29,6 +29,7 @@ import {
   PanelHeading,
   StatusPill,
 } from "./SharedUI";
+import LearnerOutcomes from "./LearnerOutcomes";
 
 function formatDuration(minutes) {
   const mins = Number(minutes);
@@ -154,6 +155,7 @@ export function CourseDetailLmsView({
   courseId,
   initialLessonId = null,
   isStaff,
+  permissions = null,
   token,
   onNavigate,
 }) {
@@ -538,6 +540,15 @@ export function CourseDetailLmsView({
                 title={activeLesson.title}
                 subtitle={`${label(activeLesson.contentType || "lesson")}${formatDuration(activeLesson.durationMinutes) ? ` · ${formatDuration(activeLesson.durationMinutes)}` : ""}`}
                 actions={!isStaff && (() => {
+                  // Quiz lessons are completed by passing their quiz, not by a manual tick.
+                  if (activeLesson.contentType === "quiz") {
+                    const passed = Boolean(courseProgress?.assessments?.items?.some((i) => i.lessonId === activeLesson.id && i.passed));
+                    return (
+                      <span className={`status-pill ${passed ? "status-completed" : "status-review"}`}>
+                        {passed ? "Quiz passed" : "Pass the quiz to complete"}
+                      </span>
+                    );
+                  }
                   const done = Boolean(courseProgress?.lessons?.items?.find((i) => i.lessonId === activeLesson.id)?.completed);
                   return (
                     <button
@@ -636,6 +647,8 @@ export function CourseDetailLmsView({
           )}
         </section>
       </div>
+
+      {!isStaff && <LearnerOutcomes courseId={courseId} token={token} permissions={permissions} />}
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiRequest, apiUpload, label } from "../../api";
 import {
   ALLOWED_UPLOAD_EXTENSIONS,
@@ -16,6 +16,7 @@ import {
   buildMaterialLinkPayload,
   buildMaterialUpdatePayload,
   buildMaterialUploadFields,
+  buildQuizCreatePayload,
   inferMaterialTypeFromFile,
   validateLessonContent,
   validateMaterialLink,
@@ -24,6 +25,9 @@ import {
 export default function CourseBuilderLessonContentPanel({
   courseId,
   lesson,
+  units = [],
+  quizzes = [],
+  onSelectQuiz = null,
   orgsState = { status: "idle", rows: [], error: "" },
   onRetryOrgs = null,
   onUploadingChange = null,
@@ -35,6 +39,14 @@ export default function CourseBuilderLessonContentPanel({
 }) {
   const orgs = Array.isArray(orgsState?.rows) ? orgsState.rows : [];
   const [contentForm, setContentForm] = useState({
+    contentType: "text",
+    textContent: "",
+    externalUrl: "",
+    durationMinutes: "",
+  });
+  const dirtyFieldsRef = useRef(new Set());
+  const lastSavedRef = useRef({
+    lessonId: null,
     contentType: "text",
     textContent: "",
     externalUrl: "",
@@ -65,6 +77,11 @@ export default function CourseBuilderLessonContentPanel({
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
 
+  // Lesson quiz link/create state
+  const [linkQuizId, setLinkQuizId] = useState("");
+  const [newLessonQuizTitle, setNewLessonQuizTitle] = useState("");
+  const [savingLessonQuiz, setSavingLessonQuiz] = useState(false);
+
   // Edit material state
   const [editingMaterialId, setEditingMaterialId] = useState(null);
   const [editMatForm, setEditMatForm] = useState({
@@ -77,12 +94,15 @@ export default function CourseBuilderLessonContentPanel({
 
   useEffect(() => {
     if (!lesson?.id) return;
-    setContentForm({
+    const initial = {
       contentType: lesson.contentType || "text",
       textContent: lesson.textContent || "",
       externalUrl: lesson.externalUrl || "",
       durationMinutes: lesson.durationMinutes ?? "",
-    });
+    };
+    setContentForm(initial);
+    dirtyFieldsRef.current.clear();
+    lastSavedRef.current = { lessonId: lesson.id, ...initial };
     setShowLinkForm(false);
     setLinkForm({ materialType: "external_link", title: "", description: "", externalUrl: "" });
     setShowUploadForm(false);
@@ -96,9 +116,39 @@ export default function CourseBuilderLessonContentPanel({
     setUploadFile(null);
     setUploadProgress(0);
     setEditingMaterialId(null);
-    // Reset only when switching to a different lesson id so reloads don't wipe unsaved edits.
+    setLinkQuizId("");
+    setNewLessonQuizTitle("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lesson?.id]);
+
+  // Refresh saved fields when the same lesson is edited elsewhere (e.g. CourseBuilderLessonsPanel),
+  // without overwriting fields that have unsaved local edits.
+  useEffect(() => {
+    if (!lesson?.id || lastSavedRef.current.lessonId !== lesson.id) return;
+    const incoming = {
+      contentType: lesson.contentType || "text",
+      textContent: lesson.textContent || "",
+      externalUrl: lesson.externalUrl || "",
+      durationMinutes: lesson.durationMinutes ?? "",
+    };
+    const updates = {};
+    for (const key of ["contentType", "textContent", "externalUrl", "durationMinutes"]) {
+      if (incoming[key] !== lastSavedRef.current[key]) {
+        lastSavedRef.current[key] = incoming[key];
+        if (!dirtyFieldsRef.current.has(key)) {
+          updates[key] = incoming[key];
+        }
+      }
+    }
+    if (Object.keys(updates).length > 0) {
+      setContentForm((cur) => ({ ...cur, ...updates }));
+    }
+  }, [lesson?.id, lesson?.contentType, lesson?.textContent, lesson?.externalUrl, lesson?.durationMinutes]);
+
+  function updateContentField(field, value) {
+    dirtyFieldsRef.current.add(field);
+    setContentForm((f) => ({ ...f, [field]: value }));
+  }
 
   useEffect(() => {
     if (onUploadingChange) onUploadingChange(uploading);
@@ -124,6 +174,65 @@ export default function CourseBuilderLessonContentPanel({
   }
 
   const materials = Array.isArray(lesson.materials) ? lesson.materials : [];
+  const linkedQuiz = quizzes.find((q) => q.lessonId === lesson.id) || null;
+  const unlinkedQuizzes = quizzes.filter((q) => q.lessonId !== lesson.id);
+  const lessonTitleById = new Map(units.flatMap((u) => (u.lessons || []).map((l) => [l.id, l.title])));
+
+  function otherLessonTitle(quiz) {
+    return quiz?.lessonId ? lessonTitleById.get(quiz.lessonId) || "another lesson" : "";
+  }
+
+  async function handleLinkExistingQuiz() {
+    if (savingLessonQuiz || !linkQuizId) return;
+    const quiz = quizzes.find((q) => q.id === linkQuizId);
+    const linkedTo = otherLessonTitle(quiz);
+    if (linkedTo && !window.confirm(`"${quiz.title}" is already linked to "${linkedTo}". Move it to "${lesson.title}"?`)) return;
+    setSavingLessonQuiz(true);
+    onError("");
+    onNotice("");
+    try {
+      await apiRequest(`/admin/quizzes/${encodeURIComponent(linkQuizId)}`, {
+        token,
+        method: "PATCH",
+        body: { lessonId: lesson.id },
+      });
+      setLinkQuizId("");
+      onNotice("Quiz linked to lesson.");
+      if (onSelectQuiz) onSelectQuiz(linkQuizId);
+      onChanged();
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setSavingLessonQuiz(false);
+    }
+  }
+
+  async function handleCreateLessonQuiz() {
+    if (savingLessonQuiz || !newLessonQuizTitle.trim()) return;
+    setSavingLessonQuiz(true);
+    onError("");
+    onNotice("");
+    try {
+      const res = await apiRequest(`/admin/courses/${encodeURIComponent(courseId)}/quizzes`, {
+        token,
+        method: "POST",
+        body: buildQuizCreatePayload({
+          title: newLessonQuizTitle,
+          lessonId: lesson.id,
+          passingPercentage: 80,
+          status: "draft",
+        }),
+      });
+      setNewLessonQuizTitle("");
+      onNotice(`Quiz "${res?.data?.title || "Quiz"}" created and linked to lesson.`);
+      if (res?.data?.id && onSelectQuiz) onSelectQuiz(res.data.id);
+      onChanged();
+    } catch (err) {
+      onError(err.message);
+    } finally {
+      setSavingLessonQuiz(false);
+    }
+  }
 
   async function handleSaveContent(e) {
     e.preventDefault();
@@ -149,12 +258,15 @@ export default function CourseBuilderLessonContentPanel({
         },
       );
       const saved = res?.data;
-      setContentForm({
+      const nextSaved = {
         contentType: saved?.contentType ?? savedPayload.contentType,
         textContent: saved?.textContent ?? savedPayload.textContent ?? "",
         externalUrl: saved?.externalUrl ?? savedPayload.externalUrl ?? "",
         durationMinutes: saved?.durationMinutes ?? savedPayload.durationMinutes ?? "",
-      });
+      };
+      dirtyFieldsRef.current.clear();
+      lastSavedRef.current = { lessonId: lesson.id, ...nextSaved };
+      setContentForm(nextSaved);
       onNotice(`Saved content for "${lesson.title}".`);
       onChanged();
     } catch (err) {
@@ -332,7 +444,7 @@ export default function CourseBuilderLessonContentPanel({
     <section className="panel module-panel" style={{ marginTop: 18 }} aria-labelledby="builder-lesson-content-heading">
       <PanelHeading
         title={`Lesson content & materials · ${lesson.title}`}
-        subtitle="Stage 2: Configure lesson content by type and manage attached links or uploaded files."
+        subtitle="Configure lesson content by type and manage attached links or uploaded files."
       />
 
       <form className="inset-panel stack-sm" onSubmit={handleSaveContent} style={{ marginBottom: 18 }}>
@@ -343,7 +455,7 @@ export default function CourseBuilderLessonContentPanel({
               id="content-lesson-type"
               className="organisation-control"
               value={contentForm.contentType}
-              onChange={(e) => setContentForm((f) => ({ ...f, contentType: e.target.value }))}
+              onChange={(e) => updateContentField("contentType", e.target.value)}
             >
               {LESSON_CONTENT_TYPES.map((t) => (
                 <option key={t} value={t}>{label(t)}</option>
@@ -359,7 +471,7 @@ export default function CourseBuilderLessonContentPanel({
               max={10000}
               className="organisation-control"
               value={contentForm.durationMinutes}
-              onChange={(e) => setContentForm((f) => ({ ...f, durationMinutes: e.target.value }))}
+              onChange={(e) => updateContentField("durationMinutes", e.target.value)}
             />
           </div>
 
@@ -372,7 +484,7 @@ export default function CourseBuilderLessonContentPanel({
                 className="organisation-control organisation-textarea"
                 placeholder="Write the lesson reading material…"
                 value={contentForm.textContent}
-                onChange={(e) => setContentForm((f) => ({ ...f, textContent: e.target.value }))}
+                onChange={(e) => updateContentField("textContent", e.target.value)}
               />
             </div>
           )}
@@ -389,7 +501,7 @@ export default function CourseBuilderLessonContentPanel({
                 placeholder={contentForm.contentType === "video" ? "https://www.youtube.com/watch?v=…" : "https://…"}
                 className="organisation-control"
                 value={contentForm.externalUrl}
-                onChange={(e) => setContentForm((f) => ({ ...f, externalUrl: e.target.value }))}
+                onChange={(e) => updateContentField("externalUrl", e.target.value)}
               />
               {contentForm.contentType === "video" && (
                 <span className="muted" style={{ fontSize: "0.85rem" }}>
@@ -409,9 +521,83 @@ export default function CourseBuilderLessonContentPanel({
 
           {contentForm.contentType === "quiz" && (
             <div className="field-group field-full">
-              <p className="muted" style={{ margin: 0 }}>
-                Quiz linking and question editing will be available in Stage 3.
-              </p>
+              {linkedQuiz ? (
+                <div className="inset-panel" style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                  <div>
+                    <strong>Linked quiz: {linkedQuiz.title}</strong>
+                    <div className="muted" style={{ fontSize: "0.85rem" }}>
+                      Status: {label(linkedQuiz.status || "draft")} · {linkedQuiz.questionCount ?? 0} questions · Pass: {linkedQuiz.passingPercentage ?? 80}%
+                    </div>
+                  </div>
+                  {onSelectQuiz && (
+                    <button
+                      type="button"
+                      className="button button-secondary button-small"
+                      onClick={() => onSelectQuiz(linkedQuiz.id)}
+                    >
+                      Open in quiz editor
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="inset-panel stack-sm">
+                  <span className="meta-label">Link or create a quiz for this lesson</span>
+                  <div className="form-grid">
+                    <div className="field-group">
+                      <label htmlFor="lesson-link-quiz-select">Existing course quiz</label>
+                      <div className="inline-form wrap-form">
+                        <select
+                          id="lesson-link-quiz-select"
+                          className="organisation-control"
+                          disabled={savingLessonQuiz || unlinkedQuizzes.length === 0}
+                          value={linkQuizId}
+                          onChange={(e) => setLinkQuizId(e.target.value)}
+                        >
+                          <option value="">
+                            {unlinkedQuizzes.length ? "Select quiz to link…" : "No other quizzes available"}
+                          </option>
+                          {unlinkedQuizzes.map((q) => (
+                            <option key={q.id} value={q.id}>
+                              {q.lessonId ? `${q.title} (linked to: ${otherLessonTitle(q)})` : q.title}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="button button-secondary button-small"
+                          disabled={savingLessonQuiz || !linkQuizId}
+                          onClick={handleLinkExistingQuiz}
+                        >
+                          Link quiz
+                        </button>
+                      </div>
+                    </div>
+                    <div className="field-group">
+                      <label htmlFor="lesson-create-quiz-title">Or create new quiz</label>
+                      <div className="inline-form wrap-form">
+                        <input
+                          id="lesson-create-quiz-title"
+                          type="text"
+                          maxLength={200}
+                          className="organisation-control"
+                          placeholder={`${lesson.title} Quiz`}
+                          disabled={savingLessonQuiz}
+                          value={newLessonQuizTitle}
+                          onChange={(e) => setNewLessonQuizTitle(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="button button-primary button-small"
+                          disabled={savingLessonQuiz || !newLessonQuizTitle.trim()}
+                          onClick={handleCreateLessonQuiz}
+                        >
+                          Create &amp; link
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -13,6 +13,7 @@ export default function CourseBuilderOutcomesPanel({
   courseId,
   units = [],
   token,
+  onChanged = null,
   onNotice,
   onError,
 }) {
@@ -85,6 +86,7 @@ export default function CourseBuilderOutcomesPanel({
       setShowAdd(false);
       onNotice(`Learning outcome "${res?.data?.title || "Outcome"}" added.`);
       setReload((r) => r + 1);
+      if (onChanged) onChanged();
     } catch (err) {
       onError(formatOutcomeApiError(err));
     } finally {
@@ -123,6 +125,7 @@ export default function CourseBuilderOutcomesPanel({
       setEditingId(null);
       onNotice("Learning outcome updated.");
       setReload((r) => r + 1);
+      if (onChanged) onChanged();
     } catch (err) {
       onError(formatOutcomeApiError(err));
     } finally {
@@ -147,6 +150,7 @@ export default function CourseBuilderOutcomesPanel({
       );
       onNotice(nextActive ? `Reactivated "${outcome.title}".` : `Deactivated "${outcome.title}".`);
       setReload((r) => r + 1);
+      if (onChanged) onChanged();
     } catch (err) {
       onError(formatOutcomeApiError(err));
     } finally {
@@ -168,6 +172,7 @@ export default function CourseBuilderOutcomesPanel({
       );
       onNotice(`Deleted learning outcome "${outcome.title}".`);
       setReload((r) => r + 1);
+      if (onChanged) onChanged();
     } catch (err) {
       if (err.status === 409) {
         setDeleteConflict({ outcome, message: err.message });

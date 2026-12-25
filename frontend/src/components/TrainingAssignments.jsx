@@ -33,11 +33,20 @@ import {
   formatAssignmentProgress,
   priorityTone,
 } from "../learnerDashboardUtils";
+import {
+  OUTCOME_STATUSES,
+  buildOutcomeProgressPayload,
+  canTrainerAssessOutcomes,
+  canTrainerReadOutcomes,
+  groupOutcomesByUnit,
+  outcomeStatusTone,
+} from "../learningOutcomesUtils";
 
 function AssignmentDetailModal({
   assignmentId,
   initialAssignment = null,
   isStaff,
+  permissions = null,
   canManage,
   token,
   onClose,
@@ -63,6 +72,14 @@ function AssignmentDetailModal({
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
+
+  // Staff learner outcomes state
+  const canReadOutcomes = canTrainerReadOutcomes(isStaff, permissions);
+  const canAssessOutcomes = canTrainerAssessOutcomes(isStaff, permissions);
+  const [outcomesState, setOutcomesState] = useState({ status: "idle", items: [], summary: null, error: "" });
+  const [outcomesReload, setOutcomesReload] = useState(0);
+  const [outcomeDrafts, setOutcomeDrafts] = useState({});
+  const [savingOutcomeId, setSavingOutcomeId] = useState("");
 
   useEffect(() => {
     function handleKey(event) {
@@ -126,6 +143,77 @@ function AssignmentDetailModal({
   const item = state.data;
   const open = isAssignmentOpen(item);
   const progress = formatAssignmentProgress(item);
+
+  useEffect(() => {
+    if (!canReadOutcomes || !item?.organisationId || !item?.learner?.id || !item?.course?.id) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    setOutcomesState((s) => ({ ...s, status: s.items.length ? "ready" : "loading", error: "" }));
+    apiRequest(
+      `/admin/organisations/${encodeURIComponent(item.organisationId)}/learners/${encodeURIComponent(item.learner.id)}/outcomes?courseId=${encodeURIComponent(item.course.id)}`,
+      { token, signal: controller.signal },
+    )
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const items = Array.isArray(res?.data?.items) ? res.data.items : [];
+        const summary = res?.data?.summary || { total: items.length, achieved: 0, inProgress: 0, notStarted: items.length, incomplete: items.length };
+        setOutcomesState({ status: "ready", items, summary, error: "" });
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setOutcomesState({ status: "error", items: [], summary: null, error: err?.message || "Unable to load learner outcomes." });
+        }
+      });
+    return () => controller.abort();
+  }, [canReadOutcomes, item?.course?.id, item?.learner?.id, item?.organisationId, outcomesReload, token]);
+
+  const outcomeGroups = useMemo(() => groupOutcomesByUnit(outcomesState.items), [outcomesState.items]);
+
+  function getOutcomeDraft(outcome) {
+    return outcomeDrafts[outcome.id] || {
+      status: outcome.progress?.status || "not_started",
+      notes: outcome.progress?.notes || "",
+    };
+  }
+
+  function updateOutcomeDraft(outcome, patch) {
+    const current = getOutcomeDraft(outcome);
+    setOutcomeDrafts((cur) => ({
+      ...cur,
+      [outcome.id]: { ...current, ...patch },
+    }));
+  }
+
+  async function handleSaveOutcome(e, outcome) {
+    e.preventDefault();
+    if (savingOutcomeId || !canAssessOutcomes || !item?.organisationId || !item?.learner?.id) return;
+    const draft = getOutcomeDraft(outcome);
+    const body = buildOutcomeProgressPayload({
+      status: draft.status,
+      notes: draft.notes,
+      initialNotes: outcome.progress?.notes || "",
+    });
+    setSavingOutcomeId(outcome.id);
+    setActionError("");
+    setActionNotice("");
+    try {
+      await apiRequest(
+        `/admin/organisations/${encodeURIComponent(item.organisationId)}/learners/${encodeURIComponent(item.learner.id)}/outcomes/${encodeURIComponent(outcome.id)}`,
+        {
+          token,
+          method: "PUT",
+          body,
+        },
+      );
+      setActionNotice(`Saved outcome "${outcome.title}".`);
+      setOutcomesReload((r) => r + 1);
+    } catch (err) {
+      setActionError(err?.message || "Unable to save outcome assessment.");
+    } finally {
+      setSavingOutcomeId("");
+    }
+  }
 
   async function handleSaveEdit(e) {
     e.preventDefault();
@@ -457,6 +545,96 @@ function AssignmentDetailModal({
               </form>
             )}
 
+            {canReadOutcomes && (
+              <section style={{ marginTop: 18 }} aria-labelledby="assignment-outcomes-heading">
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                  <h3 id="assignment-outcomes-heading" style={{ margin: 0 }}>Learning outcomes</h3>
+                  {outcomesState.status === "ready" && outcomesState.summary && (
+                    <StatusPill status={outcomesState.summary.achieved === outcomesState.summary.total && outcomesState.summary.total > 0 ? "completed" : "in_progress"}>
+                      {outcomesState.summary.achieved} / {outcomesState.summary.total} achieved
+                    </StatusPill>
+                  )}
+                </div>
+                {outcomesState.status === "loading" && <PageLoading compact message="Loading learner outcomes…" />}
+                {outcomesState.status === "error" && (
+                  <ErrorPanel message={outcomesState.error} onRetry={() => setOutcomesReload((r) => r + 1)} />
+                )}
+                {outcomesState.status === "ready" && (outcomesState.items.length ? (
+                  <div className="stack-md">
+                    {outcomeGroups.map((group) => (
+                      <div key={group.key} className="stack-sm">
+                        <strong style={{ fontSize: "0.9rem" }}>{group.title}</strong>
+                        <div className="compact-list">
+                          {group.items.map((outcome) => {
+                            const p = outcome.progress || { status: "not_started", notes: null };
+                            const draft = getOutcomeDraft(outcome);
+                            const isSaving = savingOutcomeId === outcome.id;
+                            return (
+                              <div key={outcome.id} className="builder-unit-card">
+                                <div className="builder-item-header">
+                                  <div>
+                                    {outcome.code && <code style={{ marginRight: 8 }}>{outcome.code}</code>}
+                                    <strong>{outcome.title}</strong>
+                                  </div>
+                                  <StatusPill status={outcomeStatusTone(p.status)}>
+                                    {label(p.status)}
+                                  </StatusPill>
+                                </div>
+                                {canAssessOutcomes ? (
+                                  <form className="form-grid" style={{ marginTop: 10 }} onSubmit={(e) => handleSaveOutcome(e, outcome)}>
+                                    <div className="field-group">
+                                      <label htmlFor={`staff-outcome-status-${outcome.id}`}>Status</label>
+                                      <select
+                                        id={`staff-outcome-status-${outcome.id}`}
+                                        className="organisation-control"
+                                        disabled={isSaving}
+                                        value={draft.status}
+                                        onChange={(e) => updateOutcomeDraft(outcome, { status: e.target.value })}
+                                      >
+                                        {OUTCOME_STATUSES.map((s) => (
+                                          <option key={s} value={s}>{label(s)}</option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                    <div className="field-group">
+                                      <label htmlFor={`staff-outcome-notes-${outcome.id}`}>Assessment notes</label>
+                                      <input
+                                        id={`staff-outcome-notes-${outcome.id}`}
+                                        type="text"
+                                        maxLength={2000}
+                                        className="organisation-control"
+                                        disabled={isSaving}
+                                        placeholder="Optional assessor notes…"
+                                        value={draft.notes}
+                                        onChange={(e) => updateOutcomeDraft(outcome, { notes: e.target.value })}
+                                      />
+                                    </div>
+                                    <div className="button-row" style={{ alignItems: "flex-end" }}>
+                                      <button type="submit" className="button button-primary button-small" disabled={isSaving}>
+                                        {isSaving ? "Saving…" : "Save"}
+                                      </button>
+                                    </div>
+                                  </form>
+                                ) : (
+                                  p.notes && (
+                                    <p className="muted" style={{ marginTop: 6, marginBottom: 0 }}>
+                                      <strong>Notes:</strong> {p.notes}
+                                    </p>
+                                  )
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <EmptyState title="No learning outcomes" detail="This course has no active learning outcomes." />
+                ))}
+              </section>
+            )}
+
             <section style={{ marginTop: 18 }} aria-labelledby="assignment-history-heading">
               <h3 id="assignment-history-heading" style={{ marginBottom: 8 }}>Assignment history</h3>
               {historyState.status === "loading" && <PageLoading compact message="Loading history…" />}
@@ -502,6 +680,7 @@ function AssignmentDetailModal({
 export default function TrainingAssignments({
   token,
   isStaff,
+  permissions = null,
   canRead,
   canManage,
   orgs = [],
@@ -705,8 +884,8 @@ export default function TrainingAssignments({
       const createdCount = result?.summary?.created ?? 0;
       const skippedCount = result?.summary?.skipped ?? 0;
       const msg = `Assigned course: ${createdCount} created, ${skippedCount} skipped.`;
-      setLocalNotice(msg);
       if (onNotice) onNotice(msg);
+      else setLocalNotice(msg);
       setListReload((r) => r + 1);
     } catch (err) {
       setFormError(err.message);
@@ -1185,12 +1364,13 @@ export default function TrainingAssignments({
           assignmentId={selectedAssignment.id}
           initialAssignment={selectedAssignment}
           isStaff={isStaff}
+          permissions={permissions}
           canManage={canManage}
           token={token}
           onClose={() => setSelectedAssignment(null)}
           onUpdated={(msg) => {
-            setLocalNotice(msg);
             if (onNotice) onNotice(msg);
+            else setLocalNotice(msg);
             setListReload((r) => r + 1);
           }}
         />

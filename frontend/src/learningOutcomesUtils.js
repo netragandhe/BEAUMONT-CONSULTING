@@ -1,5 +1,86 @@
 export const OUTCOME_STATUSES = ["not_started", "in_progress", "achieved"];
 
+export function outcomeStatusTone(status) {
+  if (status === "achieved") return "completed";
+  if (status === "in_progress") return "in_progress";
+  return "not_started";
+}
+
+export function canLearnerEditOutcome(outcome, permissions) {
+  if (!outcome) return false;
+  if (!permissions || typeof permissions.has !== "function" || !permissions.has("client.training.self.complete")) {
+    return false;
+  }
+  return !outcome.progress?.assessedBy;
+}
+
+export function canTrainerReadOutcomes(isStaff, permissions) {
+  return Boolean(
+    isStaff &&
+      permissions &&
+      typeof permissions.has === "function" &&
+      permissions.has("training.compliance.read"),
+  );
+}
+
+export function canTrainerAssessOutcomes(isStaff, permissions) {
+  return Boolean(
+    isStaff &&
+      permissions &&
+      typeof permissions.has === "function" &&
+      permissions.has("training.assign"),
+  );
+}
+
+/**
+ * Group outcomes by moduleTitle, placing whole-course outcomes (moduleId == null) first.
+ */
+export function groupOutcomesByUnit(items = []) {
+  const wholeCourse = [];
+  const unitMap = new Map();
+
+  for (const item of Array.isArray(items) ? items : []) {
+    if (!item?.moduleId) {
+      wholeCourse.push(item);
+    } else {
+      const key = item.moduleId;
+      if (!unitMap.has(key)) {
+        unitMap.set(key, {
+          key,
+          title: item.moduleTitle || "Unit",
+          items: [],
+        });
+      }
+      unitMap.get(key).items.push(item);
+    }
+  }
+
+  const groups = [];
+  if (wholeCourse.length > 0) {
+    groups.push({ key: "__whole_course__", title: "Whole course", items: wholeCourse });
+  }
+  for (const group of unitMap.values()) {
+    groups.push(group);
+  }
+  return groups;
+}
+
+/**
+ * Build strict PUT/POST progress body: `{ status, notes? }`.
+ * Omits `notes` if unchanged from `initialNotes`.
+ */
+export function buildOutcomeProgressPayload({ status = "not_started", notes = "", initialNotes = "" } = {}) {
+  const payload = {
+    status: OUTCOME_STATUSES.includes(status) ? status : "not_started",
+  };
+  const nextNotes = String(notes ?? "").trim();
+  const prevNotes = String(initialNotes ?? "").trim();
+  if (nextNotes !== prevNotes) {
+    payload.notes = nextNotes || null;
+  }
+  return payload;
+}
+
 export function buildOutcomeCreatePayload({
   title = "",
   description = "",

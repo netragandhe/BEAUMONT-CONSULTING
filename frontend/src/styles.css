@@ -4724,3 +4724,185 @@ td code {
     grid-template-columns: 1fr;
   }
 }
+
+/* Shared form grid (course builder, assignments, outcomes, project members, files) */
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--space-3) var(--space-4);
+  align-items: start;
+}
+
+.field-full {
+  grid-column: 1 / -1;
+}
+
+.field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field-group > label:not(.checkbox-inline):not(.checkbox-row) {
+  font-size: var(--text-base-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.field-group > input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.field-group > select,
+.field-group > textarea,
+.search-input-wrap > input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-secondary);
+  border-radius: var(--radius-md);
+  outline: none;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  font-family: inherit;
+  font-size: var(--text-base);
+}
+
+.field-group > textarea {
+  padding: var(--space-2) var(--space-3);
+  resize: vertical;
+}
+
+.field-group > input:focus,
+.field-group > select:focus,
+.field-group > textarea:focus,
+.search-input-wrap > input:focus {
+  border-color: var(--brand-coral);
+  box-shadow: var(--focus-ring);
+}
+
+.field-group.checkbox-group-row {
+  flex-direction: row;
+}
+
+.search-input-wrap {
+  position: relative;
+}
+
+.search-input-wrap > svg {
+  position: absolute;
+  top: 50%;
+  left: var(--space-3);
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.search-input-wrap > input {
+  padding-left: 36px;
+}
+
+/* Record detail modals (assignments, compliance, learner dashboard, deliverable files) */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: var(--space-6) var(--space-4);
+  overflow-y: auto;
+  background: var(--bg-overlay);
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 560px;
+  min-width: 0;
+  margin: auto;
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-lg);
+}
+
+.modal-card-wide {
+  max-width: 880px;
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.modal-header > div {
+  min-width: 0;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.modal-body {
+  min-width: 0;
+}
+
+.icon-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+  border: 1px solid var(--border-secondary);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  cursor: pointer;
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--bg-inset);
+}
+
+.icon-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.detail-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: var(--space-4);
+}
+
+.detail-meta-grid .meta-label {
+  display: block;
+  margin-bottom: 2px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+/* Keep submit buttons level with the inputs beside them */
+.form-grid > .button-row:not(.field-full) {
+  align-self: end;
+}
+
+.detail-meta-grid > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .modal-backdrop {
+    padding: var(--space-3) var(--space-2);
+  }
+
+  .modal-card {
+    padding: var(--space-4);
+  }
+}

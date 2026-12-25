@@ -11,17 +11,20 @@ import {
 import CourseBuilderLessonContentPanel from "./CourseBuilderLessonContentPanel";
 import CourseBuilderLessonsPanel from "./CourseBuilderLessonsPanel";
 import CourseBuilderOutcomesPanel from "./CourseBuilderOutcomesPanel";
+import CourseBuilderPublishPanel from "./CourseBuilderPublishPanel";
+import CourseBuilderQuizzesPanel from "./CourseBuilderQuizzesPanel";
 import CourseBuilderUnitsPanel from "./CourseBuilderUnitsPanel";
 import { canAccessCourseBuilder } from "./courseBuilderUtils";
 
 export default function CourseBuilderPage({ courseId, isStaff, permissions, token, onNavigate }) {
   const allowed = canAccessCourseBuilder(isStaff, permissions);
   const canUploadMaterials = Boolean(allowed && permissions?.has("document.write"));
-  const [state, setState] = useState({ status: allowed ? "loading" : "unauthorized", course: null, units: [], error: "" });
+  const [state, setState] = useState({ status: allowed ? "loading" : "unauthorized", course: null, units: [], quizzes: [], outcomes: [], error: "" });
   const [orgsState, setOrgsState] = useState({ status: canUploadMaterials ? "loading" : "idle", rows: [], error: "" });
   const [orgsReload, setOrgsReload] = useState(0);
   const [selectedUnitId, setSelectedUnitId] = useState(null);
   const [selectedLessonId, setSelectedLessonId] = useState(null);
+  const [selectedQuizId, setSelectedQuizId] = useState(null);
   const [materialUploading, setMaterialUploading] = useState(false);
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState("");
@@ -34,21 +37,27 @@ export default function CourseBuilderPage({ courseId, isStaff, permissions, toke
     Promise.all([
       apiRequest(`/admin/courses/${encodeURIComponent(courseId)}`, { token, signal: controller.signal }),
       apiRequest(`/admin/courses/${encodeURIComponent(courseId)}/modules`, { token, signal: controller.signal }),
+      apiRequest(`/admin/courses/${encodeURIComponent(courseId)}/quizzes`, { token, signal: controller.signal }),
+      apiRequest(`/admin/courses/${encodeURIComponent(courseId)}/outcomes?includeInactive=true`, { token, signal: controller.signal }),
     ])
-      .then(([courseRes, modulesRes]) => {
+      .then(([courseRes, modulesRes, quizzesRes, outcomesRes]) => {
         if (controller.signal.aborted) return;
         const unitRows = Array.isArray(modulesRes?.data) ? modulesRes.data : [];
+        const quizRows = Array.isArray(quizzesRes?.data) ? quizzesRes.data : [];
+        const outcomeRows = Array.isArray(outcomesRes?.data) ? outcomesRes.data : [];
         setState({
           status: "ready",
           course: courseRes?.data || null,
           units: unitRows,
+          quizzes: quizRows,
+          outcomes: outcomeRows,
           error: "",
         });
         setSelectedUnitId((cur) => (cur && unitRows.some((u) => u.id === cur) ? cur : unitRows[0]?.id || null));
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
-          setState({ status: "error", course: null, units: [], error: err.message });
+          setState({ status: "error", course: null, units: [], quizzes: [], outcomes: [], error: err.message });
         }
       });
     return () => controller.abort();
@@ -140,6 +149,18 @@ export default function CourseBuilderPage({ courseId, isStaff, permissions, toke
       <NoticeBanner message={notice} onDismiss={() => setNotice("")} />
       {error && <div className="alert alert-error module-notice" role="alert">{error}</div>}
 
+      <CourseBuilderPublishPanel
+        courseId={courseId}
+        course={course}
+        units={state.units}
+        quizzes={state.quizzes}
+        outcomes={state.outcomes}
+        token={token}
+        onChanged={() => setReload((r) => r + 1)}
+        onNotice={setNotice}
+        onError={setError}
+      />
+
       <div className="builder-grid">
         <CourseBuilderUnitsPanel
           courseId={courseId}
@@ -176,6 +197,9 @@ export default function CourseBuilderPage({ courseId, isStaff, permissions, toke
       <CourseBuilderLessonContentPanel
         courseId={courseId}
         lesson={selectedLesson}
+        units={state.units}
+        quizzes={state.quizzes}
+        onSelectQuiz={setSelectedQuizId}
         orgsState={orgsState}
         onRetryOrgs={() => setOrgsReload((r) => r + 1)}
         onUploadingChange={setMaterialUploading}
@@ -186,10 +210,23 @@ export default function CourseBuilderPage({ courseId, isStaff, permissions, toke
         onError={setError}
       />
 
+      <CourseBuilderQuizzesPanel
+        courseId={courseId}
+        units={state.units}
+        quizzes={state.quizzes}
+        selectedQuizId={selectedQuizId}
+        onSelectQuiz={setSelectedQuizId}
+        token={token}
+        onChanged={() => setReload((r) => r + 1)}
+        onNotice={setNotice}
+        onError={setError}
+      />
+
       <CourseBuilderOutcomesPanel
         courseId={courseId}
         units={state.units}
         token={token}
+        onChanged={() => setReload((r) => r + 1)}
         onNotice={setNotice}
         onError={setError}
       />

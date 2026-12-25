@@ -32,40 +32,10 @@ import {
 
 const COMPLIANCE_BACKEND_DEPENDENCIES = [
   {
-    capability: "Individual & group course assignments",
-    permission: "training.assign / client.training.assign",
-    status: "Backend ready · UI pending",
-    detail: "D1-MP10 assignment APIs exist in main (requires pending migration 20261224120000_ct_training_assignments_compliance and RBAC sync).",
-  },
-  {
-    capability: "Mandatory vs optional classification",
-    permission: "training.assign",
-    status: "Wired",
-    detail: "Courses expose isMandatory (D1-MP5); Courses & Overview tabs display mandatory vs optional filters and badges.",
-  },
-  {
-    capability: "Due dates & overdue training tracking",
-    permission: "training.compliance.read",
-    status: "Backend ready · UI pending",
-    detail: "D1-MP10 assignment due dates and overdue escalation reminders exist on the backend; frontend UI is pending.",
-  },
-  {
-    capability: "Staff compliance status rollups",
-    permission: "training.compliance.read / client.training.compliance.read",
-    status: "Backend ready · RBAC/DB gated",
-    detail: "Certificate compliance summary is wired above; D1-MP10 learner/course rollups require migration and RBAC sync.",
-  },
-  {
-    capability: "Certificate expiry dates, PDFs & renewal reminders",
-    permission: "training.compliance.read",
-    status: "Wired · DB/RBAC gated",
-    detail: "D1-MP6/D1-MP11 expiry, revocation, QR verification, staff/learner PDF downloads, and cron jobs exist in main.",
-  },
-  {
-    capability: "Self-paced completion & online quiz scores",
+    capability: "Video resume",
     permission: "client.training.self.complete",
     status: "Partially wired",
-    detail: "Quiz attempts and scores are wired in the LMS viewer; D1-MP10 lesson progress UI checkboxes are pending.",
+    detail: "Lesson completion, quiz attempts, learning outcomes, and course completion are wired; saving the video playback position is pending.",
   },
 ];
 
@@ -104,7 +74,7 @@ export function ManagerOverviewPanel({
       note: attendanceRate !== null ? `${attendedCount} attended · ${attendanceRate}% attendance rate` : `${attendedCount} attended`,
       tone: "amber",
     },
-    { label: "Certificates issued", value: certificatesCount, note: "Expiry tracking pending backend", tone: "green" },
+    { label: "Certificates issued", value: certificatesCount, note: "See Compliance tab for expiry", tone: "green" },
   ];
 
   const recentlyAttended = useMemo(
@@ -274,7 +244,7 @@ export function ManagerOverviewPanel({
         <div className="training-inline-note" style={{ margin: 0 }}>
           <ShieldCheckIcon size={16} />
           <span>
-            <strong>Data transparency:</strong> Total assigned mandatory training, overdue training counts, compliance statuses, and certificate expiry reminders require pending backend assignment and expiry APIs. See the <strong>Compliance &amp; assignments</strong> tab for details.
+            <strong>Compliance &amp; assignments:</strong> Mandatory training compliance rollups, due dates, overdue counts, and certificate expiry tracking are available in the <strong>Compliance</strong> and <strong>Assignments</strong> tabs.
           </span>
         </div>
       </section>

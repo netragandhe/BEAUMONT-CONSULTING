@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { apiDownload, apiRequest, apiUpload, formatDate, label } from "../api";
 import {
   COURSE_STATUSES,
@@ -34,8 +34,10 @@ import { CourseDetailLmsView, QuizAttemptView } from "./CourseLmsViewer";
 import CourseBuilderPage from "./course-builder/CourseBuilderPage";
 import LearnerDashboard from "./LearnerDashboard";
 import TrainingAssignments from "./TrainingAssignments";
+import TrainingComplianceDashboard from "./TrainingComplianceDashboard";
 import { canShowLearnerDashboard } from "../learnerDashboardUtils";
 import { canManageTrainingAssignments, canReadTrainingAssignments } from "../trainingAssignmentsUtils";
+import { canViewTrainingComplianceDashboard } from "../trainingComplianceUtils";
 import {
   CertificateCompliancePanel,
   CertificateDetailModal,
@@ -116,6 +118,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
   const canSelfCerts = !isStaff && permissions.has("client.training.certificates.self.read");
   const canSelfQuizHistory = !isStaff && permissions.has("client.training.self.read");
   const canViewCompliance = canAccessOrgCompliance(user, permissions);
+  const canViewComplianceDashboard = canViewTrainingComplianceDashboard(user, permissions);
   const canReadAssignments = canReadTrainingAssignments(user, permissions);
   const canManageAssignments = canManageTrainingAssignments(user, permissions);
   const canShowAssignmentsTab = canReadAssignments || canManageAssignments;
@@ -264,6 +267,13 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
 
     return () => controller.abort();
   }, [canSelfCerts, hasTrainingReport, isStaff, permissions, reload, token]);
+
+  // The builder can publish, unpublish or rename a course, so refresh the lists when leaving it.
+  const wasInBuilderRef = useRef(false);
+  useEffect(() => {
+    if (wasInBuilderRef.current && !builderMode) setReload((r) => r + 1);
+    wasInBuilderRef.current = builderMode;
+  }, [builderMode]);
 
   // Sync deep-linked /training/sessions/:sessionId route.
   useEffect(() => {
@@ -678,6 +688,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
         courseId={courseId}
         initialLessonId={lessonId}
         isStaff={isStaff}
+        permissions={permissions}
         token={token}
         onNavigate={onNavigate || (() => {})}
       />
@@ -688,6 +699,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
   if (quizId) {
     return (
       <QuizAttemptView
+        key={quizId}
         quizId={quizId}
         isStaff={isStaff}
         token={token}
@@ -1625,6 +1637,14 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
 
       {!loading && tab === "compliance" && (
         <>
+          {canViewComplianceDashboard && (
+            <TrainingComplianceDashboard
+              token={token}
+              isStaff={isStaff}
+              orgs={orgs}
+              courses={courses}
+            />
+          )}
           {canViewCompliance && (
             <CertificateCompliancePanel
               token={token}
@@ -1649,6 +1669,7 @@ export default function TrainingPage({ user, token, permissions, sessionId = nul
         <TrainingAssignments
           token={token}
           isStaff={isStaff}
+          permissions={permissions}
           canRead={canReadAssignments}
           canManage={canManageAssignments}
           orgs={orgs}

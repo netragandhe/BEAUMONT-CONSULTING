@@ -5,7 +5,9 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { resolvePortalRoute } from "../src/routes.js";
 import {
+  CREATABLE_QUESTION_TYPES,
   MATERIAL_UPLOAD_TYPES,
+  availableCourseStatusActions,
   buildLessonContentPayload,
   buildLessonCreatePayload,
   buildLessonReorderPayload,
@@ -15,12 +17,22 @@ import {
   buildMaterialUploadFields,
   buildModulePayload,
   buildModuleReorderPayload,
+  buildQuestionCreatePayload,
+  buildQuestionReorderPayload,
+  buildQuestionUpdatePayload,
+  buildQuizCreatePayload,
+  buildQuizUpdatePayload,
   canAccessCourseBuilder,
+  canActivateQuiz,
+  evaluateCoursePublishReadiness,
   inferMaterialTypeFromFile,
   isValidHttpUrl,
+  nextQuestionSortOrder,
   swapArrayOrder,
   validateLessonContent,
   validateMaterialLink,
+  validateQuestionForm,
+  validateQuizForm,
 } from "../src/components/course-builder/courseBuilderUtils.js";
 
 const require = createRequire(import.meta.url);
@@ -210,4 +222,168 @@ test("Stage 2 shared material link validation and file materialType inference", 
   assert.equal(inferMaterialTypeFromFile({ name: "HANDOUT.PDF" }), "pdf");
   assert.equal(inferMaterialTypeFromFile({ name: "notes.docx" }), "document");
   assert.equal(inferMaterialTypeFromFile({ name: "slides.pptx" }), "document");
+});
+
+test("Stage 3 quiz validation, activation guard, and quiz payloads", () => {
+  assert.ok(validateQuizForm({ title: "" }));
+  assert.ok(validateQuizForm({ title: "Q1", passingPercentage: 101 }));
+  assert.ok(validateQuizForm({ title: "Q1", passingPercentage: 80, maxAttempts: 0 }));
+  assert.ok(validateQuizForm({ title: "Q1", passingPercentage: 80, timeLimitMinutes: 601 }));
+  assert.equal(validateQuizForm({ title: "Q1", passingPercentage: 80, maxAttempts: 3, timeLimitMinutes: 30 }), null);
+
+  assert.equal(canActivateQuiz({ questionCount: 0, activeQuestionCount: 0 }), false);
+  assert.equal(canActivateQuiz({ questions: [{ isActive: false }] }), false);
+  assert.equal(canActivateQuiz({ questions: [{ isActive: true }] }), true);
+  assert.equal(canActivateQuiz({ questionCount: 2, activeQuestionCount: 1 }), true);
+
+  assert.deepEqual(
+    buildQuizCreatePayload({ title: "  Final Quiz ", lessonId: "", maxAttempts: "", timeLimitMinutes: "45" }),
+    {
+      title: "Final Quiz",
+      lessonId: null,
+      passingPercentage: 80,
+      maxAttempts: null,
+      timeLimitMinutes: 45,
+      shuffleQuestions: false,
+      showResultsImmediately: true,
+      showCorrectAnswersAfterSubmit: false,
+      status: "draft",
+    },
+  );
+
+  assert.deepEqual(
+    buildQuizUpdatePayload({
+      title: "Updated Quiz",
+      description: "",
+      lessonId: "les-1",
+      passingPercentage: 75,
+      maxAttempts: 2,
+      timeLimitMinutes: "",
+      shuffleQuestions: true,
+      showResultsImmediately: false,
+      showCorrectAnswersAfterSubmit: true,
+    }),
+    {
+      title: "Updated Quiz",
+      description: null,
+      lessonId: "les-1",
+      passingPercentage: 75,
+      maxAttempts: 2,
+      timeLimitMinutes: null,
+      shuffleQuestions: true,
+      showResultsImmediately: false,
+      showCorrectAnswersAfterSubmit: true,
+    },
+  );
+});
+
+test("Stage 3 question validation, update payload (omitting unchanged options), and reorder", () => {
+  assert.equal(CREATABLE_QUESTION_TYPES.includes("short_answer"), false);
+  assert.deepEqual(CREATABLE_QUESTION_TYPES, ["single_choice", "multiple_choice", "true_false"]);
+
+  // single_choice: 2+ options, exactly 1 correct
+  assert.ok(validateQuestionForm({ questionText: "Q", questionType: "single_choice", marks: 1, options: [{ optionText: "A", isCorrect: true }] }));
+  assert.ok(validateQuestionForm({
+    questionText: "Q",
+    questionType: "single_choice",
+    marks: 1,
+    options: [{ optionText: "A", isCorrect: true }, { optionText: "B", isCorrect: true }],
+  }));
+  assert.equal(validateQuestionForm({
+    questionText: "Q",
+    questionType: "single_choice",
+    marks: 1,
+    options: [{ optionText: "A", isCorrect: true }, { optionText: "B", isCorrect: false }],
+  }), null);
+
+  // multiple_choice: 2+ options, >= 1 correct
+  assert.ok(validateQuestionForm({
+    questionText: "Q",
+    questionType: "multiple_choice",
+    marks: 2,
+    options: [{ optionText: "A", isCorrect: false }, { optionText: "B", isCorrect: false }],
+  }));
+  assert.equal(validateQuestionForm({
+    questionText: "Q",
+    questionType: "multiple_choice",
+    marks: 2,
+    options: [{ optionText: "A", isCorrect: true }, { optionText: "B", isCorrect: true }],
+  }), null);
+
+  // true_false: exactly 2 options, 1 correct
+  assert.ok(validateQuestionForm({
+    questionText: "Q",
+    questionType: "true_false",
+    marks: 1,
+    options: [{ optionText: "True", isCorrect: true }, { optionText: "False", isCorrect: false }, { optionText: "Maybe", isCorrect: false }],
+  }));
+  assert.equal(validateQuestionForm({
+    questionText: "Q",
+    questionType: "true_false",
+    marks: 1,
+    options: [{ optionText: "True", isCorrect: true }, { optionText: "False", isCorrect: false }],
+  }), null);
+
+  // Editing only text/marks must NOT send options
+  const orig = {
+    id: "q1",
+    questionText: "Old text",
+    questionType: "single_choice",
+    marks: 1,
+    explanation: null,
+    isActive: true,
+    options: [{ optionText: "Yes", isCorrect: true }, { optionText: "No", isCorrect: false }],
+  };
+  const textOnlyPatch = buildQuestionUpdatePayload(orig, {
+    ...orig,
+    questionText: "New text",
+    marks: 5,
+  });
+  assert.deepEqual(textOnlyPatch, { questionText: "New text", marks: 5 });
+  assert.equal("options" in textOnlyPatch, false);
+
+  // Reorder payload
+  const reordered = swapArrayOrder([{ id: "q1" }, { id: "q2" }, { id: "q3" }], 2, -1);
+  assert.deepEqual(buildQuestionReorderPayload(reordered), { questionIds: ["q1", "q3", "q2"] });
+
+  assert.equal(buildQuestionCreatePayload({ questionText: "Q", questionType: "true_false", marks: 2, sortOrder: 4, options: orig.options }).sortOrder, 4);
+});
+
+test("Stage 4 course publish readiness checklist and status actions", () => {
+  assert.deepEqual(availableCourseStatusActions("draft"), ["publish", "archive"]);
+  assert.deepEqual(availableCourseStatusActions("active"), ["unpublish", "archive"]);
+  assert.deepEqual(availableCourseStatusActions("archived"), ["unpublish", "publish"]);
+
+  // Empty course fails published_lesson and learning_outcomes, passes active_quizzes
+  const emptyRes = evaluateCoursePublishReadiness({ units: [], quizzes: [], outcomes: [] });
+  assert.equal(emptyRes.ready, false);
+  assert.equal(emptyRes.checks.find((c) => c.id === "published_lesson").passed, false);
+  assert.equal(emptyRes.checks.find((c) => c.id === "active_quizzes").passed, true);
+  assert.equal(emptyRes.checks.find((c) => c.id === "learning_outcomes").passed, false);
+
+  // Unpublished unit with published lesson is still not ready
+  const unpubUnit = evaluateCoursePublishReadiness({
+    units: [{ isPublished: false, lessons: [{ isPublished: true }] }],
+    quizzes: [{ status: "active", activeQuestionCount: 0, questionCount: 0 }],
+    outcomes: [{ isActive: false }],
+  });
+  assert.equal(unpubUnit.ready, false);
+  assert.equal(unpubUnit.checks.find((c) => c.id === "published_lesson").passed, false);
+  assert.equal(unpubUnit.checks.find((c) => c.id === "active_quizzes").passed, false);
+  assert.equal(unpubUnit.checks.find((c) => c.id === "learning_outcomes").passed, false);
+
+  // All checks pass
+  const readyRes = evaluateCoursePublishReadiness({
+    units: [{ isPublished: true, lessons: [{ isPublished: true }] }],
+    quizzes: [{ status: "active", activeQuestionCount: 2, questionCount: 2 }],
+    outcomes: [{ isActive: true }],
+  });
+  assert.equal(readyRes.ready, true);
+  assert.ok(readyRes.checks.every((c) => c.passed));
+});
+
+test("nextQuestionSortOrder places new questions last even after deletions", () => {
+  assert.equal(nextQuestionSortOrder([]), 0);
+  assert.equal(nextQuestionSortOrder([{ sortOrder: 0 }, { sortOrder: 1 }]), 2);
+  assert.equal(nextQuestionSortOrder([{ sortOrder: 2 }, { sortOrder: 3 }]), 4);
 });
