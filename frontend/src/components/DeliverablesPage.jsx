@@ -7,6 +7,7 @@ import {
   STAFF_DELIVERABLE_STATUSES,
   formatDateTime,
 } from "../constants";
+import DeliverableFiles from "./DeliverableFiles";
 import {
   EmptyState,
   ErrorPanel,
@@ -91,6 +92,7 @@ export default function DeliverablesPage({ user, token, permissions, deliverable
         canWrite={canWrite}
         canFeedback={canFeedback}
         canApprove={canApprove}
+        permissions={permissions}
         token={token}
         onBack={() => onNavigate("/deliverables")}
         onNavigate={onNavigate}
@@ -197,7 +199,7 @@ export default function DeliverablesPage({ user, token, permissions, deliverable
   );
 }
 
-function DeliverableDetail({ deliverableId, isStaff, canWrite, canFeedback, canApprove, token, onBack, onNavigate }) {
+function DeliverableDetail({ deliverableId, isStaff, canWrite, canFeedback, canApprove, permissions, token, onBack, onNavigate }) {
   const [state, setState] = useState({ status: "loading", data: null, error: "" });
   const [reload, setReload] = useState(0);
   const [nextStatus, setNextStatus] = useState("");
@@ -339,6 +341,14 @@ function DeliverableDetail({ deliverableId, isStaff, canWrite, canFeedback, canA
           </div>
         ) : <EmptyState title="No feedback yet" detail="Client comments and approvals will appear here." />}
       </section>
+
+      <DeliverableFiles
+        deliverable={d}
+        isStaff={isStaff}
+        permissions={permissions}
+        token={token}
+        onNavigate={onNavigate}
+      />
     </>
   );
 }

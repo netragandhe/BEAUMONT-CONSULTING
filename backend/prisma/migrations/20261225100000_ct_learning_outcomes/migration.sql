@@ -39,8 +39,8 @@ CREATE TABLE `ct_learner_outcome_progress` (
     `created_at` DATETIME(3) NOT NULL,
     `updated_at` DATETIME(3) NOT NULL,
 
-    UNIQUE INDEX `ct_learner_outcome_progress_organisation_id_user_id_outcome_id_key`(`organisation_id`, `user_id`, `outcome_id`),
-    INDEX `ct_learner_outcome_progress_organisation_id_course_id_user_id_idx`(`organisation_id`, `course_id`, `user_id`),
+    UNIQUE INDEX `ct_outcome_prog_org_user_outcome_uq`(`organisation_id`, `user_id`, `outcome_id`),
+    INDEX `ct_outcome_prog_org_course_user_idx`(`organisation_id`, `course_id`, `user_id`),
     INDEX `ct_learner_outcome_progress_outcome_id_idx`(`outcome_id`),
     INDEX `ct_learner_outcome_progress_assignment_id_idx`(`assignment_id`),
     INDEX `ct_learner_outcome_progress_user_id_idx`(`user_id`),
