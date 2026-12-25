@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import { apiDownload, apiRequest, apiUpload, formatDate, label } from "../api";
 import { DownloadIcon, EyeIcon } from "./Icons";
-import { DOCUMENT_CATEGORIES, DOCUMENT_VISIBILITIES, PROJECT_STATUSES, formatBytes, formatDateTime, validateUploadFile } from "../constants";
+import { DELIVERABLE_STATUSES, DOCUMENT_CATEGORIES, DOCUMENT_VISIBILITIES, PROJECT_STATUSES, formatBytes, formatDateTime, validateUploadFile } from "../constants";
+import ProjectMembersPanel from "./ProjectMembersPanel";
+import {
+  buildProjectDeliverablesQuery,
+  canEditProjectMembers,
+  canViewProjectMembersPanel,
+} from "../projectMembersUtils";
 import {
   EmptyState,
   ErrorPanel,
@@ -82,6 +88,7 @@ export default function ProjectsPage({ user, token, permissions, projectId, onNa
     return (
       <ProjectDetail
         projectId={projectId}
+        user={user}
         isStaff={isStaff}
         canWrite={canWrite}
         permissions={permissions}
@@ -97,7 +104,11 @@ export default function ProjectsPage({ user, token, permissions, projectId, onNa
       <PageHeading
         eyebrow="DELIVERY"
         title="Projects"
-        subtitle="Track project progress, milestones, updates, and internal tasks."
+        subtitle={
+          isStaff
+            ? "Track project progress, milestones, updates, and internal tasks."
+            : "Track your project progress, milestones, deliverables, documents, and updates."
+        }
         actions={canWrite && (
           <button type="button" className="button button-primary" onClick={() => setShowCreate((v) => !v)}>
             {showCreate ? "Cancel" : "Create project"}
@@ -149,7 +160,90 @@ export default function ProjectsPage({ user, token, permissions, projectId, onNa
       <section className="panel table-panel">
         <div className="organisation-toolbar module-toolbar">
           <div className="organisation-toolbar-actions">
-            {isStaff && (
+            {canReadDeliverables && (
+        <section className="panel module-panel" style={{ marginTop: 18 }}>
+          <PanelHeading
+            title="Project deliverables"
+            subtitle="Deliverables linked to this project."
+            actions={
+              <select
+                className="organisation-control"
+                aria-label="Filter project deliverables by status"
+                value={deliverableStatusFilter}
+                onChange={(e) => setDeliverableStatusFilter(e.target.value)}
+              >
+                <option value="">All statuses</option>
+                {DELIVERABLE_STATUSES.map((s) => (
+                  <option key={s} value={s}>{label(s)}</option>
+                ))}
+              </select>
+            }
+          />
+          {deliverablesState.status === "loading" && <PageLoading compact />}
+          {deliverablesState.status === "error" && (
+            <ErrorPanel message={deliverablesState.error} onRetry={() => setDeliverablesReload((r) => r + 1)} />
+          )}
+          {deliverablesState.status === "ready" && (deliverablesState.rows.length ? (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Deliverable</th>
+                    <th>Status</th>
+                    <th>Due date</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deliverablesState.rows.map((d) => (
+                    <tr key={d.id}>
+                      <td className="cell-strong">
+                        <button
+                          type="button"
+                          className="table-link"
+                          onClick={() => onNavigate(`/deliverables/${encodeURIComponent(d.id)}`)}
+                        >
+                          {d.title}
+                        </button>
+                      </td>
+                      <td><StatusPill status={d.status} /></td>
+                      <td>{formatDate(d.dueDate)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="button button-secondary button-small"
+                          onClick={() => onNavigate(`/deliverables/${encodeURIComponent(d.id)}`)}
+                        >
+                          Open
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState
+              title="No deliverables for this project"
+              detail={deliverableStatusFilter ? "No deliverables match the selected status." : "Deliverables linked to this project will appear here."}
+            />
+          ))}
+        </section>
+      )}
+
+      {canViewMembers && (
+        <ProjectMembersPanel
+          projectId={projectId}
+          organisationId={p.organisationId}
+          initialMembers={p.clientMembers || []}
+          canWrite={canEditMembers}
+          canReadOrgUsers={canReadOrgUsers}
+          token={token}
+          onUpdated={() => setReload((r) => r + 1)}
+        />
+      )}
+
+      {isStaff && (
               <select className="organisation-control" aria-label="Filter by organisation" value={orgFilter} onChange={(e) => { setOrgFilter(e.target.value); setPage(1); }}>
                 <option value="">All organisations</option>
                 {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -201,19 +295,37 @@ export default function ProjectsPage({ user, token, permissions, projectId, onNa
             </div>
             <Pagination meta={state.meta} page={page} onPageChange={setPage} />
           </>
-        ) : <EmptyState title="No projects found" detail="Projects will appear here when created or when filters match." />)}
+        ) : (
+          <EmptyState
+            title={isStaff ? "No projects found" : "No projects assigned yet"}
+            detail={
+              isStaff
+                ? "Projects will appear here when created or when filters match."
+                : statusFilter
+                  ? "No projects match the selected status filter."
+                  : "Client Admins and Directors see all organisation projects; Client Managers see projects they are assigned to. Contact your Beaumont consultant if you expected a project here."
+            }
+          />
+        ))}
       </section>
     </>
   );
 }
 
-function ProjectDetail({ projectId, isStaff, canWrite, permissions, token, onBack, onNavigate }) {
+function ProjectDetail({ projectId, user, isStaff, canWrite, permissions, token, onBack, onNavigate }) {
   const canReadDocs = Boolean(permissions?.has(isStaff ? "document.read" : "client.documents.read"));
   const canUploadDocs = Boolean(isStaff ? permissions?.has("document.write") : permissions?.has("client.documents.upload"));
+  const canReadDeliverables = Boolean(permissions?.has(isStaff ? "deliverable.read" : "client.deliverables.read"));
+  const canViewMembers = canViewProjectMembersPanel(user, permissions);
+  const canEditMembers = canEditProjectMembers(user, permissions);
+  const canReadOrgUsers = Boolean(permissions?.has("org.read"));
   const [state, setState] = useState({ status: "loading", project: null, updates: [], tasks: [], error: "" });
   const [reload, setReload] = useState(0);
   const [docsState, setDocsState] = useState({ status: "idle", rows: [], error: "" });
   const [docsReload, setDocsReload] = useState(0);
+  const [deliverablesState, setDeliverablesState] = useState({ status: "idle", rows: [], error: "" });
+  const [deliverableStatusFilter, setDeliverableStatusFilter] = useState("");
+  const [deliverablesReload, setDeliverablesReload] = useState(0);
   const [showDocUpload, setShowDocUpload] = useState(false);
   const [docForm, setDocForm] = useState({ title: "", category: "general", visibility: "shared", file: null });
   const [docUploading, setDocUploading] = useState(false);
@@ -258,6 +370,27 @@ function ProjectDetail({ projectId, isStaff, canWrite, permissions, token, onBac
       });
     return () => c.abort();
   }, [canReadDocs, docsReload, isStaff, projectId, token]);
+
+  useEffect(() => {
+    if (!canReadDeliverables) return undefined;
+    const c = new AbortController();
+    setDeliverablesState((s) => ({ ...s, status: "loading", error: "" }));
+    const path = buildProjectDeliverablesQuery(isStaff, projectId, {
+      status: deliverableStatusFilter,
+      page: 1,
+      pageSize: 20,
+    });
+    apiRequest(path, { token, signal: c.signal })
+      .then((res) => {
+        if (!c.signal.aborted) {
+          setDeliverablesState({ status: "ready", rows: res?.data || [], error: "" });
+        }
+      })
+      .catch((err) => {
+        if (!c.signal.aborted) setDeliverablesState({ status: "error", rows: [], error: err.message });
+      });
+    return () => c.abort();
+  }, [canReadDeliverables, deliverableStatusFilter, deliverablesReload, isStaff, projectId, token]);
 
   async function uploadProjectDoc(event) {
     event.preventDefault();
@@ -400,7 +533,12 @@ function ProjectDetail({ projectId, isStaff, canWrite, permissions, token, onBac
       <PageHeading
         eyebrow={p.organisationName || "PROJECT DETAILS"}
         title={p.title}
-        subtitle={p.description || "Project overview, milestones, updates, and tasks."}
+        subtitle={
+          p.description ||
+          (isStaff
+            ? "Project overview, milestones, updates, and tasks."
+            : "Project overview, milestones, deliverables, documents, and updates.")
+        }
         actions={<button type="button" className="button button-secondary" onClick={onBack}>Back to projects</button>}
       />
       <NoticeBanner message={notice} onDismiss={() => setNotice("")} />
@@ -491,7 +629,90 @@ function ProjectDetail({ projectId, isStaff, canWrite, permissions, token, onBac
                     {DOCUMENT_CATEGORIES.map((c) => <option key={c} value={c}>{label(c)}</option>)}
                   </select>
                 </div>
-                {isStaff && (
+                {canReadDeliverables && (
+        <section className="panel module-panel" style={{ marginTop: 18 }}>
+          <PanelHeading
+            title="Project deliverables"
+            subtitle="Deliverables linked to this project."
+            actions={
+              <select
+                className="organisation-control"
+                aria-label="Filter project deliverables by status"
+                value={deliverableStatusFilter}
+                onChange={(e) => setDeliverableStatusFilter(e.target.value)}
+              >
+                <option value="">All statuses</option>
+                {DELIVERABLE_STATUSES.map((s) => (
+                  <option key={s} value={s}>{label(s)}</option>
+                ))}
+              </select>
+            }
+          />
+          {deliverablesState.status === "loading" && <PageLoading compact />}
+          {deliverablesState.status === "error" && (
+            <ErrorPanel message={deliverablesState.error} onRetry={() => setDeliverablesReload((r) => r + 1)} />
+          )}
+          {deliverablesState.status === "ready" && (deliverablesState.rows.length ? (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Deliverable</th>
+                    <th>Status</th>
+                    <th>Due date</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deliverablesState.rows.map((d) => (
+                    <tr key={d.id}>
+                      <td className="cell-strong">
+                        <button
+                          type="button"
+                          className="table-link"
+                          onClick={() => onNavigate(`/deliverables/${encodeURIComponent(d.id)}`)}
+                        >
+                          {d.title}
+                        </button>
+                      </td>
+                      <td><StatusPill status={d.status} /></td>
+                      <td>{formatDate(d.dueDate)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="button button-secondary button-small"
+                          onClick={() => onNavigate(`/deliverables/${encodeURIComponent(d.id)}`)}
+                        >
+                          Open
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState
+              title="No deliverables for this project"
+              detail={deliverableStatusFilter ? "No deliverables match the selected status." : "Deliverables linked to this project will appear here."}
+            />
+          ))}
+        </section>
+      )}
+
+      {canViewMembers && (
+        <ProjectMembersPanel
+          projectId={projectId}
+          organisationId={p.organisationId}
+          initialMembers={p.clientMembers || []}
+          canWrite={canEditMembers}
+          canReadOrgUsers={canReadOrgUsers}
+          token={token}
+          onUpdated={() => setReload((r) => r + 1)}
+        />
+      )}
+
+      {isStaff && (
                   <div className="organisation-form-field">
                     <label htmlFor="proj-doc-vis">Visibility</label>
                     <select id="proj-doc-vis" className="organisation-control" value={docForm.visibility} onChange={(e) => setDocForm((f) => ({ ...f, visibility: e.target.value }))}>
@@ -565,6 +786,89 @@ function ProjectDetail({ projectId, isStaff, canWrite, permissions, token, onBac
             </div>
           ) : <EmptyState title="No project documents" detail="Upload a document above to link it to this project." />)}
         </section>
+      )}
+
+      {canReadDeliverables && (
+        <section className="panel module-panel" style={{ marginTop: 18 }}>
+          <PanelHeading
+            title="Project deliverables"
+            subtitle="Deliverables linked to this project."
+            actions={
+              <select
+                className="organisation-control"
+                aria-label="Filter project deliverables by status"
+                value={deliverableStatusFilter}
+                onChange={(e) => setDeliverableStatusFilter(e.target.value)}
+              >
+                <option value="">All statuses</option>
+                {DELIVERABLE_STATUSES.map((s) => (
+                  <option key={s} value={s}>{label(s)}</option>
+                ))}
+              </select>
+            }
+          />
+          {deliverablesState.status === "loading" && <PageLoading compact />}
+          {deliverablesState.status === "error" && (
+            <ErrorPanel message={deliverablesState.error} onRetry={() => setDeliverablesReload((r) => r + 1)} />
+          )}
+          {deliverablesState.status === "ready" && (deliverablesState.rows.length ? (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Deliverable</th>
+                    <th>Status</th>
+                    <th>Due date</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {deliverablesState.rows.map((d) => (
+                    <tr key={d.id}>
+                      <td className="cell-strong">
+                        <button
+                          type="button"
+                          className="table-link"
+                          onClick={() => onNavigate(`/deliverables/${encodeURIComponent(d.id)}`)}
+                        >
+                          {d.title}
+                        </button>
+                      </td>
+                      <td><StatusPill status={d.status} /></td>
+                      <td>{formatDate(d.dueDate)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="button button-secondary button-small"
+                          onClick={() => onNavigate(`/deliverables/${encodeURIComponent(d.id)}`)}
+                        >
+                          Open
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <EmptyState
+              title="No deliverables for this project"
+              detail={deliverableStatusFilter ? "No deliverables match the selected status." : "Deliverables linked to this project will appear here."}
+            />
+          ))}
+        </section>
+      )}
+
+      {canViewMembers && (
+        <ProjectMembersPanel
+          projectId={projectId}
+          organisationId={p.organisationId}
+          initialMembers={p.clientMembers || []}
+          canWrite={canEditMembers}
+          canReadOrgUsers={canReadOrgUsers}
+          token={token}
+          onUpdated={() => setReload((r) => r + 1)}
+        />
       )}
 
       {isStaff && (
